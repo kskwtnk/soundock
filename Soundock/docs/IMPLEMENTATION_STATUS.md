@@ -34,11 +34,22 @@ BlackHole等のVirtual deviceやAggregate deviceが出ないこと、driver検�
 
 インストール操作は引き続き自動化せず、ユーザーが明示的に実行します。
 
-## Phase 2 — 未実装
+## Phase 2 — 基盤実装中
 
-- Driver→App共有リングバッファ
+- Driver→App共有リングバッファの固定幅C ABIと純C SPSC操作を実装
+- producer/consumer indexを128 byte境界で分離し、C11 atomicのrelease/acquireで公開
+- overflow時のdrop-newest、underrun frame数、ABI/generation不一致の安全な拒否を実装
+- ABI size/offset/alignment、64/128/256/512/1024 frame、payload/index wrap、full/empty、oversize、
+  ABI/generation不一致、pthread producer/consumer stressをホストテスト済み
+
+次は未実装・未検証です。
+
+- 共有メモリの作成・Mach/XPCによるdriver/app間mapping
+- Driver→App共有リングバッファの`WriteMix`統合
 - 仮想出力の`WriteMix`データを選択物理出力へAUHALで再生
 - XPC/Mach制御チャネル、接続断時の無音化、バッファ統計
+
+リングバッファ基盤はホストプロセス内のテストのみで、coreaudiod、共有メモリ、実機音声では未検証です。
 
 実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。
