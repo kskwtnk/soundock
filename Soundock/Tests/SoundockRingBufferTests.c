@@ -134,7 +134,7 @@ static void TestFullEmptyAndOversize(void)
     SoundockRingResult empty = SoundockRingRead(
         ring.mapping, ring.size, TEST_GENERATION, output, 4u);
     CHECK(empty.status == kSoundockRingStatusInsufficientSpace && empty.frames == 0u);
-    CHECK(atomic_load(&header->consumer.underrun_frames) == 4u);
+    CHECK(atomic_load(&header->consumer.underrun_frames) == 0u);
 
     SoundockRingResult full_write = SoundockRingWrite(
         ring.mapping, ring.size, TEST_GENERATION, input, 8u);

@@ -129,6 +129,8 @@ SoundockRingResult SoundockRingWrite(
 );
 
 // The consumer returns the number of frames copied. It never fills the missing tail with silence.
+// A fully empty read is treated as idle and does not increment underrun_frames;
+// only a partial read increments that diagnostic counter.
 SoundockRingResult SoundockRingRead(
     void *mapping,
     size_t mapped_size,
