@@ -1,0 +1,195 @@
+# Soundock 実現方式設計書
+
+更新日: 2026-09-01
+
+## 1. 結論
+
+純粋な仮想入出力デバイスにはAudioServerPlugIn形式の`.driver`を採用する。AppleのAudioDriverKit公式サンプルは、
+仮想デバイスにはAudio Server Driver Plug-inを使うのがベストプラクティスであり、AudioDriverKitは物理オーディオ
+デバイスのみをサポートすると明記している。AudioDriverKitを使うとSystem Extension、DriverKit entitlement、
+provisioning、ユーザー承認が追加で必要になり、今回の純粋なソフトウェアデバイスには不適切である。
+
+```text
+macOS / apps
+    │ system output (48 kHz stereo Float32)
+    ▼
+SoundockDriver.driver  ── output ring ──▶ Router Engine ──▶ physical output
+    ▲                                              ▲
+    │ virtual input                                │ physical microphone
+    └────────────── input ring ◀──── mix / SRC ────┘
+                    shared memory
+
+Control plane: GUI ── XPC/Mach ── driver control endpoint
+```
+
+Phase 1では`.driver`公開とGUI選択保存までを実装し、リングバッファ以降は無音/破棄である。
+
+## 2. 技術比較
+
+| 技術 | 役割 | 採否 |
+|---|---|---|
+| Core Audio HAL | デバイス列挙、AUHAL I/O、既定デバイス、タイムスタンプの基盤 | 採用 |
+| AudioServerPlugIn `.driver` | coreaudiod内で仮想AudioObject/Streamを公開 | 採用。Appleの仮想デバイス向け公式サンプルと一致 |
+| AudioDriverKit / DriverKit | 物理機器ドライバをuser-space Driver Extensionで実装 | 不採用。純粋仮想デバイスには非推奨かつentitlement/承認が過剰 |
+| Core Audio tap | プロセス群の出力を権限付きで取得しaggregate inputとして使う | macOS 14.2+のPhase 3補助 |
+| AVAudioEngine | DSPグラフ、ミックス、試作 | 補助採用。製品I/Oはデバイス指定とクロック制御が明確なAUHALを推奨 |
+| Audio Unit / AUHAL | 指定物理デバイスのキャプチャ・レンダー | Phase 2以降の主I/O |
+| XPC/Mach | 設定、状態、共有メモリハンドル交換 | Phase 2以降。音声サンプルをメッセージ単位では送らない |
+
+Core Audio tapは`AudioHardwareCreateProcessTap`でプロセス出力を取得し、aggregate deviceの入力として利用するAPIで、
+`NSAudioCaptureUsageDescription`と初回のSystem Audio Recording許可が必要である。単独では要求する双方向仮想デバイスに
+ならないが、Zoom/Meetなど特定プロセスを共有ミックスから除外する補助経路として有効である。
+
+## 3. コンポーネント責務
+
+### GUIアプリ / Router Engine
+
+- AudioObject APIで入力・出力デバイスを列挙し、永続UIDで選択を保存
+- 仮想デバイス自身を物理I/O候補から除外
+- ドライバ接続、状態、XRUN、実効サンプルレート、遅延を表示
+- AUHALで物理マイクをcapture、物理出力へrender
+- SRC、ゲイン、ミュート、ミックス、メーター、再接続を担当
+- GUI/MainActorとリアルタイム処理を分離
+
+### AudioServerPlugIn
+
+- HALへ1 device、input stream、output streamを公開
+- 2 ch、48 kHz、32-bit Float32、1 frame/packet、interleavedを提示
+- host timeとsample timeの一貫したzero timestampを提供
+- `WriteMix`で仮想出力をSPSCリングへ書き、`ReadInput`で入力リングから読む
+- アプリ未接続・underrun時は必ず無音、overrun時は最古データを捨てて継続
+- 設定変更通知とI/O start/stopをHAL契約どおり処理
+
+AudioServerPlugInは制限されたcoreaudiod環境で実行され、プラグイン自身からCore Audioのclient HAL APIを呼んではならない。
+外部Mach serviceへ接続する場合はInfo.plistの`AudioServerPlugIn_MachServices`に列挙する。
+
+## 4. IPCとリングバッファ
+
+制御面はXPC/Mach、データ面は共有メモリに分ける。XPCメッセージでオーディオバッファを毎周期送ると、allocation、
+serialization、priority inversionが発生するため不採用とする。
+
+共有領域は方向ごとに1本のSPSCリングを持つ。
+
+- Driver→App: system output stereo frames
+- App→Driver: mixed virtual input stereo frames
+- header: ABI version、capacity、channels、format、atomic read/write index、generation、XRUN counters
+- payload: power-of-two frame capacityのinterleaved Float32
+- indexは単調増加64-bit atomic。writerとreaderが所有するindexを分離しcache line paddingする
+- 接続時にMach memory entry相当のhandleをcontrol channelで交換
+- 再接続時はgenerationを更新し、旧mappingをリアルタイムスレッド外で破棄
+
+Phase 1にはIPCを入れない。Phase 2でMach service名を確定して`AudioServerPlugIn_MachServices`を追加する。
+
+## 5. クロック、サンプルレート、遅延
+
+仮想デバイスは48 kHz固定でhost timeからsample timeを生成する。物理入力、物理出力、仮想デバイスは独立クロックで、
+公称48 kHzでも実速度は一致しない。単純コピーは数分〜数時間でring underrun/overrunになる。
+
+製品版は次を行う。
+
+1. 物理出力render callbackをモニター経路の消費タイミングとする。
+2. 入出力それぞれにelastic bufferを置き、中央充填量を目標にする。
+3. AudioConverterまたは高品質polyphase ASRCの比率を小さく連続補正する。
+4. host time/sample timeの観測とring fill errorからPI制御し、急なsample drop/duplicateを避ける。
+5. デバイス変更時だけ非RT側でconverterを再構築し、短いfadeを入れる。
+
+目標初期値は128〜512 frames/device、共有ring 4096〜16384 frames。実値はBluetooth/AirPlayを含む実機測定で決める。
+mono micはL/Rへ複製し、2ch超の入力はGUIでsource channelを選択する。
+
+## 6. リアルタイムスレッド規約
+
+callback内で避ける処理:
+
+- malloc/free、Swift ARCを伴うobject生成、Array/String/Dictionary操作
+- mutex、semaphore、同期XPC、ファイルI/O、ログ、UserDefaults
+- Core Audioデバイス列挙・property変更
+- ネットワーク、permission request、例外、待機
+- converter/engineの生成破棄
+
+callbackは事前確保メモリ、atomic、bounded copy/mix、既存converterのrenderだけを使う。UI更新はatomic snapshotを
+非RT timerが読み取る。DSPはdenormal対策、NaN clamp、saturating gain、fadeを行う。
+
+## 7. ループ、ハウリング、エコー
+
+最重要制約として、macOS既定出力を仮想デバイスにするとZoom/Meetから届く相手音声もsystem outputへ入る。
+それをvirtual inputへ混ぜ返すと、相手へエコーが返る。
+
+- 物理入力・出力Pickerから仮想デバイスを除外し、再帰ループを構成不能にする
+- mic monitorは既定OFF。ヘッドホン利用を推奨し、speaker選択時は警告
+- macOS 14.2+ではCore Audio tapのexclusive process構成で会議アプリ出力を共有ミックスから除外する
+- 会議プロセスを判別できない場合は、共有対象アプリ選択モードを既定にする
+- VoiceProcessingIO/AECはfar-end referenceを正しく与えられる場合のみ補助利用し、AECだけを保証にしない
+- limiterとfeedback detectorを設け、急激な相関/増幅時にmic pathをmute
+- app/driver切断時は無音化し、古いring内容を再生しない
+
+古いmacOSで「全system outputを共有しつつ会議音だけ除外」を完全自動化するのは困難である。その場合は会議アプリの
+出力を物理デバイスへ個別指定するか、機能制約を明示する。
+
+## 8. 権限、署名、配布
+
+### 権限
+
+- 物理マイク: `NSMicrophoneUsageDescription`とユーザー許可
+- Core Audio tap: `NSAudioCaptureUsageDescription`とSystem Audio Recording許可（macOS 14.2+）
+- AudioServerPlugIn自体にDriverKit entitlementは不要
+- AudioDriverKitを選ぶ場合のみ`com.apple.developer.driverkit`、DriverKit Audio Family等が必要
+
+### ローカル開発
+
+署名なしビルドはコンパイル検証用。`/Library/Audio/Plug-Ins/HAL`への配置は明示的な管理者操作と再起動を要する。
+AudioServerPlugIn方式の通常開発でSIP無効化を前提にしない。Appleの別サンプルにあるSIP無効化手順は、ad hoc署名の
+DriverKit extensionを含む構成に対するもので、本設計には適用しない。
+
+### Developer ID配布
+
+- アプリと`.driver`を適切なDeveloper IDで署名
+- Hardened Runtime、secure timestampを有効化
+- Developer ID Installer署名済み`.pkg`で`/Library/Audio/Plug-Ins/HAL`へ配置
+- app/driver/pkg（必要ならdmg）を`notarytool`へ提出し、ticketをstaple
+- clean machineでGatekeeper、アップグレード、アンインストールを検証
+
+### Mac App Store
+
+Mac App StoreではApp Sandboxが必須で、アプリは自己完結し、共有場所へコードやresourceをインストールできず、root権限も
+要求できない。従って`/Library/Audio/Plug-Ins/HAL`へ`.driver`を置く本構成の主要配布先にはできない。App Store版を
+検討するなら、Core Audio tapのみの制限版など、共有driverを不要にする別製品設計が必要である。
+
+## 9. macOS差異
+
+- AudioServerPlugIn: 現行Appleサンプルの対応表記はmacOS 12.0+。Phase 1アプリのdeployment targetは13.0
+- Core Audio tap: macOS 14.2+。それ以前にはprocess除外型captureを提供しない
+- macOS 26 SDKにはSwiftの`AudioHardware*`型もあるが、互換範囲を保つためMVPはC AudioObject APIを使用
+- Bluetooth/AirPlayは大きいlatency、可変format、route changeを伴い、Phase 4で個別検証が必要
+- OSアップデートごとにcoreaudiod sandbox、署名、HAL loadingをclean machineで回帰試験する
+
+## 10. BlackHole利用との比較
+
+| 項目 | BlackHole利用 | 自前AudioServerPlugIn |
+|---|---|---|
+| 初期開発 | 速い。routing appだけでPhase 2/3に集中可能 | HAL object/property/timestamp/installerまで必要 |
+| UX | BlackHoleとaggregate/mixer設定が残りやすい | 製品名1つに統合できる |
+| 制御 | driver内部、UID、更新を制御しにくい | format、IPC、診断、更新を一貫制御 |
+| 保守/安全 | 実績あるdriverに依存 | realtime、署名、OS互換性を自社で負担 |
+| 推奨用途 | 機能検証、社内prototype | 配布UXが要件になった製品版 |
+
+最短で音声処理を検証するならBlackHoleを内部依存として一時採用する価値はある。一方、ユーザーが別製品を設定せず
+「Soundock」だけを選ぶUXには、自前driverとinstallerが必要である。
+
+## 11. 実装フェーズ
+
+1. **Phase 1（完了）**: device公開、GUI列挙・選択保存、status、ローカルad-hoc署名、install/uninstall検証
+2. **Phase 2前整理（実装済み）**: 正式ID、固有Factory UUID、ダミーData Source非公開、物理Picker、署名検証
+3. **Phase 2**: Driver→App ring、AUHAL physical render、再接続、underrun処理
+4. **Phase 3**: physical mic capture、mix、App→Driver ring、tapによるconference除外
+5. **Phase 4**: ASRC/drift、gain/mute/meter、hot-plug/sleep、AEC/feedback safety、長時間安定性
+6. **Release readiness**: Developer ID署名、pkg、notarization、clean machine互換性試験
+
+## 12. 公式資料
+
+- [Creating an Audio Server Driver Plug-in](https://developer.apple.com/documentation/coreaudio/creating-an-audio-server-driver-plug-in)
+- [Creating an audio device driver (AudioDriverKit)](https://developer.apple.com/documentation/audiodriverkit/creating-an-audio-device-driver)
+- [Capturing system audio with Core Audio taps](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps)
+- [Audio Server PlugIn MachServices QA1811](https://developer.apple.com/library/archive/qa/qa1811/_index.html)
+- [Notarizing macOS software before distribution](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+- [Preparing your app for distribution](https://developer.apple.com/documentation/xcode/preparing-your-app-for-distribution)
+- [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
