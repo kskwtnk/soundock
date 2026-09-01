@@ -32,6 +32,12 @@ Xcode 26.1.1 / macOS 26.1 SDKで次を検証済みです。スクリプトはビ
 ./Scripts/build-local.sh
 ```
 
+Mach/XPC control serviceのprocess間mappingは、管理者権限を使わない一時user LaunchAgentで検証できます。
+
+```sh
+./Scripts/test-control-service.sh
+```
+
 生成物:
 
 - `.build/app/Build/Products/Debug/Soundock.app`

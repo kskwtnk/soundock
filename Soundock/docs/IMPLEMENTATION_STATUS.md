@@ -48,6 +48,8 @@ BlackHole等のVirtual deviceやAggregate deviceが出ないこと、driver検�
 - App側に共有ring consumerと、選択した48 kHz stereo物理出力へ再生するAUHAL output engineを実装
 - GUIへcontrol connection、ring fill、underrun/overrun、物理出力状態を追加
 - helper、app、driverのローカルad-hoc署名、両Xcode targetのDebug build、plist/shell構文を検証済み
+- 一時user LaunchAgentを使うcontrol integration testで、launchd起動、code-signing identifier認証、
+  XPC handshake、`xpc_shmem` mapping、ABI/generation検証、終了後のservice解除を確認済み
 
 このコード検証はXcode 26.1.1、macOS 26.6.2、Apple Siliconで実施しました。ASanは同環境で
 runtime初期化がmain到達前に停止するため再実行できず、PR #2時点のASan/UBSan結果に今回のendpoint変更を

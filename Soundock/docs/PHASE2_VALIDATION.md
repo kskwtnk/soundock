@@ -10,10 +10,14 @@
 ```sh
 cd Soundock
 ./Scripts/build-local.sh
+./Scripts/test-control-service.sh
 sudo ./Scripts/install-driver.sh --apply \
   .build/driver/Build/Products/Debug/SoundockDriver.driver \
   .build/control-service/com.kskwtnk.soundock.driver-control
 ```
+
+`test-control-service.sh`はuser domainへ一時LaunchAgentを登録し、XPC shared-memory mappingを検証後、
+終了時に登録解除します。管理者権限は使いません。
 
 Macを再起動します。再起動後、Audio MIDI設定で`Soundock Virtual Device`が入力・出力に表示されることを確認します。
 
