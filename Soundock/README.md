@@ -3,12 +3,14 @@
 macOSに2入力・2出力、48 kHz、Float32 PCMの`Soundock Virtual Device`を公開する
 AudioServerPlugInと、物理マイク・物理出力を選択して保存するSwiftUIアプリです。
 
-これは**Phase 1プロトタイプ**です。ドライバは選択可能な仮想デバイスとして動作しますが、
-現時点のI/OはAppleのNullAudioサンプルと同じく、入力は無音、出力は破棄されます。
-物理出力への転送、物理マイクの取得、ミックス、IPCはまだ実装していません。
+これは**Phase 2プロトタイプ**です。Driver `WriteMix`から共有ring、XPC/Mach control helper、
+AppのAUHALを経由して選択物理出力へ転送するコード経路を実装しています。ローカルbuildとhost testは
+成功していますが、helper/driverを再インストールした実機音声試験は未実施です。仮想入力は引き続き無音で、
+物理mic取得とmixはPhase 3です。
 
 詳細は[設計書](docs/DESIGN.md)、[実装状況](docs/IMPLEMENTATION_STATUS.md)、
-[ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)を参照してください。
+[ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、
+[Phase 2実機検証手順](docs/PHASE2_VALIDATION.md)を参照してください。
 
 ## 構成
 
@@ -34,6 +36,7 @@ Xcode 26.1.1 / macOS 26.1 SDKで次を検証済みです。スクリプトはビ
 
 - `.build/app/Build/Products/Debug/Soundock.app`
 - `.build/driver/Build/Products/Debug/SoundockDriver.driver`
+- `.build/control-service/com.kskwtnk.soundock.driver-control`
 
 ## ローカルインストール
 
@@ -42,10 +45,13 @@ Xcode 26.1.1 / macOS 26.1 SDKで次を検証済みです。スクリプトはビ
 
 ```sh
 sudo ./Scripts/install-driver.sh --apply \
-  .build/driver/Build/Products/Debug/SoundockDriver.driver
+  .build/driver/Build/Products/Debug/SoundockDriver.driver \
+  .build/control-service/com.kskwtnk.soundock.driver-control
 ```
 
-その後、Macを再起動します。開発中に限り`sudo killall coreaudiod`で再読込できる場合がありますが、
+この操作はdriverに加えて、control helperを`/Library/PrivilegedHelperTools`、launchd plistを
+`/Library/LaunchDaemons`へ配置します。その後、Macを再起動します。開発中に限り
+`sudo killall coreaudiod`で再読込できる場合がありますが、
 実行中の音声アプリを中断するため、このリポジトリでは自動実行しません。
 
 再起動後にAudio MIDI設定またはサウンド設定で`Soundock Virtual Device`を確認し、

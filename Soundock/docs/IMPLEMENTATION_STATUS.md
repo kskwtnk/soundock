@@ -34,22 +34,36 @@ BlackHole等のVirtual deviceやAggregate deviceが出ないこと、driver検�
 
 インストール操作は引き続き自動化せず、ユーザーが明示的に実行します。
 
-## Phase 2 — 基盤実装中
+## Phase 2 — 実音声経路を実装、実機検証待ち
 
 - Driver→App共有リングバッファの固定幅C ABIと純C SPSC操作を実装
 - producer/consumer indexを128 byte境界で分離し、C11 atomicのrelease/acquireで公開
 - overflow時のdrop-newest、underrun frame数、ABI/generation不一致の安全な拒否を実装
 - ABI size/offset/alignment、64/128/256/512/1024 frame、payload/index wrap、full/empty、oversize、
   ABI/generation不一致、pthread producer/consumer stressをホストテスト済み
+- system LaunchDaemonが所有する`com.kskwtnk.soundock.driver-control` Mach serviceを追加
+- XPC shared-memory objectでDriver→App ring mapping、size、generationだけを交換する制御面を実装
+- Driverの`WriteMix`を共有ring producerへ接続し、未接続・overflow時は非blockingでdrop
+- mapping revoke時に新規callbackを閉じ、active callbackをdrainしてからunmapするatomic gateを実装
+- App側に共有ring consumerと、選択した48 kHz stereo物理出力へ再生するAUHAL output engineを実装
+- GUIへcontrol connection、ring fill、underrun/overrun、物理出力状態を追加
+- helper、app、driverのローカルad-hoc署名、両Xcode targetのDebug build、plist/shell構文を検証済み
 
-次は未実装・未検証です。
+このコード検証はXcode 26.1.1、macOS 26.6.2、Apple Siliconで実施しました。ASanは同環境で
+runtime初期化がmain到達前に停止するため再実行できず、PR #2時点のASan/UBSan結果に今回のendpoint変更を
+含むとは扱いません。通常host stressとcallback revoke並行testは成功しています。
 
-- 共有メモリの作成・Mach/XPCによるdriver/app間mapping
-- Driver→App共有リングバッファの`WriteMix`統合
-- 仮想出力の`WriteMix`データを選択物理出力へAUHALで再生
-- XPC/Mach制御チャネル、接続断時の無音化、バッファ統計
+次は実機で未検証です。
 
-リングバッファ基盤はホストプロセス内のテストのみで、coreaudiod、共有メモリ、実機音声では未検証です。
+- helper/LaunchDaemonと新driverのインストール、再起動後のMach/XPC mapping
+- `WriteMix`の実音声を選択物理出力へ再生
+- 左右、速度・pitch、64〜1024 frame、10分連続再生
+- app停止・再起動、helper切断、物理出力抜き差し時の安全性とgeneration更新
+- 実機でのring fill、underrun/overrun、概算latency
+- Developer ID環境でのapp client designated requirement検証（開発版はcode-signing identifierを検査）
+
+コード経路とホスト側検証は完了していますが、coreaudiod、system LaunchDaemon、共有mapping、実音声は
+未検証です。Phase 2の合格条件は、この実機検証が終わるまで未達として扱います。
 
 実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。
