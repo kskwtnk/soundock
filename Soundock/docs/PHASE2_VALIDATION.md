@@ -63,9 +63,15 @@ Macを再起動します。再起動後、Audio MIDI設定で`Soundock Virtual D
 - 48 kHz stereo test toneとYouTube Musicを選択物理出力から再生できた
 - 聴感上の速度異常、停止、crashなし
 - ring fillは約3000〜10000 / 16384 frames、overrun 0
+- 修正版ではproducer停止中にidle underrunが増加しない
+- 10分連続再生で停止、crash、明白な周期noiseなし
+- app終了・再起動でgenerationが更新され、古い音声を再生せず再接続した
 - 切断・再接続で意図しない音切れやapp crashなし
 - producer停止後、旧実装ではidle silenceがunderrunへ約300万〜400万frames加算された
 
 最後の値は音声障害ではなく診断定義の問題でした。完全な空ringをidle silenceとして除外し、partial readだけを
-underrunへ数えるよう修正しています。修正版での再計測、左右の明示確認、callback size別試験、時間を記録した
-10分試験、app/helper/deviceそれぞれの切断、generation切替は引き続き未確認です。
+underrunへ数えるよう修正し、再計測で解消を確認しました。左右・速度、10分試験、generation切替、古い音声を
+再生しないことまで確認済みです。
+
+今回使用した物理出力はMacBook Air Speakersです。USB等の着脱可能な物理出力の抜き差し、実機での
+callback size別試験、latency測定、helper単体の強制切断は未確認です。

@@ -34,7 +34,7 @@ BlackHole等のVirtual deviceやAggregate deviceが出ないこと、driver検�
 
 インストール操作は引き続き自動化せず、ユーザーが明示的に実行します。
 
-## Phase 2 — 実音声経路を実装、実機検証待ち
+## Phase 2 — Built-in出力のMVP実機検証完了
 
 - Driver→App共有リングバッファの固定幅C ABIと純C SPSC操作を実装
 - producer/consumer indexを128 byte境界で分離し、C11 atomicのrelease/acquireで公開
@@ -53,26 +53,33 @@ BlackHole等のVirtual deviceやAggregate deviceが出ないこと、driver検�
 - system LaunchDaemonと新driverの実機インストール後、GUIの`Driver detected`とcontrol `Connected`を確認済み
 - 48 kHz stereo test toneとYouTube Musicが選択物理出力から再生され、聴感上の速度異常、停止、
   crashがないことを確認。観測ring fillは約3000〜10000 / 16384 frames、overrunは0
-- app/経路の切断・再接続で、意図しない音切れやapp crashがないことを確認。新generationへの切替は未計測
+- 48 kHz stereo test toneで左右と速度を確認し、YouTube Musicを10分連続再生して停止、crash、
+  明白な周期noiseがないことを確認
+- 観測ring fillは約3000〜10000 / 16384 frames、overrunは0
+- producer停止中の空ringをidleとして扱う修正後、停止中にunderrunが増加しないことを確認
+- app終了・再起動後にgenerationが更新され、古いring内容を再生せず再接続することを確認
 
 このコード検証はXcode 26.1.1、macOS 26.6.2、Apple Siliconで実施しました。ASanは同環境で
 runtime初期化がmain到達前に停止するため再実行できず、PR #2時点のASan/UBSan結果に今回のendpoint変更を
 含むとは扱いません。通常host stressとcallback revoke並行testは成功しています。
 
-次は実機で未検証です。
+2026-09-02にMacBook Air Speakersを物理出力として、Phase 2のBuilt-in出力MVPを実機確認しました。
+初回確認で見つかった次の2点は修正後に再検証済みです。
 
 - 初回実機起動でcontrol接続は確認したが、AUHAL output enableのscope指定が逆で
   `kAudioUnitErr_InvalidElement (-10877)`になった。scopeを`Output/element 0`へ修正後、実音声再生を確認済み
 - AUHALはproducer停止中もrenderを続けるため、空ring readがidle silenceをunderrunへ数百万frame加算していた。
-  完全な空ringはidleとして除外し、partial readだけをunderrunへ数えるよう修正済みで再計測待ち
-- `WriteMix`の実音声を選択物理出力へ再生
-- 左右の明示確認、64〜1024 frame、時間を記録した10分連続再生
-- app停止・再起動、helper切断、物理出力抜き差しの個別結果とgeneration更新の確認
-- 実機でのring fill、underrun/overrun、概算latency
+  完全な空ringはidleとして除外し、partial readだけをunderrunへ数えるよう修正後、停止中に増加しないことを確認済み
+
+次は追加の互換性・性能検証として未実施です。
+
+- USB等の着脱可能な物理出力の抜き差しと復旧
+- 実機での64/128/256/512/1024 frame個別試験（ホストテストでは検証済み）
+- 実測latency
 - Developer ID環境でのapp client designated requirement検証（開発版はcode-signing identifierを検査）
 
-コード経路とホスト側検証は完了していますが、coreaudiod、system LaunchDaemon、共有mapping、実音声は
-未検証です。Phase 2の合格条件は、この実機検証が終わるまで未達として扱います。
+coreaudiod、system LaunchDaemon、共有mapping、実音声を含むBuilt-in出力の主要経路は実機検証済みです。
+上記の未実施項目とIntel/他macOS/Developer ID条件を検証済みとは扱いません。
 
 実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。

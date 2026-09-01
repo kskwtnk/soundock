@@ -1,6 +1,6 @@
 # Phase 2以降のロードマップ
 
-更新日: 2026-09-01
+更新日: 2026-09-02
 
 ## 現在地
 
@@ -13,8 +13,10 @@ Phase 1とPhase 2前整理は完了しています。次の実機確認に合格
 - 選択状態が保存される
 - driverのインストール・アンインストールが正常に完了する
 
-仮想入力は無音です。仮想出力についてはDriver→共有ring→App→AUHALのコード経路を実装しましたが、
-helper/driverを再インストールした実機音声試験は未実施です。Phase 2の合格条件は未達です。
+仮想入力は無音です。仮想出力はDriver→共有ring→App→AUHALの経路を実装し、MacBook Air Speakersで
+左右・速度、10分連続再生、ring fill、XRUN、app再起動時のgeneration更新と古い音声の非再生を確認しました。
+Built-in出力のPhase 2 MVPは合格です。USB等の着脱可能な物理出力、実機buffer size別試験、latency、
+Developer ID、Intel/他macOSは未検証です。
 
 ## 依存関係
 
