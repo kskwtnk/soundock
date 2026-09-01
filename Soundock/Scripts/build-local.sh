@@ -4,6 +4,8 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PROJECT_DIR=$(dirname -- "$SCRIPT_DIR")
 
+"$SCRIPT_DIR/test-ring-buffer.sh"
+
 xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \
   -scheme Soundock -configuration Debug -sdk macosx \
   -derivedDataPath "$PROJECT_DIR/.build/app" CODE_SIGNING_ALLOWED=NO build
