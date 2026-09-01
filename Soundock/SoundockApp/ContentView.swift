@@ -9,7 +9,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Soundock")
                         .font(.largeTitle.bold())
-                    Text("Virtual audio router — Phase 1 prototype")
+                    Text("Virtual audio router — Phase 2 routing prototype")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -56,7 +56,11 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Device selection is persisted in UserDefaults.", systemImage: "checkmark.circle")
                     Label("The driver publishes 2-channel input and output streams.", systemImage: "checkmark.circle")
-                    Label("Audio forwarding and mixing are not implemented yet.", systemImage: "wrench.and.screwdriver")
+                    Label(outputStatusText, systemImage: outputStatusIcon)
+                    Text("Control: \(model.controlConnectionState) · Ring fill: \(model.outputRingFillFrames) · Underrun: \(model.outputUnderrunFrames) · Overrun: \(model.outputOverrunFrames) frames")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Label("Microphone capture and mixing remain Phase 3 work.", systemImage: "wrench.and.screwdriver")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
@@ -77,6 +81,23 @@ struct ContentView: View {
             }
         }
         .padding(26)
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            model.refreshRouterStatus()
+        }
+    }
+
+    private var outputStatusText: String {
+        switch model.outputRouterState {
+        case .stopped: return "Physical output routing is stopped."
+        case .starting: return "Physical output routing is starting."
+        case .running: return "System audio is routing to the selected physical output."
+        case let .unavailable(reason): return "Physical output unavailable: \(reason)"
+        case let .failed(reason): return "Physical output routing failed: \(reason)"
+        }
+    }
+
+    private var outputStatusIcon: String {
+        model.outputRouterState == .running ? "waveform.circle.fill" : "waveform.circle"
     }
 
     private var driverStatus: some View {

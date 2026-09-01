@@ -34,5 +34,9 @@
 			<string>14D75CC9-CDDB-41CC-906C-2FFA20A69A24</string>
 		</array>
 	</dict>
+	<key>AudioServerPlugIn_MachServices</key>
+	<array>
+		<string>com.kskwtnk.soundock.driver-control</string>
+	</array>
 </dict>
 </plist>

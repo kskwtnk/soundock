@@ -11,6 +11,7 @@ mkdir -p "$TEST_BUILD_DIR"
 xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -pedantic -pthread \
   -I"$PROJECT_DIR/Shared" \
   "$PROJECT_DIR/Shared/SoundockRingBuffer.c" \
+  "$PROJECT_DIR/Shared/SoundockDriverRingEndpoint.c" \
   "$PROJECT_DIR/Tests/SoundockRingBufferTests.c" \
   -o "$TEST_BINARY"
 

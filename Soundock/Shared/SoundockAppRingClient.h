@@ -1,0 +1,48 @@
+#ifndef SOUNDOCK_APP_RING_CLIENT_H
+#define SOUNDOCK_APP_RING_CLIENT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct SoundockAppRingClient SoundockAppRingClient;
+
+typedef enum SoundockAppRingClientState {
+    kSoundockAppRingClientStopped = 0,
+    kSoundockAppRingClientConnecting,
+    kSoundockAppRingClientConnected,
+    kSoundockAppRingClientFailed
+} SoundockAppRingClientState;
+
+typedef struct SoundockAppRingStats {
+    uint64_t fill_frames;
+    uint64_t underrun_frames;
+    uint64_t overrun_frames;
+} SoundockAppRingStats;
+
+SoundockAppRingClient *SoundockAppRingClientCreate(void);
+bool SoundockAppRingClientStart(SoundockAppRingClient *client);
+void SoundockAppRingClientStop(SoundockAppRingClient *client);
+void SoundockAppRingClientDestroy(SoundockAppRingClient *client);
+
+// C-compatible AUHAL source callback. The destination tail is left untouched
+// on underrun; AudioOutputRouter clears its scratch buffer before calling.
+uint32_t SoundockAppRingClientReadFrames(
+    void *context,
+    float *destination,
+    uint32_t frame_count
+);
+
+SoundockAppRingClientState SoundockAppRingClientGetState(
+    const SoundockAppRingClient *client
+);
+SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

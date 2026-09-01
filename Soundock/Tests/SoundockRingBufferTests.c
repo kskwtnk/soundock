@@ -1,6 +1,8 @@
+#include "SoundockDriverRingEndpoint.h"
 #include "SoundockRingBuffer.h"
 
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -382,6 +384,136 @@ static void TestInvalidInitialization(void)
     TestRingDestroy(ring);
 }
 
+static void TestDriverRingEndpoint(void)
+{
+    TestRing ring = TestRingCreate(64u);
+    SoundockDriverRingEndpoint endpoint;
+    SoundockDriverRingEndpointInitialize(&endpoint);
+
+    float input[8];
+    float output[8] = { 0.0f };
+    FillFrames(input, 4u, 500u);
+
+    SoundockRingResult unpublished = SoundockDriverRingEndpointWrite(&endpoint, input, 4u);
+    CHECK(unpublished.status == kSoundockRingStatusInvalidArgument && unpublished.frames == 0u);
+
+    SoundockDriverRingMapping invalid = {
+        .address = ring.mapping,
+        .mapped_size = ring.size,
+        .generation = TEST_GENERATION + 1u
+    };
+    CHECK(SoundockDriverRingEndpointPublish(&endpoint, &invalid) ==
+          kSoundockRingStatusGenerationMismatch);
+
+    SoundockDriverRingMapping mapping = {
+        .address = ring.mapping,
+        .mapped_size = ring.size,
+        .generation = TEST_GENERATION
+    };
+    CHECK(SoundockDriverRingEndpointPublish(&endpoint, &mapping) == kSoundockRingStatusOK);
+
+    SoundockRingResult write = SoundockDriverRingEndpointWrite(&endpoint, input, 4u);
+    CHECK(write.status == kSoundockRingStatusOK && write.frames == 4u);
+    SoundockRingResult read = SoundockRingRead(
+        ring.mapping, ring.size, TEST_GENERATION, output, 4u);
+    CHECK(read.status == kSoundockRingStatusOK && read.frames == 4u);
+    CheckFrames(output, 4u, 500u);
+
+    SoundockDriverRingEndpointUnpublish(&endpoint);
+    SoundockRingResult after_unpublish = SoundockDriverRingEndpointWrite(&endpoint, input, 4u);
+    CHECK(after_unpublish.status == kSoundockRingStatusInvalidArgument &&
+          after_unpublish.frames == 0u);
+    SoundockDriverRingEndpointWaitForQuiescence(&endpoint);
+
+    TestRingDestroy(ring);
+}
+
+typedef struct EndpointStressContext {
+    SoundockDriverRingEndpoint *endpoint;
+    _Atomic(bool) stop;
+    _Atomic(uint64_t) iterations;
+    float frames[128u * 2u];
+} EndpointStressContext;
+
+static void *EndpointStressWriter(void *raw_context)
+{
+    EndpointStressContext *context = raw_context;
+    while(!atomic_load_explicit(&context->stop, memory_order_acquire))
+    {
+        (void)SoundockDriverRingEndpointWrite(context->endpoint, context->frames, 128u);
+        (void)atomic_fetch_add_explicit(&context->iterations, 1u, memory_order_relaxed);
+    }
+    return NULL;
+}
+
+static void TestEndpointConcurrentRevoke(void)
+{
+    TestRing ring = TestRingCreate(256u);
+    SoundockDriverRingEndpoint endpoint;
+    SoundockDriverRingEndpointInitialize(&endpoint);
+    SoundockDriverRingMapping mapping = {
+        .address = ring.mapping,
+        .mapped_size = ring.size,
+        .generation = TEST_GENERATION
+    };
+    CHECK(SoundockDriverRingEndpointPublish(&endpoint, &mapping) == kSoundockRingStatusOK);
+
+    EndpointStressContext context = { .endpoint = &endpoint };
+    atomic_init(&context.stop, false);
+    atomic_init(&context.iterations, 0u);
+    FillFrames(context.frames, 128u, 900u);
+
+    pthread_t writer;
+    const int writer_status = pthread_create(&writer, NULL, EndpointStressWriter, &context);
+    CHECK(writer_status == 0);
+    if(writer_status != 0)
+    {
+        SoundockDriverRingEndpointUnpublish(&endpoint);
+        SoundockDriverRingEndpointWaitForQuiescence(&endpoint);
+        TestRingDestroy(ring);
+        return;
+    }
+    struct timespec deadline;
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &deadline) == 0);
+    deadline.tv_sec += 5;
+    while(atomic_load_explicit(&context.iterations, memory_order_acquire) < 1000u)
+    {
+        struct timespec now;
+        if(clock_gettime(CLOCK_MONOTONIC, &now) != 0 || now.tv_sec >= deadline.tv_sec)
+        {
+            CHECK(false);
+            atomic_store_explicit(&context.stop, true, memory_order_release);
+            CHECK(pthread_join(writer, NULL) == 0);
+            SoundockDriverRingEndpointUnpublish(&endpoint);
+            SoundockDriverRingEndpointWaitForQuiescence(&endpoint);
+            TestRingDestroy(ring);
+            return;
+        }
+        sched_yield();
+    }
+
+    SoundockDriverRingEndpointUnpublish(&endpoint);
+    SoundockDriverRingEndpointWaitForQuiescence(&endpoint);
+    TestRingDestroy(ring);
+
+    const uint64_t target = atomic_load_explicit(
+        &context.iterations,
+        memory_order_acquire
+    ) + 10000u;
+    while(atomic_load_explicit(&context.iterations, memory_order_acquire) < target)
+    {
+        struct timespec now;
+        if(clock_gettime(CLOCK_MONOTONIC, &now) != 0 || now.tv_sec >= deadline.tv_sec)
+        {
+            CHECK(false);
+            break;
+        }
+        sched_yield();
+    }
+    atomic_store_explicit(&context.stop, true, memory_order_release);
+    CHECK(pthread_join(writer, NULL) == 0);
+}
+
 int main(void)
 {
     TestABILayout();
@@ -392,6 +524,8 @@ int main(void)
     TestConcurrentStress();
     TestABIAndGenerationRejection();
     TestInvalidInitialization();
+    TestDriverRingEndpoint();
+    TestEndpointConcurrentRevoke();
 
     if(gFailures != 0u)
     {
