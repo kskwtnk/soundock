@@ -59,6 +59,9 @@ Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを�
 
 ## Phase 3 — マイクとシステム音声の仮想入力化
 
+詳細な実装単位は[PHASE3_PLAN.md](PHASE3_PLAN.md)を正本とします。Phase 2の合格条件と実機検証が
+着手ゲートであり、未達の間はPhase 3の音声実装を統合しません。
+
 成果物:
 
 - 選択した物理マイクをAUHALでcapture

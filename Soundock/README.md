@@ -11,7 +11,8 @@ AppのAUHALを経由して選択物理出力へ転送します。ローカルbui
 
 詳細は[設計書](docs/DESIGN.md)、[実装状況](docs/IMPLEMENTATION_STATUS.md)、
 [ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、
-[Phase 2実機検証手順](docs/PHASE2_VALIDATION.md)を参照してください。
+[Phase 2実機検証手順](docs/PHASE2_VALIDATION.md)、
+[Phase 3実装計画](docs/PHASE3_PLAN.md)を参照してください。
 
 ## 構成
 
