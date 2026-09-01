@@ -92,7 +92,14 @@ static void TestCallbackSizes(void)
     TestRing ring = TestRingCreate(2048u);
     float *input = malloc(1024u * 2u * sizeof(float));
     float *output = malloc(1024u * 2u * sizeof(float));
-    CHECK(input != NULL && output != NULL);
+    if(input == NULL || output == NULL)
+    {
+        fprintf(stderr, "Unable to allocate callback test buffers\n");
+        free(input);
+        free(output);
+        TestRingDestroy(ring);
+        exit(2);
+    }
 
     for(size_t index = 0u; index < sizeof(sizes) / sizeof(sizes[0]); ++index)
     {
