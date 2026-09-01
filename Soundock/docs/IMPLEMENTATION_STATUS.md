@@ -1,0 +1,57 @@
+# 実装状況
+
+## Phase 1 — 完了
+
+- SwiftUIアプリとAudioServerPlugInを別ターゲットとして同一Xcodeプロジェクトに収録
+- Core Audio HALから入力・出力デバイスを列挙
+- GUIで物理入力・出力を選択し、UIDをUserDefaultsへ保存
+- `com.kskwtnk.soundock.device`の有無によるドライバ状態表示
+- `Soundock Virtual Device`を2入力・2出力、48 kHz、interleaved Float32 PCMとして公開するコード
+- ドライバのタイムスタンプ、開始・停止、標準プロパティ、無音入力、出力破棄
+- 管理者操作を自動実行しないインストール・アンインストール補助
+
+検証環境はXcode 26.1.1、macOS 26.1 SDK、Apple Siliconです。両ターゲットのDebugビルド、
+ad-hoc署名、HALへのインストール、Audio MIDI設定とサウンド設定への表示、GUI検出、
+選択保存、アンインストール後の消失を確認しました。
+
+## Phase 2前整理 — 完了
+
+- bundle IDとUIDを`com.kskwtnk.soundock`名前空間へ統一
+- CFPlugIn Factory UUIDをSoundock固有値へ変更（AudioServerPlugIn type UUIDはApple定義値を維持）
+- サンプル由来のData Source controlsをHALのOwnedObjects/ControlListから除外
+- GUIの通常PickerからVirtual/Aggregate transportを除外
+- 物理候補が0件の場合の空状態を追加
+- ローカルビルド後のbundle ad-hoc署名と厳格検証を自動化
+- インストール前の署名検証を追加
+
+新ビルドの再インストール後、Sound設定に余分な`Data Source Item`が出ないこと、GUI Pickerに
+BlackHole等のVirtual deviceやAggregate deviceが出ないこと、driver検出、物理入出力選択を実機確認しました。
+
+## 引き続き未検証
+
+- Intel Mac、macOS 13/14/15/26それぞれでの実機互換性
+- Developer ID署名、`.pkg`化、notarization、Gatekeeper評価
+
+インストール操作は引き続き自動化せず、ユーザーが明示的に実行します。
+
+## Phase 2 — 未実装
+
+- Driver→App共有リングバッファ
+- 仮想出力の`WriteMix`データを選択物理出力へAUHALで再生
+- XPC/Mach制御チャネル、接続断時の無音化、バッファ統計
+
+実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
+Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。
+
+## Phase 3 — 未実装
+
+- 選択物理マイクのAUHALキャプチャ
+- マイクと共有対象システム音のミックス
+- App→Driver共有リングバッファと仮想入力`ReadInput`
+- macOS 14.2+ Core Audio tapを利用した会議アプリ除外モード
+
+## Phase 4 — 未実装
+
+- 非同期サンプルレート変換とクロックドリフト制御
+- 音量、ミュート、メーター、モニタリング、再接続、抜き差し、スリープ復帰
+- AEC/feedback安全策、遅延・XRUN・長時間ドリフトの自動テスト
