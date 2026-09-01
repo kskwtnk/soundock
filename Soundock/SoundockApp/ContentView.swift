@@ -57,7 +57,7 @@ struct ContentView: View {
                     Label("Device selection is persisted in UserDefaults.", systemImage: "checkmark.circle")
                     Label("The driver publishes 2-channel input and output streams.", systemImage: "checkmark.circle")
                     Label(outputStatusText, systemImage: outputStatusIcon)
-                    Text("Control: \(model.controlConnectionState) · Ring fill: \(model.outputRingFillFrames) · Underrun: \(model.outputUnderrunFrames) · Overrun: \(model.outputOverrunFrames) frames")
+                    Text("Control: \(model.controlConnectionState) · Generation: \(model.outputRingGeneration) · Ring fill: \(model.outputRingFillFrames) · Underrun: \(model.outputUnderrunFrames) · Overrun: \(model.outputOverrunFrames) frames")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Label("Microphone capture and mixing remain Phase 3 work.", systemImage: "wrench.and.screwdriver")

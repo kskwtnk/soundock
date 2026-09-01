@@ -18,6 +18,7 @@ typedef enum SoundockAppRingClientState {
 } SoundockAppRingClientState;
 
 typedef struct SoundockAppRingStats {
+    uint64_t generation;
     uint64_t fill_frames;
     uint64_t underrun_frames;
     uint64_t overrun_frames;

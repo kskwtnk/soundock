@@ -302,7 +302,7 @@ SoundockAppRingClientState SoundockAppRingClientGetState(
 
 SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client)
 {
-    SoundockAppRingStats stats = { 0u, 0u, 0u };
+    SoundockAppRingStats stats = { 0u, 0u, 0u, 0u };
     if(client == NULL)
     {
         return stats;
@@ -329,6 +329,7 @@ SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client
         return stats;
     }
     const SoundockRingHeader *header = mapping->address;
+    stats.generation = header->metadata.generation;
     stats.fill_frames = SoundockRingFillFrames(header);
     stats.underrun_frames = atomic_load_explicit(
         &header->consumer.underrun_frames,

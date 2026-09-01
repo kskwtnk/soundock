@@ -11,6 +11,7 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var outputUnderrunFrames: UInt64 = 0
     @Published private(set) var outputOverrunFrames: UInt64 = 0
     @Published private(set) var outputRingFillFrames: UInt64 = 0
+    @Published private(set) var outputRingGeneration: UInt64 = 0
     @Published private(set) var controlConnectionState = "Stopped"
     @Published private(set) var errorMessage: String?
 
@@ -211,6 +212,7 @@ final class RouterViewModel: ObservableObject {
             outputUnderrunFrames = stats.underrun_frames
             outputOverrunFrames = stats.overrun_frames
             outputRingFillFrames = stats.fill_frames
+            outputRingGeneration = stats.generation
             switch SoundockAppRingClientGetState(ringClient) {
             case kSoundockAppRingClientStopped: controlConnectionState = "Stopped"
             case kSoundockAppRingClientConnecting: controlConnectionState = "Connecting"
@@ -221,6 +223,7 @@ final class RouterViewModel: ObservableObject {
             outputUnderrunFrames = 0
             outputOverrunFrames = 0
             outputRingFillFrames = 0
+            outputRingGeneration = 0
             controlConnectionState = "Failed"
         }
     }

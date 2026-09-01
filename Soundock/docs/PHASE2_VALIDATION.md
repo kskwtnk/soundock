@@ -45,6 +45,7 @@ Macを再起動します。再起動後、Audio MIDI設定で`Soundock Virtual D
 
 - 音声再生中にSoundockアプリを終了し、coreaudiodと他の音声アプリが継続することを確認する
 - Soundockアプリを再起動し、古い音声を再生せず新しいgenerationで再接続することを確認する
+- GUIに表示されるgeneration番号が再起動前後で変わることを記録する
 - 物理出力を抜き差しし、クラッシュせずGUIが停止またはerror状態を示すことを確認する
 - 再選択またはRefresh後に安全に再開できることを確認する
 
