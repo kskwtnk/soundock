@@ -29,10 +29,23 @@ enum AudioOutputRouterError: LocalizedError {
         case let .unsupportedFormat(reason):
             return "The selected physical output is not supported: \(reason)."
         case let .coreAudio(status, operation):
-            return "\(operation) failed (Core Audio status \(status))."
+            return "\(operation) failed (\(coreAudioStatusName(status)); Core Audio status \(status))."
         case let .callbackFrameLimitExceeded(frames):
             return "The physical output requested an unsupported callback size (\(frames) frames)."
         }
+    }
+}
+
+private func coreAudioStatusName(_ status: OSStatus) -> String {
+    switch status {
+    case kAudioUnitErr_InvalidProperty: return "invalid property"
+    case kAudioUnitErr_InvalidParameter: return "invalid parameter"
+    case kAudioUnitErr_InvalidElement: return "invalid element"
+    case kAudioUnitErr_FailedInitialization: return "failed initialization"
+    case kAudioUnitErr_FormatNotSupported: return "format not supported"
+    case kAudioUnitErr_InvalidScope: return "invalid scope"
+    case kAudioUnitErr_PropertyNotWritable: return "property not writable"
+    default: return "Core Audio error"
     }
 }
 
@@ -190,7 +203,7 @@ final class AudioOutputRouter {
             AudioUnitSetProperty(
                 unit,
                 kAudioOutputUnitProperty_EnableIO,
-                kAudioUnitScope_Input,
+                kAudioUnitScope_Output,
                 0,
                 &enableOutput,
                 UInt32(MemoryLayout<UInt32>.size)
@@ -203,7 +216,7 @@ final class AudioOutputRouter {
             AudioUnitSetProperty(
                 unit,
                 kAudioOutputUnitProperty_EnableIO,
-                kAudioUnitScope_Output,
+                kAudioUnitScope_Input,
                 1,
                 &disableInput,
                 UInt32(MemoryLayout<UInt32>.size)
