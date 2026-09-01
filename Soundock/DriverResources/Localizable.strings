@@ -1,0 +1,14 @@
+/*
+See the LICENSE.txt file for this sample’s licensing information.
+
+Abstract:
+Localized strings displayed by the device.
+*/
+
+DeviceName = "Soundock Virtual Device";
+InputStreamName = "Soundock Virtual Input";
+OutputStreamName = "Soundock Virtual Output";
+ManufacturerName = "Soundock";
+MasterElementName = "Master";
+LeftElementName = "Left";
+RightElementName = "Right";
