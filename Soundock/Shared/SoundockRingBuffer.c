@@ -262,12 +262,18 @@ SoundockRingResult SoundockRingRead(
         atomic_store_explicit(
             &header->consumer.read_frame_index, read_index + frames_to_read, memory_order_release);
     }
+    // A completely empty ring is expected while the producer is idle. Count
+    // only partial callbacks as underruns so an always-running AUHAL consumer
+    // does not turn idle silence into millions of false XRUN frames.
     if(frames_to_read < requested_frames)
     {
-        atomic_fetch_add_explicit(
-            &header->consumer.underrun_frames,
-            requested_frames - frames_to_read,
-            memory_order_relaxed);
+        if(frames_to_read > 0u)
+        {
+            atomic_fetch_add_explicit(
+                &header->consumer.underrun_frames,
+                requested_frames - frames_to_read,
+                memory_order_relaxed);
+        }
         result.status = kSoundockRingStatusInsufficientSpace;
     }
     result.frames = frames_to_read;

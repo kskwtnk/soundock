@@ -21,6 +21,9 @@ A minimal user-space driver.
 #include <stdint.h>
 #include <sys/syslog.h>
 
+#include "Shared/SoundockDriverRingEndpoint.h"
+#include "Shared/SoundockDriverControlClient.h"
+
 //==================================================================================================
 #pragma mark -
 #pragma mark Macros
@@ -148,6 +151,8 @@ static Float64								gDevice_HostTicksPerFrame		= 0.0;
 static UInt64								gDevice_NumberTimeStamps		= 0;
 static Float64								gDevice_AnchorSampleTime		= 0.0;
 static UInt64								gDevice_AnchorHostTime			= 0;
+static SoundockDriverRingEndpoint			gDevice_OutputRingEndpoint		= { 0 };
+static SoundockDriverControlClient			gDevice_ControlClient			= { 0 };
 
 static bool									gStream_Input_IsActive			= true;
 static bool									gStream_Output_IsActive			= true;
@@ -437,6 +442,11 @@ static OSStatus	SoundockDriver_Initialize(AudioServerPlugInDriverRef inDriver, A
 	Float64 theHostClockFrequency = (Float64)theTimeBaseInfo.denom / (Float64)theTimeBaseInfo.numer;
 	theHostClockFrequency *= 1000000000.0;
 	gDevice_HostTicksPerFrame = theHostClockFrequency / gDevice_SampleRate;
+	SoundockDriverRingEndpointInitialize(&gDevice_OutputRingEndpoint);
+	(void)SoundockDriverControlClientStart(
+		&gDevice_ControlClient,
+		&gDevice_OutputRingEndpoint
+	);
 	
 Done:
 	return theAnswer;
@@ -4173,7 +4183,18 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad device ID");
 	FailWithAction((inStreamObjectID != kObjectID_Stream_Input) && (inStreamObjectID != kObjectID_Stream_Output), theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad stream ID");
 
-	//	clear the buffer if this iskAudioServerPlugInIOOperationReadInput
+	// The output path is producer-only. A control-plane mapping may be absent while
+	// the app is not connected; dropping frames is the safe realtime fallback.
+	if(inOperationID == kAudioServerPlugInIOOperationWriteMix)
+	{
+		(void)SoundockDriverRingEndpointWrite(
+			&gDevice_OutputRingEndpoint,
+			(const float *)ioMainBuffer,
+			inIOBufferFrameSize
+		);
+	}
+
+	//	clear the buffer if this is kAudioServerPlugInIOOperationReadInput
 	if(inOperationID == kAudioServerPlugInIOOperationReadInput)
 	{
 		//	we are always dealing with a 2 channel 32 bit float buffer

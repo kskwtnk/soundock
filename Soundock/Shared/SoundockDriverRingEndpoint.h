@@ -1,0 +1,53 @@
+#ifndef SOUNDOCK_DRIVER_RING_ENDPOINT_H
+#define SOUNDOCK_DRIVER_RING_ENDPOINT_H
+
+#include "SoundockRingBuffer.h"
+
+#include <stdatomic.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// A control-plane owner supplies an immutable descriptor for a validated shared mapping.
+// It must keep both the descriptor and its mapping alive until it has unpublished the
+// descriptor and every driver callback that could have loaded it is quiescent.
+typedef struct SoundockDriverRingMapping {
+    void *address;
+    size_t mapped_size;
+    uint64_t generation;
+} SoundockDriverRingMapping;
+
+typedef struct SoundockDriverRingEndpoint {
+    _Atomic(const SoundockDriverRingMapping *) published_mapping;
+    _Atomic(uint64_t) callback_gate;
+} SoundockDriverRingEndpoint;
+
+void SoundockDriverRingEndpointInitialize(SoundockDriverRingEndpoint *endpoint);
+
+// Publish, Unpublish, and WaitForQuiescence are control-plane operations. Publish requires a
+// closed, drained endpoint. Unpublish first closes the endpoint to new callbacks; the owner
+// must then call WaitForQuiescence before modifying or unmapping the descriptor's memory.
+SoundockRingStatus SoundockDriverRingEndpointPublish(
+    SoundockDriverRingEndpoint *endpoint,
+    const SoundockDriverRingMapping *mapping
+);
+void SoundockDriverRingEndpointUnpublish(SoundockDriverRingEndpoint *endpoint);
+
+// Control-plane only. Call after Unpublish before changing or releasing the descriptor or
+// mapping that was previously published. This clears the published descriptor after draining.
+void SoundockDriverRingEndpointWaitForQuiescence(SoundockDriverRingEndpoint *endpoint);
+
+// This is safe for the realtime callback: it uses a bounded atomic gate, then invokes the
+// bounded SPSC write. No mapping or a closed endpoint means that frames are dropped.
+SoundockRingResult SoundockDriverRingEndpointWrite(
+    SoundockDriverRingEndpoint *endpoint,
+    const float *interleaved_frames,
+    uint32_t frame_count
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

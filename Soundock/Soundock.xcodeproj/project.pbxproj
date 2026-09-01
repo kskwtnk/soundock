@@ -12,6 +12,13 @@
 		A10000000000000000000003 /* RouterViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* RouterViewModel.swift */; };
 		A10000000000000000000004 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* ContentView.swift */; };
 		A10000000000000000000005 /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2D7477EC157823CF00412279 /* CoreAudio.framework */; };
+		A10000000000000000000006 /* AudioOutputRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* AudioOutputRouter.swift */; };
+		A10000000000000000000007 /* SoundockRingBuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* SoundockRingBuffer.c */; };
+		A10000000000000000000008 /* SoundockAppRingClient.c in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001A /* SoundockAppRingClient.c */; };
+		A10000000000000000000009 /* SoundockRingBuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* SoundockRingBuffer.c */; };
+		A1000000000000000000000A /* SoundockDriverRingEndpoint.c in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001C /* SoundockDriverRingEndpoint.c */; };
+		A1000000000000000000000B /* SoundockDriverControlClient.c in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001E /* SoundockDriverControlClient.c */; };
+		A1000000000000000000000C /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000070 /* AudioToolbox.framework */; };
 		2D46CA7B17D6ADCA00049D4A /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 2D46CA7817D6AD8A00049D4A /* Localizable.strings */; };
 		2D616EF415B8C82500D598BD /* SoundockDriver.c in Sources */ = {isa = PBXBuildFile; fileRef = 2D616EF215B8C82500D598BD /* SoundockDriver.c */; };
 		2D7477AD1578168D00412279 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2D7477AC1578168D00412279 /* CoreFoundation.framework */; };
@@ -24,6 +31,18 @@
 		A10000000000000000000013 /* RouterViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouterViewModel.swift; sourceTree = "<group>"; };
 		A10000000000000000000014 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A10000000000000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000016 /* AudioOutputRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioOutputRouter.swift; sourceTree = "<group>"; };
+		A10000000000000000000017 /* SoundockApp-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "SoundockApp-Bridging-Header.h"; sourceTree = "<group>"; };
+		A10000000000000000000018 /* SoundockRingBuffer.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SoundockRingBuffer.c; sourceTree = "<group>"; };
+		A10000000000000000000019 /* SoundockRingBuffer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SoundockRingBuffer.h; sourceTree = "<group>"; };
+		A1000000000000000000001A /* SoundockAppRingClient.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SoundockAppRingClient.c; sourceTree = "<group>"; };
+		A1000000000000000000001B /* SoundockAppRingClient.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SoundockAppRingClient.h; sourceTree = "<group>"; };
+		A1000000000000000000001C /* SoundockDriverRingEndpoint.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SoundockDriverRingEndpoint.c; sourceTree = "<group>"; };
+		A1000000000000000000001D /* SoundockDriverRingEndpoint.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SoundockDriverRingEndpoint.h; sourceTree = "<group>"; };
+		A1000000000000000000001E /* SoundockDriverControlClient.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SoundockDriverControlClient.c; sourceTree = "<group>"; };
+		A1000000000000000000001F /* SoundockDriverControlClient.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SoundockDriverControlClient.h; sourceTree = "<group>"; };
+		A10000000000000000000070 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
+		A10000000000000000000071 /* SoundockControlProtocol.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SoundockControlProtocol.h; sourceTree = "<group>"; };
 		240809789204617AC6E7E0C1 /* SampleCode.xcconfig */ = {isa = PBXFileReference; name = SampleCode.xcconfig; path = Configuration/SampleCode.xcconfig; sourceTree = "<group>"; };
 		28A5BED065690C77037B414B /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		2D616EF115B8C82500D598BD /* SoundockDriver-Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = "SoundockDriver-Info.plist"; sourceTree = "<group>"; };
@@ -44,6 +63,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000005 /* CoreAudio.framework in Frameworks */,
+				A1000000000000000000000C /* AudioToolbox.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -62,6 +82,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000030 /* SoundockApp */,
+				A10000000000000000000031 /* Shared */,
 				28A5BED065690C77037B414B /* README.md */,
 				2D46CA7817D6AD8A00049D4A /* Localizable.strings */,
 				2D616EF115B8C82500D598BD /* SoundockDriver-Info.plist */,
@@ -118,9 +139,27 @@
 				A10000000000000000000012 /* AudioDevice.swift */,
 				A10000000000000000000013 /* RouterViewModel.swift */,
 				A10000000000000000000014 /* ContentView.swift */,
+				A10000000000000000000016 /* AudioOutputRouter.swift */,
+				A10000000000000000000017 /* SoundockApp-Bridging-Header.h */,
 				A10000000000000000000015 /* Info.plist */,
 			);
 			path = SoundockApp;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000031 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000018 /* SoundockRingBuffer.c */,
+				A10000000000000000000019 /* SoundockRingBuffer.h */,
+				A1000000000000000000001A /* SoundockAppRingClient.c */,
+				A1000000000000000000001B /* SoundockAppRingClient.h */,
+				A1000000000000000000001C /* SoundockDriverRingEndpoint.c */,
+				A1000000000000000000001D /* SoundockDriverRingEndpoint.h */,
+				A1000000000000000000001E /* SoundockDriverControlClient.c */,
+				A1000000000000000000001F /* SoundockDriverControlClient.h */,
+				A10000000000000000000071 /* SoundockControlProtocol.h */,
+			);
+			path = Shared;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -223,6 +262,9 @@
 				A10000000000000000000002 /* AudioDevice.swift in Sources */,
 				A10000000000000000000003 /* RouterViewModel.swift in Sources */,
 				A10000000000000000000004 /* ContentView.swift in Sources */,
+				A10000000000000000000006 /* AudioOutputRouter.swift in Sources */,
+				A10000000000000000000007 /* SoundockRingBuffer.c in Sources */,
+				A10000000000000000000008 /* SoundockAppRingClient.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -231,6 +273,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				2D616EF415B8C82500D598BD /* SoundockDriver.c in Sources */,
+				A10000000000000000000009 /* SoundockRingBuffer.c in Sources */,
+				A1000000000000000000000A /* SoundockDriverRingEndpoint.c in Sources */,
+				A1000000000000000000000B /* SoundockDriverControlClient.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -261,6 +306,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "SoundockApp/SoundockApp-Bridging-Header.h";
 				SDKROOT = macosx;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -280,6 +326,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "SoundockApp/SoundockApp-Bridging-Header.h";
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -297,6 +344,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "SoundockApp/SoundockApp-Bridging-Header.h";
 				SDKROOT = macosx;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;

@@ -48,6 +48,8 @@ Phase 2では物理マイクの取得と仮想入力へのミックスは行い�
 - 制御接続にはMach/XPCを使い、音声サンプル自体はXPCメッセージで運ばない
 - Mach service名は`com.kskwtnk.soundock.driver-control`に固定し、driver plistの
   `AudioServerPlugIn_MachServices`へ登録する
+- system LaunchDaemonのcontrol helperが`MAP_SHARED` ringを所有し、XPC shared-memory objectとして
+  DriverとAppへ配布する。control messageはhandle、size、generation、状態だけを運ぶ
 - Driver先行、App先行、App終了、クラッシュ、再起動の全順序で安全に切断・再接続できるようにする
 - 再接続時はgenerationを更新し、realtime外で旧mappingを破棄する。旧generationの音声を再生しない
 

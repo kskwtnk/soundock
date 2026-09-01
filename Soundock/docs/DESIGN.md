@@ -19,7 +19,7 @@ SoundockDriver.driver  ── output ring ──▶ Router Engine ──▶ phys
     └────────────── input ring ◀──── mix / SRC ────┘
                     shared memory
 
-Control plane: GUI ── XPC/Mach ── driver control endpoint
+Control plane: GUI / Driver ── XPC/Mach ── system control helper
 ```
 
 Phase 1では`.driver`公開とGUI選択保存までを実装し、リングバッファ以降は無音/破棄である。
@@ -68,6 +68,15 @@ AudioServerPlugInは制限されたcoreaudiod環境で実行され、プラグ�
 制御面はXPC/Mach、データ面は共有メモリに分ける。XPCメッセージでオーディオバッファを毎周期送ると、allocation、
 serialization、priority inversionが発生するため不採用とする。
 
+Phase 2では`com.kskwtnk.soundock.driver-control`をsystem LaunchDaemonのMach serviceとして登録する。
+helperが`MAP_SHARED`領域を作成して`xpc_shmem` objectとしてAppとDriverへ渡し、両clientはmappingを
+`SoundockRingValidate`してからcallbackへ公開する。制御メッセージはrole、protocol version、mapped size、
+generation、shared-memory handleだけを扱い、音声sampleを含めない。AudioServerPlugIn側は同service名を
+`AudioServerPlugIn_MachServices`へ列挙する。
+
+mapping revokeでは、まずatomic gateで新規callback参照を閉じ、active callbackが0になるまで非realtime側で待ち、
+公開pointerを消してからunmapする。app再接続とhelper再起動では新mappingとgenerationを配布し、旧ringを再生しない。
+
 共有領域は方向ごとに1本のSPSCリングを持つ。
 
 - Driver→App: system output stereo frames
@@ -77,6 +86,10 @@ serialization、priority inversionが発生するため不採用とする。
 - indexは単調増加64-bit atomic。writerとreaderが所有するindexを分離しcache line paddingする
 - 接続時にMach memory entry相当のhandleをcontrol channelで交換
 - 再接続時はgenerationを更新し、旧mappingをリアルタイムスレッド外で破棄
+
+helperはdriver接続を`_coreaudiod` UID、app接続を接続processのcode-signing identifier
+`com.kskwtnk.soundock`で検査する。Developer ID配布ではidentifierに加えてdesignated requirementを固定し、
+同じidentifierを自己署名した別processによるring取得も拒否する。
 
 Phase 1にはIPCを入れない。Phase 2でMach service名を確定して`AudioServerPlugIn_MachServices`を追加する。
 

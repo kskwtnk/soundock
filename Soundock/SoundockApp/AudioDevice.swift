@@ -29,6 +29,33 @@ enum AudioDeviceError: LocalizedError {
 struct AudioDeviceService {
     static let virtualDeviceUID = "com.kskwtnk.soundock.device"
 
+    /// Resolves a persistent UID again immediately before configuring an AUHAL.
+    /// AudioDeviceID values are not persistent across device re-enumeration.
+    func deviceID(forUID uid: String) throws -> AudioDeviceID? {
+        try devicesIncludingVirtual().first(where: { $0.uid == uid })?.id
+    }
+
+    func nominalSampleRate(for deviceID: AudioDeviceID) throws -> Double {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var byteCount = UInt32(MemoryLayout<Double>.size)
+        var value = 0.0
+        try check(
+            AudioObjectGetPropertyData(deviceID, &address, 0, nil, &byteCount, &value),
+            "Reading nominal sample rate"
+        )
+        return value
+    }
+
+    func supportsMVPOutput(_ device: AudioDevice) throws -> Bool {
+        guard device.outputChannels == 2 else { return false }
+        guard let id = try deviceID(forUID: device.uid) else { return false }
+        return abs(try nominalSampleRate(for: id) - 48_000.0) < 0.5
+    }
+
     func devices() throws -> [AudioDevice] {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,

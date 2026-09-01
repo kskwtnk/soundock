@@ -34,22 +34,52 @@ BlackHole等のVirtual deviceやAggregate deviceが出ないこと、driver検�
 
 インストール操作は引き続き自動化せず、ユーザーが明示的に実行します。
 
-## Phase 2 — 基盤実装中
+## Phase 2 — Built-in出力のMVP実機検証完了
 
 - Driver→App共有リングバッファの固定幅C ABIと純C SPSC操作を実装
 - producer/consumer indexを128 byte境界で分離し、C11 atomicのrelease/acquireで公開
 - overflow時のdrop-newest、underrun frame数、ABI/generation不一致の安全な拒否を実装
 - ABI size/offset/alignment、64/128/256/512/1024 frame、payload/index wrap、full/empty、oversize、
   ABI/generation不一致、pthread producer/consumer stressをホストテスト済み
+- system LaunchDaemonが所有する`com.kskwtnk.soundock.driver-control` Mach serviceを追加
+- XPC shared-memory objectでDriver→App ring mapping、size、generationだけを交換する制御面を実装
+- Driverの`WriteMix`を共有ring producerへ接続し、未接続・overflow時は非blockingでdrop
+- mapping revoke時に新規callbackを閉じ、active callbackをdrainしてからunmapするatomic gateを実装
+- App側に共有ring consumerと、選択した48 kHz stereo物理出力へ再生するAUHAL output engineを実装
+- GUIへcontrol connection、ring fill、underrun/overrun、物理出力状態を追加
+- helper、app、driverのローカルad-hoc署名、両Xcode targetのDebug build、plist/shell構文を検証済み
+- 一時user LaunchAgentを使うcontrol integration testで、launchd起動、code-signing identifier認証、
+  XPC handshake、`xpc_shmem` mapping、ABI/generation検証、終了後のservice解除を確認済み
+- system LaunchDaemonと新driverの実機インストール後、GUIの`Driver detected`とcontrol `Connected`を確認済み
+- 48 kHz stereo test toneとYouTube Musicが選択物理出力から再生され、聴感上の速度異常、停止、
+  crashがないことを確認。観測ring fillは約3000〜10000 / 16384 frames、overrunは0
+- 48 kHz stereo test toneで左右と速度を確認し、YouTube Musicを10分連続再生して停止、crash、
+  明白な周期noiseがないことを確認
+- 観測ring fillは約3000〜10000 / 16384 frames、overrunは0
+- producer停止中の空ringをidleとして扱う修正後、停止中にunderrunが増加しないことを確認
+- app終了・再起動後にgenerationが更新され、古いring内容を再生せず再接続することを確認
 
-次は未実装・未検証です。
+このコード検証はXcode 26.1.1、macOS 26.6.2、Apple Siliconで実施しました。ASanは同環境で
+runtime初期化がmain到達前に停止するため再実行できず、PR #2時点のASan/UBSan結果に今回のendpoint変更を
+含むとは扱いません。通常host stressとcallback revoke並行testは成功しています。
 
-- 共有メモリの作成・Mach/XPCによるdriver/app間mapping
-- Driver→App共有リングバッファの`WriteMix`統合
-- 仮想出力の`WriteMix`データを選択物理出力へAUHALで再生
-- XPC/Mach制御チャネル、接続断時の無音化、バッファ統計
+2026-09-02にMacBook Air Speakersを物理出力として、Phase 2のBuilt-in出力MVPを実機確認しました。
+初回確認で見つかった次の2点は修正後に再検証済みです。
 
-リングバッファ基盤はホストプロセス内のテストのみで、coreaudiod、共有メモリ、実機音声では未検証です。
+- 初回実機起動でcontrol接続は確認したが、AUHAL output enableのscope指定が逆で
+  `kAudioUnitErr_InvalidElement (-10877)`になった。scopeを`Output/element 0`へ修正後、実音声再生を確認済み
+- AUHALはproducer停止中もrenderを続けるため、空ring readがidle silenceをunderrunへ数百万frame加算していた。
+  完全な空ringはidleとして除外し、partial readだけをunderrunへ数えるよう修正後、停止中に増加しないことを確認済み
+
+次は追加の互換性・性能検証として未実施です。
+
+- USB等の着脱可能な物理出力の抜き差しと復旧
+- 実機での64/128/256/512/1024 frame個別試験（ホストテストでは検証済み）
+- 実測latency
+- Developer ID環境でのapp client designated requirement検証（開発版はcode-signing identifierを検査）
+
+coreaudiod、system LaunchDaemon、共有mapping、実音声を含むBuilt-in出力の主要経路は実機検証済みです。
+上記の未実施項目とIntel/他macOS/Developer ID条件を検証済みとは扱いません。
 
 実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。

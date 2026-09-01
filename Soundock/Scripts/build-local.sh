@@ -5,6 +5,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PROJECT_DIR=$(dirname -- "$SCRIPT_DIR")
 
 "$SCRIPT_DIR/test-ring-buffer.sh"
+"$SCRIPT_DIR/build-control-service.sh"
 
 xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \
   -scheme Soundock -configuration Debug -sdk macosx \
