@@ -56,3 +56,15 @@ Macを再起動します。再起動後、Audio MIDI設定で`Soundock Virtual D
 - 再現したerrorと復旧手順
 
 合格結果を`IMPLEMENTATION_STATUS.md`へ反映するまでPhase 2は完了扱いにしません。
+
+## 2026-09-02 実機結果
+
+- 48 kHz stereo test toneとYouTube Musicを選択物理出力から再生できた
+- 聴感上の速度異常、停止、crashなし
+- ring fillは約3000〜10000 / 16384 frames、overrun 0
+- 切断・再接続で意図しない音切れやapp crashなし
+- producer停止後、旧実装ではidle silenceがunderrunへ約300万〜400万frames加算された
+
+最後の値は音声障害ではなく診断定義の問題でした。完全な空ringをidle silenceとして除外し、partial readだけを
+underrunへ数えるよう修正しています。修正版での再計測、左右の明示確認、callback size別試験、時間を記録した
+10分試験、app/helper/deviceそれぞれの切断、generation切替は引き続き未確認です。

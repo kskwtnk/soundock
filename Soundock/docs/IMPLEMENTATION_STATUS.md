@@ -51,6 +51,9 @@ BlackHole等のVirtual deviceやAggregate deviceが出ないこと、driver検�
 - 一時user LaunchAgentを使うcontrol integration testで、launchd起動、code-signing identifier認証、
   XPC handshake、`xpc_shmem` mapping、ABI/generation検証、終了後のservice解除を確認済み
 - system LaunchDaemonと新driverの実機インストール後、GUIの`Driver detected`とcontrol `Connected`を確認済み
+- 48 kHz stereo test toneとYouTube Musicが選択物理出力から再生され、聴感上の速度異常、停止、
+  crashがないことを確認。観測ring fillは約3000〜10000 / 16384 frames、overrunは0
+- app/経路の切断・再接続で、意図しない音切れやapp crashがないことを確認。新generationへの切替は未計測
 
 このコード検証はXcode 26.1.1、macOS 26.6.2、Apple Siliconで実施しました。ASanは同環境で
 runtime初期化がmain到達前に停止するため再実行できず、PR #2時点のASan/UBSan結果に今回のendpoint変更を
@@ -59,10 +62,12 @@ runtime初期化がmain到達前に停止するため再実行できず、PR #2�
 次は実機で未検証です。
 
 - 初回実機起動でcontrol接続は確認したが、AUHAL output enableのscope指定が逆で
-  `kAudioUnitErr_InvalidElement (-10877)`になった。scopeを`Output/element 0`へ修正済みで再確認待ち
+  `kAudioUnitErr_InvalidElement (-10877)`になった。scopeを`Output/element 0`へ修正後、実音声再生を確認済み
+- AUHALはproducer停止中もrenderを続けるため、空ring readがidle silenceをunderrunへ数百万frame加算していた。
+  完全な空ringはidleとして除外し、partial readだけをunderrunへ数えるよう修正済みで再計測待ち
 - `WriteMix`の実音声を選択物理出力へ再生
-- 左右、速度・pitch、64〜1024 frame、10分連続再生
-- app停止・再起動、helper切断、物理出力抜き差し時の安全性とgeneration更新
+- 左右の明示確認、64〜1024 frame、時間を記録した10分連続再生
+- app停止・再起動、helper切断、物理出力抜き差しの個別結果とgeneration更新の確認
 - 実機でのring fill、underrun/overrun、概算latency
 - Developer ID環境でのapp client designated requirement検証（開発版はcode-signing identifierを検査）
 
