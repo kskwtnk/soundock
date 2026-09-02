@@ -51,9 +51,44 @@ struct AudioDeviceService {
     }
 
     func supportsMVPOutput(_ device: AudioDevice) throws -> Bool {
-        guard device.outputChannels == 2 else { return false }
+        // AUHAL accepts the app's stereo client format and maps it to the first
+        // two channels of a wider physical output device by default.
+        guard device.outputChannels >= 2 else { return false }
         guard let id = try deviceID(forUID: device.uid) else { return false }
-        return abs(try nominalSampleRate(for: id) - 48_000.0) < 0.5
+        if abs(try nominalSampleRate(for: id) - 48_000.0) < 0.5 {
+            return true
+        }
+        return try canSetNominalSampleRate(48_000.0, for: id)
+    }
+
+    /// Prepares a selected output on the control thread before AUHAL starts.
+    /// Soundock's MVP stream is fixed at 48 kHz, so a device that supports
+    /// 48 kHz is switched from its current nominal rate when necessary.
+    func prepareMVPOutput(_ device: AudioDevice) throws -> AudioDeviceID? {
+        guard try supportsMVPOutput(device),
+              let id = try deviceID(forUID: device.uid) else { return nil }
+        guard abs(try nominalSampleRate(for: id) - 48_000.0) >= 0.5 else {
+            return id
+        }
+
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var sampleRate = 48_000.0
+        try check(
+            AudioObjectSetPropertyData(
+                id,
+                &address,
+                0,
+                nil,
+                UInt32(MemoryLayout<Double>.size),
+                &sampleRate
+            ),
+            "Setting nominal sample rate"
+        )
+        return id
     }
 
     func devices() throws -> [AudioDevice] {
@@ -143,6 +178,40 @@ struct AudioDeviceService {
         let list = storage.bindMemory(to: AudioBufferList.self, capacity: 1)
         try check(AudioObjectGetPropertyData(id, &address, 0, nil, &byteCount, list), "Reading stream configuration")
         return UnsafeMutableAudioBufferListPointer(list).reduce(0) { $0 + Int($1.mNumberChannels) }
+    }
+
+    private func canSetNominalSampleRate(_ sampleRate: Double, for id: AudioDeviceID) throws -> Bool {
+        var currentAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var isSettable: DarwinBoolean = false
+        try check(
+            AudioObjectIsPropertySettable(id, &currentAddress, &isSettable),
+            "Checking whether nominal sample rate is settable"
+        )
+        guard isSettable.boolValue else { return false }
+
+        var rangesAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyAvailableNominalSampleRates,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var byteCount: UInt32 = 0
+        try check(
+            AudioObjectGetPropertyDataSize(id, &rangesAddress, 0, nil, &byteCount),
+            "Reading available sample-rate size"
+        )
+        let count = Int(byteCount) / MemoryLayout<AudioValueRange>.size
+        var ranges = Array(repeating: AudioValueRange(), count: count)
+        try check(
+            AudioObjectGetPropertyData(id, &rangesAddress, 0, nil, &byteCount, &ranges),
+            "Reading available sample rates"
+        )
+        return ranges.contains {
+            sampleRate >= $0.mMinimum - 0.5 && sampleRate <= $0.mMaximum + 0.5
+        }
     }
 
     private func uint32Property(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> UInt32 {

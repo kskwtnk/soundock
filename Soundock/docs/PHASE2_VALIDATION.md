@@ -36,7 +36,7 @@ Macを再起動します。再起動後、Audio MIDI設定で`Soundock Virtual D
 
 ## 3. callbackと連続再生
 
-- Audio MIDI設定または対応アプリで64/128/256/512/1024 frame相当を順に試す
+- 64/128/256/512/1024 frameの境界処理は`build-local.sh`内のホストテストで確認する
 - test toneまたは既知の48 kHz stereo音源を10分連続再生する
 - 停止、クラッシュ、明白な周期noise、左右反転、速度変化がないことを確認する
 - 終了時のring fill範囲、underrun/overrun、概算latencyを記録する
@@ -73,5 +73,9 @@ Macを再起動します。再起動後、Audio MIDI設定で`Soundock Virtual D
 underrunへ数えるよう修正し、再計測で解消を確認しました。左右・速度、10分試験、generation切替、古い音声を
 再生しないことまで確認済みです。
 
-今回使用した物理出力はMacBook Air Speakersです。USB等の着脱可能な物理出力の抜き差し、実機での
-callback size別試験、latency測定、helper単体の強制切断は未確認です。
+MacBook Air Speakersで上記を確認しました。3.5 mm EarPodsの着脱でも停止・crashなく内蔵出力の
+スピーカー／ヘッドホン切替に追従しました。独立したUSB audio deviceの抜き差し、latency測定、
+helper単体の強制切断は未確認です。
+
+Studio Display Speakersは8chかつ選択前44.1 kHzでした。2ch限定判定を2ch以上へ変更し、選択時に
+48 kHzへ自動設定する修正後、routingが開始して実音声が再生されることを確認しました。

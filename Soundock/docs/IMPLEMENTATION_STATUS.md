@@ -58,6 +58,10 @@ BlackHole等のVirtual deviceやAggregate deviceが出ないこと、driver検�
 - 観測ring fillは約3000〜10000 / 16384 frames、overrunは0
 - producer停止中の空ringをidleとして扱う修正後、停止中にunderrunが増加しないことを確認
 - app終了・再起動後にgenerationが更新され、古いring内容を再生せず再接続することを確認
+- 3.5 mm EarPodsの着脱で、停止・crashなく内蔵出力のスピーカー／ヘッドホン切替に追従することを確認
+- 2ch以上の48 kHz物理出力へstereoを渡せるよう、多ch出力を拒否していた事前判定を修正
+- 現在44.1 kHzでも48 kHz対応の物理出力は、AUHAL開始前に48 kHzへ自動設定するよう修正
+- Studio Display Speakers（8ch、選択前44.1 kHz）を48 kHzへ自動設定し、実音声が再生されることを確認
 
 このコード検証はXcode 26.1.1、macOS 26.6.2、Apple Siliconで実施しました。ASanは同環境で
 runtime初期化がmain到達前に停止するため再実行できず、PR #2時点のASan/UBSan結果に今回のendpoint変更を
@@ -73,8 +77,8 @@ runtime初期化がmain到達前に停止するため再実行できず、PR #2�
 
 次は追加の互換性・性能検証として未実施です。
 
-- USB等の着脱可能な物理出力の抜き差しと復旧
-- 実機での64/128/256/512/1024 frame個別試験（ホストテストでは検証済み）
+- 独立したUSB audio deviceの抜き差しと復旧
+- 実機でcallback sizeを強制変更する互換性試験（64/128/256/512/1024 frameはホストテスト済み）
 - 実測latency
 - Developer ID環境でのapp client designated requirement検証（開発版はcode-signing identifierを検査）
 

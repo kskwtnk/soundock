@@ -6,7 +6,8 @@ AudioServerPlugInと、物理マイク・物理出力を選択して保存する
 これは**Phase 2プロトタイプ**です。Driver `WriteMix`から共有ring、XPC/Mach control helper、
 AppのAUHALを経由して選択物理出力へ転送します。ローカルbuild、host test、MacBook Air Speakersでの
 10分連続再生と再接続を確認済みです。USB等の着脱可能な物理出力、他macOS/Intel、Developer ID配布は
-未検証です。仮想入力は引き続き無音で、物理mic取得とmixはPhase 3です。
+未検証です。3.5 mm EarPodsへの切替とStudio Display Speakersでの再生は確認済みです。
+仮想入力は引き続き無音で、物理mic取得とmixはPhase 3です。
 
 詳細は[設計書](docs/DESIGN.md)、[実装状況](docs/IMPLEMENTATION_STATUS.md)、
 [ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、

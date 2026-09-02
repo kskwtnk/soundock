@@ -58,8 +58,9 @@ Phase 2では物理マイクの取得と仮想入力へのミックスは行い�
 - 選択済みUIDから現在の`AudioDeviceID`を解決する
 - output AUHALを構成し、render callbackでリングバッファから読み出す
 - データ不足時は残りを無音で埋め、callbackを停止させない
-- Phase 2では48 kHz / 2chで動作可能な物理出力だけを対応対象とする。対応できないformatでは
-  engineを開始せず、GUIに非対応状態を表示する。汎用SRCはPhase 4で追加する
+- Phase 2では48 kHzかつ2ch以上の物理出力を対象とし、Soundockのstereo音声をAUHALで先頭2chへ渡す。
+  48 kHz対応機器が別のnominal rateになっている場合は、非realtime側で48 kHzへ設定してから開始する。
+  対応できないformatではengineを開始せず、GUIに非対応状態を表示する。汎用SRCはPhase 4で追加する
 - デバイス変更、抜き差し、default変更を検知し、安全に再構成する
 - AUHAL停止、callback解除、共有ring切断の順序を固定し、解放済みmemoryをcallbackが参照しないようにする
 
@@ -80,7 +81,7 @@ Phase 2では物理マイクの取得と仮想入力へのミックスは行い�
 6. 物理出力の抜き差しでクラッシュせず、GUIが切断状態を示す
 7. Driver realtime pathにロック、動的メモリ確保、ログ、XPC送信がないことをコードレビューで確認する
 8. 既存のPhase 1機能（デバイス公開、GUI列挙・保存、アンインストール）が退行していない
-9. 64/128/256/512/1024 frameの可変callbackサイズで境界外アクセスと停止がない
+9. ホストテストで64/128/256/512/1024 frameを検証し、実機ではデバイスが通常使用するcallbackで停止がない
 10. ABI version不一致、古いgeneration、非対応物理formatが安全な無音・エラー表示になる
 
 テスト音源は左右を識別できる48 kHz stereo toneとし、通常再生、App停止・再起動、物理出力抜き差しを
