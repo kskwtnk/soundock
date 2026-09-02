@@ -206,7 +206,15 @@ final class RouterViewModel: ObservableObject {
     }
 
     func refreshRouterStatus() {
-        outputRouterState = outputRouter.state
+        // Preserve a preflight error until the next explicit reconfiguration.
+        // AudioOutputRouter remains stopped when the selected device is rejected
+        // before an AUHAL instance is started.
+        switch outputRouterState {
+        case .unavailable, .failed:
+            break
+        default:
+            outputRouterState = outputRouter.state
+        }
         if let ringClient {
             let stats = SoundockAppRingClientGetStats(ringClient)
             outputUnderrunFrames = stats.underrun_frames
@@ -238,9 +246,10 @@ final class RouterViewModel: ObservableObject {
         }
         do {
             guard let device = outputDevices.first(where: { $0.uid == selectedOutputUID }),
-                  try service.supportsMVPOutput(device),
-                  let deviceID = try service.deviceID(forUID: selectedOutputUID) else {
-                outputRouterState = .unavailable("The selected output must support 48 kHz stereo.")
+                  let deviceID = try service.prepareMVPOutput(device) else {
+                outputRouterState = .unavailable(
+                    "The selected output must provide at least two channels and support 48 kHz."
+                )
                 return
             }
             try outputRouter.start(

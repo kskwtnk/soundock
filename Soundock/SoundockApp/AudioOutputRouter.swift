@@ -150,19 +150,14 @@ final class AudioOutputRouter {
         readerContext: UnsafeMutableRawPointer? = nil,
         deviceService: AudioDeviceService = AudioDeviceService()
     ) throws {
-        guard let deviceID = try deviceService.deviceID(forUID: deviceUID) else {
-            let error = AudioOutputRouterError.deviceUnavailable(deviceUID)
-            state = .unavailable(error.localizedDescription)
-            throw error
-        }
         guard let device = try deviceService.devices().first(where: { $0.uid == deviceUID }) else {
             let error = AudioOutputRouterError.deviceUnavailable(deviceUID)
             state = .unavailable(error.localizedDescription)
             throw error
         }
-        guard try deviceService.supportsMVPOutput(device) else {
+        guard let deviceID = try deviceService.prepareMVPOutput(device) else {
             let error = AudioOutputRouterError.unsupportedFormat(
-                "48 kHz stereo output is required"
+                "48 kHz output with at least two channels is required"
             )
             state = .failed(error.localizedDescription)
             throw error

@@ -15,8 +15,8 @@ Phase 1とPhase 2前整理は完了しています。次の実機確認に合格
 
 仮想入力は無音です。仮想出力はDriver→共有ring→App→AUHALの経路を実装し、MacBook Air Speakersで
 左右・速度、10分連続再生、ring fill、XRUN、app再起動時のgeneration更新と古い音声の非再生を確認しました。
-Built-in出力のPhase 2 MVPは合格です。USB等の着脱可能な物理出力、実機buffer size別試験、latency、
-Developer ID、Intel/他macOSは未検証です。
+Built-in出力、3.5 mm EarPodsへの切替、Studio Display Speakersでの再生は合格です。独立したUSB audio
+deviceの抜き差し、実測latency、Developer ID、Intel/他macOSは未検証です。
 
 ## 依存関係
 
