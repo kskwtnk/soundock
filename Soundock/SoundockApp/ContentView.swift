@@ -53,13 +53,30 @@ struct ContentView: View {
             }
 
             GroupBox("Virtual input sources") {
-                HStack(spacing: 24) {
-                    Toggle("System audio", isOn: $model.systemAudioEnabled)
-                    Toggle("Microphone", isOn: $model.microphoneEnabled)
-                    Spacer()
-                    Text(sourceCombinationText)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
+                VStack(spacing: 10) {
+                    HStack(spacing: 24) {
+                        Toggle("System audio", isOn: $model.systemAudioEnabled)
+                        Toggle("Microphone", isOn: $model.microphoneEnabled)
+                        Spacer()
+                        Text(sourceCombinationText)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Toggle("Exclude meeting app", isOn: $model.conferenceTapEnabled)
+                            .disabled(!tapIsAvailable)
+                        Picker("Meeting app", selection: $model.selectedConferenceBundleID) {
+                            Text("Select a running app").tag("")
+                            ForEach(model.tapApps) { app in
+                                Text(app.name).tag(app.bundleID)
+                            }
+                        }
+                        .disabled(!model.conferenceTapEnabled)
+                        Spacer()
+                        Text(model.tapStateText)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(10)
             }
@@ -83,6 +100,9 @@ struct ContentView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Text("System fan-out: Ring fill \(model.systemFanoutFillFrames) · Underrun: \(model.systemFanoutUnderrunFrames) · Overrun: \(model.systemFanoutOverrunFrames) frames")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Text("Conference tap: \(model.tapStateText) · Ring fill: \(model.tapRingFillFrames) · Overrun: \(model.tapRingOverrunFrames) frames")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -110,6 +130,11 @@ struct ContentView: View {
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             model.refreshRouterStatus()
         }
+    }
+
+    private var tapIsAvailable: Bool {
+        if #available(macOS 14.2, *) { return true }
+        return false
     }
 
     private var outputStatusText: String {

@@ -109,6 +109,11 @@ Phase 2の固定仕様は[Phase 2実装計画](PHASE2_PLAN.md)を参照してく
 - 対応OS、プロセス識別の信頼性、aggregate device、遅延、権限UXを測定して採否を`DESIGN.md`へ記録する
 - tapをPhase 3の主経路や仮想デバイスの代替にはしない
 
+試作は、選択した実行中アプリのbundle familyをHAL process objectへ解決し、Soundock自身とともに
+プロセス除外型のstereo global tapから除外する方式を採用しました。tapはprivate aggregate deviceへ接続し、主経路とは
+別のApp内SPSC ringからmixerへ供給します。会議アプリ本体の終了・再起動は非realtime側で再構成します。
+別bundle IDのhelperが開始後に増える場合の追従、遅延測定、長時間driftは試作後の既知制約です。
+
 ### 3.7 テストと実機検証
 
 - mixerのmono展開、source組み合わせ、clamp、NaN/Inf、可変frame数をホストテストする

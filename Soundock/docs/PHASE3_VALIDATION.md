@@ -5,8 +5,8 @@
 ## 目的と安全上の前提
 
 Phase 3の主経路で、物理マイクとsystem音が`Soundock Virtual Device`の入力へ届き、
-切断や権限拒否時は無音になることを確認します。会議アプリ除外tapとSystem Audio Recording権限は
-主経路完成後の別試験であり、この手順には含めません。
+切断や権限拒否時は無音になることを確認します。主経路の確認後、会議アプリ除外tapと
+System Audio Recording権限を別試験として確認します。
 
 インストールは管理者権限を伴い、現在の音声経路を中断します。エージェントやスクリプトは`sudo`、
 `killall coreaudiod`、再起動を自動実行しません。作業中の音声アプリを終了し、ヘッドホンを接続してから、
@@ -165,7 +165,45 @@ mono→stereo同値展開、NaN/Inf除去、clamp、64/128/256/512/1024 frameは
 - 録音停止後はconsumer不在となり、mixed fill 16,384へ戻ることを確認
 - 3分はPhase 3の機能・短時間安定性gate。10分以上のsoakとclock drift評価はPhase 4へ移管
 
-## 7. 記録する情報
+## 7. 会議アプリ除外tap（macOS 14.2以降）
+
+この試験では、会議アプリの相手側音声をvirtual inputへ戻さず、別アプリのsystem音と物理マイクだけを
+共有できることを確認します。実際の通話相手は不要です。会議アプリのspeaker test音など、識別できる音を
+使用してください。Google Meetをブラウザで使う場合は、選択したブラウザ全体が除外対象です。
+
+1. 会議アプリを起動し、speaker test音を再生できる状態にする
+2. 別の音声再生アプリで識別できるtest toneまたは音楽を再生する
+3. Soundockで`Exclude meeting app`をONにし、会議アプリを選択する
+4. macOSのSystem Audio Recording許可が表示された場合は許可し、必要なら案内どおりappを再起動する
+5. QuickTimeの入力を`Soundock Virtual Device`にして録音し、物理マイクへ話す
+6. 別アプリの音とマイクは録音され、会議アプリのspeaker test音は録音されないことを確認する
+7. 会議アプリを終了して再起動し、Soundockがcrashせず、再選択または自動再構成後も同じ結果になることを確認する
+8. System Audio Recording許可をOFFにし、tapが開始失敗または無音へ安全に遷移してcrashしないことを確認する
+
+合格条件:
+
+- tap表示が`Running`となり、別アプリのsystem音と物理マイクをvirtual inputで録音できる
+- 選択した会議アプリの音声はvirtual inputへ含まれない
+- tap ringのoverrunが録音中に増え続けず、明白な周期noise、停止、crash、再帰loopがない
+- 会議アプリの終了・再起動と権限取消でcoreaudiodや録音アプリを巻き込まない
+
+既知制約:
+
+- macOS 14.2未満では利用できない
+- 選択時に会議アプリがCore Audioへ接続している必要がある
+- bundle IDが異なるhelper processがtap開始後に音声出力を始めた場合は、自動で除外集合へ追加しない
+- 独立clock間の長時間drift、遅延測定、10分以上のsoakはPhase 4で扱う
+
+実機結果（2026-09-03）:
+
+- tapは`Running`となり、別アプリのsystem音と物理microphoneをvirtual inputで録音
+- 選択した会議アプリの音声だけが録音から除外された
+- 録音中にtap ringのoverrunは増え続けず、noise、停止、crash、再帰loopなし
+- 会議アプリの終了・再起動後も除外経路が復帰
+- System Audio Recording権限の取消時は安全に停止または失敗状態へ遷移し、再許可後に復帰
+- 権限と会議アプリの状態遷移を通してcoreaudiodと録音アプリへの影響なし
+
+## 8. 記録する情報
 
 - macOS、Xcode、Mac architecture
 - 物理マイク名・channel数・接続方式、物理出力名
@@ -174,6 +212,7 @@ mono→stereo同値展開、NaN/Inf除去、clamp、64/128/256/512/1024 frameは
 - app再起動前後のgeneration
 - Driver→App、App→Driver、system fan-outのring fill、underrun、overrun
 - 3分試験の停止、crash、周期noise、再帰ループの有無
+- 会議アプリ除外tap、System Audio Recording許可・取消、tap ring統計の結果
 - 未実施項目と、その理由
 
 実機結果を`IMPLEMENTATION_STATUS.md`へ反映するまで、Phase 3の主経路を実機検証済みとは扱いません。

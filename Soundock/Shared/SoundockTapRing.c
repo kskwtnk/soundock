@@ -83,6 +83,24 @@ uint32_t SoundockTapRingReadFrames(void *context, float *destination, uint32_t f
     {
         return 0u;
     }
+    uint32_t target_fill = ring->capacity_frames < 4096u
+        ? ring->capacity_frames
+        : 4096u;
+    if(frame_count > target_fill)
+    {
+        target_fill = frame_count < ring->capacity_frames
+            ? frame_count
+            : ring->capacity_frames;
+    }
+    const SoundockRingResult trim = SoundockRingTrimToFill(
+        ring->mapping,
+        ring->mapped_size,
+        ring->generation,
+        target_fill);
+    if(trim.status != kSoundockRingStatusOK)
+    {
+        return 0u;
+    }
     return SoundockRingRead(
         ring->mapping, ring->mapped_size, ring->generation, destination, frame_count).frames;
 }

@@ -88,7 +88,7 @@ coreaudiod、system LaunchDaemon、共有mapping、実音声を含むBuilt-in出
 実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。
 
-## Phase 3 — 主経路の実機音声を確認、残りの状態遷移試験は未完了
+## Phase 3 — 完了
 
 詳細な実装順、非対象範囲、合格条件は[Phase 3実装計画](PHASE3_PLAN.md)に固定しました。
 Phase 2の主要経路と着手ゲートは確認済みです。共有ring ABI、generation切替、callback停止順序を
@@ -147,7 +147,16 @@ QuickTimeを開いたままappを終了するとvirtual inputが無音になり�
 system音のfan-outは物理出力callbackが動作している間だけ供給されます。独立クロック間の長時間drift補正は
 Phase 4の対象です。
 
-- macOS 14.2+ Core Audio tapを利用した会議アプリ除外モード
+- macOS 14.2+では、選択した実行中の会議アプリとSoundock自身を除外するプロセス除外型のCore Audio tapを
+  private aggregate deviceへ接続し、専用SPSC ringからsystem sourceへ供給する試作経路を実装
+- tap callbackは事前確保bufferとatomic gateだけを使い、停止時はcallbackを閉じてdrainした後に
+  aggregate deviceとprocess tapを破棄する。会議アプリ本体の終了・再起動時は非realtime側で再構成する
+- app/driverのDebug build、ad-hoc署名、tap専用ringのbacklog/wrap/reset host testは成功済み
+- 実機でSystem Audio Recording権限の許可、取消、再許可を確認。別アプリのsystem音と物理micは
+  virtual inputへ届き、選択した会議アプリの音声だけが除外されることを録音で確認
+- tapは録音中にoverrunが増え続けず、明白な周期noise、停止、crash、再帰loopなし。会議アプリの
+  終了・再起動後も安全に再構成し、権限取消時もcoreaudiodや録音アプリを巻き込まないことを確認
+- 開始後に別bundle IDのhelperがHALへ接続する場合の自動追従、tap経路の遅延測定、10分以上のsoakは未実装・未検証
 
 ## Phase 4 — 未実装
 

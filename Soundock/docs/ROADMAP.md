@@ -57,7 +57,7 @@ Release readiness: 署名・pkg・notarization・互換性試験
 
 Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを実装しません。
 
-## Phase 3 — マイクとシステム音声の仮想入力化
+## Phase 3 — マイクとシステム音声の仮想入力化（完了）
 
 詳細な実装単位は[PHASE3_PLAN.md](PHASE3_PLAN.md)を正本とします。Phase 2の主要経路と実機検証は
 着手ゲートを通過済みです。実機で各callback sizeを強制する試験は後続の互換性試験とし、
@@ -85,6 +85,9 @@ Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを�
 8. microphone/System Audio Recording権限の許可、拒否、後から取消の各状態から安全に復帰できる
 
 Phase 3完了時点は機能MVPです。独立クロック間の長時間安定性はPhase 4で扱います。
+
+2026-09-03に主経路の4 source組み合わせ、app再起動、権限取消・復帰、入力機器抜き差し、
+約198秒の双方向録音、およびmacOS 14.2+の会議アプリ除外tapを実機確認し、上記条件を満たしました。
 
 ## Phase 4 — 長時間安定性と製品品質
 

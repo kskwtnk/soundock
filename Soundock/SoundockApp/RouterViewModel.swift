@@ -1,10 +1,17 @@
 import AVFoundation
+import AppKit
 import Combine
 import CoreAudio
 import Foundation
 
 @MainActor
 final class RouterViewModel: ObservableObject {
+    struct ConferenceApp: Identifiable, Hashable {
+        let bundleID: String
+        let name: String
+        let pid: pid_t
+        var id: String { bundleID }
+    }
     enum MicrophonePermissionState: String {
         case notDetermined = "Not determined"
         case authorized = "Authorized"
@@ -32,6 +39,10 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var systemFanoutUnderrunFrames: UInt64 = 0
     @Published private(set) var systemFanoutOverrunFrames: UInt64 = 0
     @Published private(set) var systemFanoutFillFrames: UInt64 = 0
+    @Published private(set) var tapApps: [ConferenceApp] = []
+    @Published private(set) var tapStateText = "Stopped"
+    @Published private(set) var tapRingFillFrames: UInt64 = 0
+    @Published private(set) var tapRingOverrunFrames: UInt64 = 0
     @Published private(set) var controlConnectionState = "Stopped"
     @Published private(set) var errorMessage: String?
 
@@ -59,12 +70,26 @@ final class RouterViewModel: ObservableObject {
             updateMixerSources()
         }
     }
+    @Published var conferenceTapEnabled: Bool {
+        didSet {
+            defaults.set(conferenceTapEnabled, forKey: Keys.conferenceTapEnabled)
+            configureInputRouter(force: true)
+        }
+    }
+    @Published var selectedConferenceBundleID: String {
+        didSet {
+            defaults.set(selectedConferenceBundleID, forKey: Keys.conferenceBundleID)
+            if conferenceTapEnabled { configureInputRouter(force: true) }
+        }
+    }
 
     private enum Keys {
         static let inputUID = "selectedPhysicalInputUID"
         static let outputUID = "selectedPhysicalOutputUID"
         static let systemAudioEnabled = "systemAudioEnabled"
         static let microphoneEnabled = "microphoneEnabled"
+        static let conferenceTapEnabled = "conferenceTapEnabled"
+        static let conferenceBundleID = "conferenceBundleID"
     }
 
     private let defaults: UserDefaults
@@ -72,6 +97,8 @@ final class RouterViewModel: ObservableObject {
     private let outputRouter = AudioOutputRouter()
     private let inputRouter = AudioInputRouter()
     private let ringClient: OpaquePointer?
+    private let tapRing: OpaquePointer?
+    private let systemTap: OpaquePointer?
     private var deviceListListener: AudioObjectPropertyListenerBlock?
     private var outputPropertyListener: AudioObjectPropertyListenerBlock?
     private var monitoredOutputDeviceID = AudioDeviceID(kAudioObjectUnknown)
@@ -82,14 +109,22 @@ final class RouterViewModel: ObservableObject {
     private var isRefreshingDevices = false
     private var activeInputUID = ""
     private var activeOutputUID = ""
+    private var activeConferenceBundleID = ""
+    private var activeConferencePID: pid_t = 0
+    private var activeConferenceTapEnabled = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         ringClient = SoundockAppRingClientCreate()
+        let createdTapRing = SoundockTapRingCreate(16_384)
+        tapRing = createdTapRing
+        systemTap = SoundockSystemTapCreate(createdTapRing, 4096)
         selectedInputUID = defaults.string(forKey: Keys.inputUID) ?? ""
         selectedOutputUID = defaults.string(forKey: Keys.outputUID) ?? ""
         systemAudioEnabled = defaults.object(forKey: Keys.systemAudioEnabled) as? Bool ?? true
         microphoneEnabled = defaults.object(forKey: Keys.microphoneEnabled) as? Bool ?? true
+        conferenceTapEnabled = defaults.object(forKey: Keys.conferenceTapEnabled) as? Bool ?? false
+        selectedConferenceBundleID = defaults.string(forKey: Keys.conferenceBundleID) ?? ""
         updateMixerSources()
         if let ringClient {
             _ = SoundockAppRingClientStart(ringClient)
@@ -170,6 +205,8 @@ final class RouterViewModel: ObservableObject {
         }
         outputRouter.stop()
         inputRouter.stop()
+        SoundockSystemTapDestroy(systemTap)
+        SoundockTapRingDestroy(tapRing)
         if let ringClient {
             SoundockAppRingClientDestroy(ringClient)
         }
@@ -340,6 +377,7 @@ final class RouterViewModel: ObservableObject {
             let previousOutputs = outputDevices
             let previousDriverInstalled = driverInstalled
             let all = try service.devices()
+            refreshTapApps()
             inputDevices = all.filter { $0.inputChannels > 0 }
             outputDevices = all.filter { $0.outputChannels > 0 }
             driverInstalled = service.virtualDeviceIsInstalled()
@@ -394,6 +432,11 @@ final class RouterViewModel: ObservableObject {
             systemFanoutUnderrunFrames = fanoutStats.underrun_frames
             systemFanoutOverrunFrames = fanoutStats.overrun_frames
             systemFanoutFillFrames = fanoutStats.fill_frames
+            if let tapRing {
+                let tapStats = SoundockTapRingGetStats(tapRing)
+                tapRingFillFrames = tapStats.fill_frames
+                tapRingOverrunFrames = tapStats.overrun_frames
+            }
             let clientState = SoundockAppRingClientGetState(ringClient)
             switch clientState {
             case kSoundockAppRingClientStopped: controlConnectionState = "Stopped"
@@ -419,6 +462,41 @@ final class RouterViewModel: ObservableObject {
             systemFanoutFillFrames = 0
             controlConnectionState = "Failed"
         }
+        switch SoundockSystemTapGetState(systemTap) {
+        case kSoundockSystemTapRunning: tapStateText = "Running"
+        case kSoundockSystemTapUnavailable: tapStateText = "Unavailable"
+        case kSoundockSystemTapFailed:
+            tapStateText = "Failed (Core Audio \(SoundockSystemTapGetLastError(systemTap)))"
+        default: tapStateText = "Stopped"
+        }
+        if conferenceTapEnabled {
+            refreshTapApps()
+            let currentPID = tapApps.first(where: {
+                $0.bundleID == selectedConferenceBundleID
+            })?.pid ?? 0
+            if activeConferenceTapEnabled && inputRouter.state == .running,
+               currentPID != activeConferencePID {
+                configureInputRouter(force: true)
+            }
+        }
+    }
+
+    private func refreshTapApps() {
+        tapApps = NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                  app.activationPolicy != .prohibited,
+                  let bundleID = app.bundleIdentifier else { return nil }
+            return ConferenceApp(
+                bundleID: bundleID,
+                name: app.localizedName ?? bundleID,
+                pid: app.processIdentifier
+            )
+        }
+        .reduce(into: [String: ConferenceApp]()) { result, app in
+            result[app.bundleID] = app
+        }
+        .values
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     private func configureOutputRouter(force: Bool = false) {
@@ -458,6 +536,8 @@ final class RouterViewModel: ObservableObject {
 
     private func configureInputRouter(force: Bool = false) {
         if !force, activeInputUID == selectedInputUID, inputRouter.state == .running,
+           activeConferenceTapEnabled == conferenceTapEnabled,
+           activeConferenceBundleID == selectedConferenceBundleID,
            microphonePermissionState == .authorized,
            let ringClient,
            SoundockAppRingClientGetState(ringClient) == kSoundockAppRingClientConnected {
@@ -466,7 +546,11 @@ final class RouterViewModel: ObservableObject {
         }
         removeInputPropertyListener()
         inputRouter.stop()
+        SoundockSystemTapStop(systemTap)
         activeInputUID = ""
+        activeConferenceBundleID = ""
+        activeConferencePID = 0
+        activeConferenceTapEnabled = false
         inputRouterState = .stopped
         microphonePermissionState = Self.microphonePermission()
 
@@ -504,19 +588,57 @@ final class RouterViewModel: ObservableObject {
                     )
                     return
                 }
+                var systemReader: AudioInputSystemReader =
+                    SoundockAppRingClientReadSystemForMix
+                var systemReaderContext = UnsafeMutableRawPointer(ringClient)
+                if conferenceTapEnabled {
+                    guard #available(macOS 14.2, *) else {
+                        inputRouterState = .unavailable(
+                            "Conference exclusion requires macOS 14.2 or later."
+                        )
+                        return
+                    }
+                    guard let selectedApp = tapApps.first(where: {
+                        $0.bundleID == selectedConferenceBundleID
+                    }), let tapRing, let systemTap else {
+                        inputRouterState = .unavailable(
+                            "Select a running conference app to exclude."
+                        )
+                        return
+                    }
+                    guard selectedApp.bundleID.withCString({ bundleID in
+                        SoundockSystemTapStartExcludingBundleID(systemTap, bundleID)
+                    }) else {
+                        inputRouterState = .failed(
+                            "Starting the conference exclusion tap failed " +
+                            "(Core Audio \(SoundockSystemTapGetLastError(systemTap)))."
+                        )
+                        return
+                    }
+                    systemReader = SoundockTapRingReadFrames
+                    systemReaderContext = UnsafeMutableRawPointer(tapRing)
+                }
                 try inputRouter.start(
                     deviceUID: selectedInputUID,
                     writer: SoundockAppRingClientWriteFrames,
                     writerContext: UnsafeMutableRawPointer(ringClient),
-                    systemReader: SoundockAppRingClientReadSystemForMix,
-                    systemReaderContext: UnsafeMutableRawPointer(ringClient),
+                    systemReader: systemReader,
+                    systemReaderContext: systemReaderContext,
                     deviceService: service
                 )
                 updateMixerSources()
                 installInputPropertyListener(deviceID: deviceID)
                 activeInputUID = selectedInputUID
+                activeConferenceBundleID = selectedConferenceBundleID
+                activeConferencePID = conferenceTapEnabled
+                    ? (tapApps.first(where: {
+                        $0.bundleID == selectedConferenceBundleID
+                    })?.pid ?? 0)
+                    : 0
+                activeConferenceTapEnabled = conferenceTapEnabled
                 inputRouterState = inputRouter.state
             } catch {
+                SoundockSystemTapStop(systemTap)
                 inputRouterState = inputRouter.state
                 errorMessage = error.localizedDescription
             }

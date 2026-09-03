@@ -629,6 +629,32 @@ static void TestTapRingLifecycle(void)
     SoundockTapRingDestroy(ring);
 }
 
+static void TestTapRingDropsStartupBacklog(void)
+{
+    const uint32_t capacity = 16384u;
+    SoundockTapRing *ring = SoundockTapRingCreate(capacity);
+    CHECK(ring != NULL);
+    if(ring == NULL)
+    {
+        return;
+    }
+    float *input = malloc((size_t)capacity * 2u * sizeof(float));
+    float output[512u * 2u];
+    CHECK(input != NULL);
+    if(input != NULL)
+    {
+        FillFrames(input, capacity, 7000u);
+        CHECK(SoundockTapRingWriteFrames(ring, input, capacity) == capacity);
+        CHECK(SoundockTapRingReadFrames(ring, output, 512u) == 512u);
+        CheckFrames(output, 512u, 7000u + capacity - 4096u);
+        const SoundockAppRingStats stats = SoundockTapRingGetStats(ring);
+        CHECK(stats.fill_frames == 4096u - 512u);
+        CHECK(stats.discarded_frames == capacity - 4096u);
+        free(input);
+    }
+    SoundockTapRingDestroy(ring);
+}
+
 typedef struct EndpointStressContext {
     SoundockDriverRingEndpoint *endpoint;
     _Atomic(bool) stop;
@@ -731,6 +757,7 @@ int main(void)
     TestRingTrimToFillBoundaries();
     TestDriverReadInputRecoversProducerHeadroom();
     TestTapRingLifecycle();
+    TestTapRingDropsStartupBacklog();
     TestEndpointConcurrentRevoke();
 
     if(gFailures != 0u)
