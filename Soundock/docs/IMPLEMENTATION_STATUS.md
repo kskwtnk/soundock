@@ -119,6 +119,9 @@ Phase 3でも維持する方針を固定しました。
 - Driver→App、App→Driver、App内fan-out ringのgeneration、fill、underrun、overrunを非realtime timerで表示
 - 同じUID・権限・接続状態のrunning engineは再利用し、選択・device property変更時だけ対象AUHALを再構成
 - 不正なcontrol再設定では旧mappingをrevokeし、古いgenerationの音声を継続しない
+- Driver `ReadInput`の未接続・empty・short read時zero-fillを共通C関数化し、tailを含むホストテストを追加
+- Phase 3主経路の実機手順、観測値、合否、後続へ送る試験を
+  [Phase 3実機検証手順](PHASE3_VALIDATION.md)へ固定
 
 実機HALへversion 2 helper/driverをインストールした物理マイク音声供給と権限状態遷移は未検証です。
 system音のfan-outは物理出力callbackが動作している間だけ供給されます。独立クロック間の長時間drift補正は

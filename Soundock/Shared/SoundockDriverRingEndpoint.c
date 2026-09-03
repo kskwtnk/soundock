@@ -1,6 +1,7 @@
 #include "SoundockDriverRingEndpoint.h"
 
 #include <sched.h>
+#include <string.h>
 
 #define SOUNDOCK_DRIVER_RING_ENDPOINT_CLOSED (UINT64_C(1) << 63u)
 #define SOUNDOCK_DRIVER_RING_ENDPOINT_ACTIVE_MASK \
@@ -202,4 +203,26 @@ SoundockRingResult SoundockDriverRingEndpointRead(
         memory_order_release
     );
     return result;
+}
+
+SoundockRingResult SoundockDriverRingEndpointReadWithSilence(
+    SoundockDriverRingEndpoint *endpoint,
+    float *interleaved_frames,
+    uint32_t frame_count
+)
+{
+    if(interleaved_frames == NULL && frame_count > 0u)
+    {
+        SoundockRingResult result = { kSoundockRingStatusInvalidArgument, 0u };
+        return result;
+    }
+    if(frame_count > 0u)
+    {
+        memset(
+            interleaved_frames,
+            0,
+            (size_t)frame_count * SOUNDOCK_RING_CHANNELS * sizeof(float)
+        );
+    }
+    return SoundockDriverRingEndpointRead(endpoint, interleaved_frames, frame_count);
 }

@@ -341,15 +341,7 @@ private func soundockInputCaptureCallback(
     )
     guard status == noErr else { return noErr }
 
-    if state.inputChannels == 1 {
-        for frame in 0..<Int(inNumberFrames) {
-            let sample = input[frame]
-            stereo[frame * 2] = sample
-            stereo[frame * 2 + 1] = sample
-        }
-    } else {
-        memcpy(stereo, input, Int(inNumberFrames * 2) * MemoryLayout<Float>.size)
-    }
+    SoundockMixerNormalizeMicrophone(input, state.inputChannels, stereo, inNumberFrames)
     let systemFrames = state.systemReader?(
         state.systemReaderContext, system, inNumberFrames
     ) ?? 0

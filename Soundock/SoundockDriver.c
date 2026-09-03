@@ -4200,9 +4200,7 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	//	clear the buffer if this is kAudioServerPlugInIOOperationReadInput
 	if(inOperationID == kAudioServerPlugInIOOperationReadInput)
 	{
-		//	we are always dealing with a 2 channel 32 bit float buffer
-		memset(ioMainBuffer, 0, inIOBufferFrameSize * 8);
-		(void)SoundockDriverRingEndpointRead(
+		(void)SoundockDriverRingEndpointReadWithSilence(
 			&gDevice_InputRingEndpoint,
 			(float *)ioMainBuffer,
 			inIOBufferFrameSize

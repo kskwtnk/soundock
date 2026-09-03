@@ -59,6 +59,25 @@ static void TestAtomicSourceControl(void)
     SoundockMixerControlDestroy(control);
 }
 
+static void TestMicrophoneNormalization(void)
+{
+    const float mono[3] = { 0.25f, -0.5f, 1.0f };
+    const float stereo[6] = { 0.1f, -0.1f, 0.2f, -0.2f, 0.3f, -0.3f };
+    float output[6];
+    SoundockMixerNormalizeMicrophone(mono, 1u, output, 3u);
+    CHECK(output[0] == 0.25f && output[1] == 0.25f);
+    CHECK(output[2] == -0.5f && output[3] == -0.5f);
+    CHECK(output[4] == 1.0f && output[5] == 1.0f);
+
+    SoundockMixerNormalizeMicrophone(stereo, 2u, output, 3u);
+    CHECK(memcmp(stereo, output, sizeof(stereo)) == 0);
+    SoundockMixerNormalizeMicrophone(mono, 3u, output, 3u);
+    for(size_t index = 0u; index < 6u; ++index)
+    {
+        CHECK(output[index] == 0.0f);
+    }
+}
+
 static void TestMissingFramesAndAliasing(void)
 {
     float microphone[6] = { 0.5f, -0.5f, 1.0f, -1.0f, 0.25f, -0.25f };
@@ -115,6 +134,20 @@ static void TestDefensiveInputs(void)
     {
         CHECK(output[index] == 0.0f);
     }
+
+    configuration.system_gain = NAN;
+    configuration.system_enabled = true;
+    configuration.microphone_enabled = false;
+    output[0] = 9.0f;
+    output[1] = 9.0f;
+    SoundockMixerProcess(&configuration, short_source, 1u, NULL, 0u, output, 1u);
+    CHECK(output[0] == 0.0f && output[1] == 0.0f);
+
+    float guarded[6] = { 77.0f, 0.0f, 0.0f, 0.0f, 0.0f, 88.0f };
+    configuration.system_gain = 0.5f;
+    SoundockMixerProcess(
+        &configuration, short_source, 1u, NULL, 0u, &guarded[1], 2u);
+    CHECK(guarded[0] == 77.0f && guarded[5] == 88.0f);
 }
 
 static void TestCallbackSizes(void)
@@ -139,6 +172,7 @@ int main(void)
 {
     TestSourceCombinations();
     TestAtomicSourceControl();
+    TestMicrophoneNormalization();
     TestMissingFramesAndAliasing();
     TestSanitizeAndClamp();
     TestDefensiveInputs();

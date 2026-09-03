@@ -116,7 +116,11 @@ Phase 2の固定仕様は[Phase 2実装計画](PHASE2_PLAN.md)を参照してく
 - Driver callbackの未接続・underrun時zero-fillとrealtime規約をレビューする
 - Zoom/Meet相当の入力meterでmicとsystem toneを確認する
 - ヘッドホン構成で10分の双方向試験を行い、再帰ループ、停止、明白な周期ノイズがないことを確認する
-- microphone/System Audio Recording権限の許可、拒否、後から取消、再許可を確認する
+- microphone権限の許可、拒否、後から取消、再許可を確認する
+
+主経路の再現手順と合否基準は[Phase 3実機検証手順](PHASE3_VALIDATION.md)を正本とします。
+System Audio Recording権限は3.6の会議アプリ除外tapを試作した後に確認し、物理マイク主経路の
+実機検証には要求しません。
 
 ## 合格条件
 

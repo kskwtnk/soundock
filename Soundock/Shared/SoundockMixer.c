@@ -75,6 +75,35 @@ SoundockMixerConfiguration SoundockMixerControlGetConfiguration(
     return configuration;
 }
 
+void SoundockMixerNormalizeMicrophone(
+    const float *input_frames,
+    uint32_t input_channels,
+    float *stereo_frames,
+    uint32_t frame_count
+)
+{
+    if(stereo_frames == NULL)
+    {
+        return;
+    }
+    if(input_frames == NULL || (input_channels != 1u && input_channels != 2u))
+    {
+        memset(stereo_frames, 0, (size_t)frame_count * 2u * sizeof(float));
+        return;
+    }
+    if(input_channels == 2u)
+    {
+        memmove(stereo_frames, input_frames, (size_t)frame_count * 2u * sizeof(float));
+        return;
+    }
+    for(uint32_t frame = 0u; frame < frame_count; ++frame)
+    {
+        const float sample = input_frames[frame];
+        stereo_frames[(size_t)frame * 2u] = sample;
+        stereo_frames[(size_t)frame * 2u + 1u] = sample;
+    }
+}
+
 static float SoundockMixerFiniteOrZero(float sample)
 {
     return isfinite(sample) ? sample : 0.0f;

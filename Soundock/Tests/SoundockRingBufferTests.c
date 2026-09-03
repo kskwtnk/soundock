@@ -441,6 +441,45 @@ static void TestDriverRingEndpoint(void)
     TestRingDestroy(ring);
 }
 
+static void TestDriverReadInputSilence(void)
+{
+    TestRing ring = TestRingCreate(64u);
+    SoundockDriverRingEndpoint endpoint;
+    SoundockDriverRingEndpointInitialize(&endpoint);
+    float input[6];
+    float output[8];
+    FillFrames(input, 3u, 1200u);
+    for(size_t index = 0u; index < 8u; ++index)
+    {
+        output[index] = 99.0f;
+    }
+
+    SoundockRingResult result = SoundockDriverRingEndpointReadWithSilence(
+        &endpoint, output, 4u);
+    CHECK(result.frames == 0u);
+    for(size_t index = 0u; index < 8u; ++index)
+    {
+        CHECK(output[index] == 0.0f);
+    }
+
+    SoundockDriverRingMapping mapping = {
+        .address = ring.mapping,
+        .mapped_size = ring.size,
+        .generation = TEST_GENERATION
+    };
+    CHECK(SoundockDriverRingEndpointPublish(&endpoint, &mapping) == kSoundockRingStatusOK);
+    CHECK(SoundockRingWrite(
+        ring.mapping, ring.size, TEST_GENERATION, input, 3u).frames == 3u);
+    result = SoundockDriverRingEndpointReadWithSilence(&endpoint, output, 4u);
+    CHECK(result.frames == 3u);
+    CheckFrames(output, 3u, 1200u);
+    CHECK(output[6] == 0.0f && output[7] == 0.0f);
+
+    SoundockDriverRingEndpointUnpublish(&endpoint);
+    SoundockDriverRingEndpointWaitForQuiescence(&endpoint);
+    TestRingDestroy(ring);
+}
+
 typedef struct EndpointStressContext {
     SoundockDriverRingEndpoint *endpoint;
     _Atomic(bool) stop;
@@ -538,6 +577,7 @@ int main(void)
     TestABIAndGenerationRejection();
     TestInvalidInitialization();
     TestDriverRingEndpoint();
+    TestDriverReadInputSilence();
     TestEndpointConcurrentRevoke();
 
     if(gFailures != 0u)

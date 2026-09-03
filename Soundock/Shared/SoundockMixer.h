@@ -28,6 +28,15 @@ SoundockMixerConfiguration SoundockMixerControlGetConfiguration(
     const SoundockMixerControl *control
 );
 
+// Converts a validated mono/stereo interleaved microphone buffer to stereo.
+// Unsupported channel counts produce silence.
+void SoundockMixerNormalizeMicrophone(
+    const float *input_frames,
+    uint32_t input_channels,
+    float *stereo_frames,
+    uint32_t frame_count
+);
+
 // All buffers are interleaved stereo. Missing source frames are treated as
 // silence. Output may exactly alias either source buffer because each sample is
 // consumed before its destination is written; arbitrary partial overlap is unsupported.

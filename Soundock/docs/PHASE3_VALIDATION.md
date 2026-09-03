@@ -1,0 +1,133 @@
+# Phase 3 実機検証手順
+
+更新日: 2026-09-03
+
+## 目的と安全上の前提
+
+Phase 3の主経路で、物理マイクとsystem音が`Soundock Virtual Device`の入力へ届き、
+切断や権限拒否時は無音になることを確認します。会議アプリ除外tapとSystem Audio Recording権限は
+主経路完成後の別試験であり、この手順には含めません。
+
+インストールは管理者権限を伴い、現在の音声経路を中断します。エージェントやスクリプトは`sudo`、
+`killall coreaudiod`、再起動を自動実行しません。作業中の音声アプリを終了し、ヘッドホンを接続してから、
+ユーザー自身が次の管理者操作を実行してください。
+
+## 1. 自動検証とインストール
+
+```sh
+cd Soundock
+./Scripts/build-local.sh
+./Scripts/test-control-service.sh
+sudo ./Scripts/install-driver.sh --apply \
+  .build/driver/Build/Products/Debug/SoundockDriver.driver \
+  .build/control-service/com.kskwtnk.soundock.driver-control
+```
+
+Macを再起動します。再起動後、Audio MIDI設定で`Soundock Virtual Device`が2入力・2出力、48 kHzとして
+表示されることを確認します。
+
+合格条件:
+
+- `build-local.sh`と`test-control-service.sh`が成功する
+- 再起動後に仮想デバイスが入力・出力の両方へ表示される
+
+## 2. 検証環境を構成する
+
+1. ヘッドホンを物理出力へ接続する
+2. macOSの出力を`Soundock Virtual Device`へ変更する
+3. Soundockを起動し、物理マイクとヘッドホン出力を選択する
+4. microphone許可が表示された場合は、まず`許可`を選ぶ
+5. GUIでcontrolが`Connected`、physical outputとmicrophone captureがrunningになることを確認する
+6. QuickTime Playerの「新規オーディオ収録」を開き、入力に`Soundock Virtual Device`を選択する
+
+QuickTime Playerは入力meterの観測に使用します。録音開始は必須ではありません。
+
+合格条件:
+
+- Soundock自身、Virtual device、Aggregate deviceが物理入出力Pickerへ出ない
+- 許可後にmicrophone captureがrunningとなる
+- virtual input、system fan-outのgenerationとring統計がGUIに表示される
+
+## 3. 4つのsource組み合わせ
+
+```sh
+./Scripts/generate-phase2-test-tone.sh
+```
+
+生成した`.build/test-audio/soundock-phase2-test.wav`を使用します。0〜1秒は左440 Hz、1〜2秒は
+右660 Hz、2〜10秒は両chです。
+
+| System audio | Microphone | 操作 | QuickTime入力meterの期待値 |
+|---|---|---|---|
+| ON | OFF | `afplay .build/test-audio/soundock-phase2-test.wav` | toneの間だけ反応する |
+| OFF | ON | toneを再生しながらマイクへ話す | 声だけに反応する |
+| ON | ON | toneを再生しながらマイクへ話す | toneと声の両方に反応する |
+| OFF | OFF | toneを再生しながらマイクへ話す | 無音のまま |
+
+各組み合わせでvirtual inputのoverrun、system fan-outのoverrun、画面上のerrorを記録します。
+mono→stereo同値展開、NaN/Inf除去、clamp、64/128/256/512/1024 frameは同じ実装を使う
+ホストテストで確認するため、実機でcallback sizeを強制変更する必要はありません。
+
+合格条件:
+
+- meterが表の期待どおりに反応する
+- source切替で停止やアプリのcrashがない
+- 通常callbackでvirtual inputの供給が継続する
+
+## 4. app再起動と安全な無音化
+
+1. tone再生中にSoundockを終了する
+2. QuickTime入力meterが無音になり、QuickTimeと他の音声アプリが継続することを確認する
+3. Soundockを再起動し、control再接続後のgenerationが終了前から変わることを確認する
+4. 再接続直後に終了前の古いtoneや声が再生されないことを確認する
+5. 新しくtoneを再生し、入力meterが再び反応することを確認する
+
+合格条件:
+
+- app不在中は無音で、coreaudiodや観測アプリを巻き込まない
+- generationが更新され、古いring内容を再生しない
+- 再起動後に新しい音声だけを供給する
+
+## 5. microphone権限の拒否・取消・再許可
+
+初回許可をまだ選んでいない環境では、拒否を先に確認できます。すでに許可済みの場合は、macOSの
+「システム設定 > プライバシーとセキュリティ > マイク」でSoundockの許可をOFFにします。
+
+1. 許可を拒否またはOFFにする
+2. GUIがpermission deniedを示し、QuickTime入力meterが無音になることを確認する
+3. system設定で許可をONに戻す
+4. Soundockの`Refresh devices`を押し、必要ならアプリを再起動する
+5. captureがrunningへ戻り、新しい声だけがmeterへ届くことを確認する
+
+合格条件:
+
+- 拒否・取消時はvirtual inputが無音になり、crashしない
+- 再許可後に安全に再開できる
+- 取消前のring内容を再生しない
+
+## 6. 入力切断と10分試験
+
+着脱可能なUSBマイクがある場合だけ、音声供給中に抜き差しし、GUIが停止・切断または利用可能なfallbackへ
+遷移することを確認します。USBマイクがなければ、この項目は未検証として記録し、Phase 3の主経路確認を
+止める条件にはしません。
+
+ヘッドホン構成でsystemとmicrophoneをONにし、既知の音源を10分再生しながら断続的にマイクへ話します。
+
+合格条件:
+
+- 10分間、coreaudiod停止、Soundock/観測アプリのcrash、明白な周期noise、再帰ループがない
+- 終了時の各ring fill、underrun、overrunを記録する
+- USBマイクを試した場合、抜去時は無音化し、再選択またはRefresh後に復帰する
+
+## 7. 記録する情報
+
+- macOS、Xcode、Mac architecture
+- 物理マイク名・channel数・接続方式、物理出力名
+- microphone許可、拒否、取消、再許可の結果
+- 4つのsource組み合わせの結果
+- app再起動前後のgeneration
+- Driver→App、App→Driver、system fan-outのring fill、underrun、overrun
+- 10分試験の停止、crash、周期noise、再帰ループの有無
+- 未実施項目と、その理由
+
+実機結果を`IMPLEMENTATION_STATUS.md`へ反映するまで、Phase 3の主経路を実機検証済みとは扱いません。

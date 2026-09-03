@@ -54,6 +54,15 @@ SoundockRingResult SoundockDriverRingEndpointRead(
     uint32_t frame_count
 );
 
+// Driver ReadInput helper. Clears the complete destination before attempting
+// a read, so no mapping, validation failure, empty ring, and short read all
+// leave the unavailable portion as silence.
+SoundockRingResult SoundockDriverRingEndpointReadWithSilence(
+    SoundockDriverRingEndpoint *endpoint,
+    float *interleaved_frames,
+    uint32_t frame_count
+);
+
 #ifdef __cplusplus
 }
 #endif
