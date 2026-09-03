@@ -158,7 +158,18 @@ Phase 4の対象です。
   終了・再起動後も安全に再構成し、権限取消時もcoreaudiodや録音アプリを巻き込まないことを確認
 - 開始後に別bundle IDのhelperがHALへ接続する場合の自動追従、tap経路の遅延測定、10分以上のsoakは未実装・未検証
 
-## Phase 4 — 未実装
+## Phase 4 — 計測契約を固定、製品機能は未実装
+
+[Phase 4実装計画](PHASE4_PLAN.md)と[Phase 4計測・実機検証手順](PHASE4_VALIDATION.md)を追加し、
+Phase 3 ABI・generation・停止順序・realtime規約を維持したまま、計測、drift判断、補正、再接続、
+音声品質、長時間試験へ進む依存順を固定しました。
+
+現時点では計測値の機械可読な保存と解析は未実装です。10分以上の入力soak、clock drift測定、ASRC、
+製品品質の再接続を実装・検証済みとは扱いません。次の実装単位は、既存ring統計とcallback時刻を
+非realtime側で1秒間隔に保存し、generation別のfill傾向、実効frame rate、ppm、予測XRUN時点を
+再計算できる診断収集です。
+
+引き続き未実装:
 
 - 非同期サンプルレート変換とクロックドリフト制御
 - 音量、ミュート、メーター、モニタリング、再接続、抜き差し、スリープ復帰

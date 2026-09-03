@@ -16,7 +16,9 @@ system/micの基本ミックス、NaN/Inf除去、clampを実装し、4つのsou
 [ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、
 [Phase 2実機検証手順](docs/PHASE2_VALIDATION.md)、
 [Phase 3実装計画](docs/PHASE3_PLAN.md)、
-[Phase 3実機検証手順](docs/PHASE3_VALIDATION.md)を参照してください。
+[Phase 3実機検証手順](docs/PHASE3_VALIDATION.md)、
+[Phase 4実装計画](docs/PHASE4_PLAN.md)、
+[Phase 4計測・実機検証手順](docs/PHASE4_VALIDATION.md)を参照してください。
 
 ## 構成
 
