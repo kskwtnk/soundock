@@ -27,6 +27,9 @@ struct SoundockAppRingClient {
     void *system_mapped_address;
     void *mixed_mapped_address;
     size_t mapped_size;
+    void *system_fanout_ring;
+    size_t system_fanout_ring_size;
+    uint64_t system_fanout_generation;
 };
 
 #define SOUNDOCK_APP_RING_CLIENT_CLOSED (UINT64_C(1) << 63u)
@@ -148,7 +151,13 @@ static void SoundockAppRingClientConfigure(
     client->mixed_mapping.mapped_size = mixed_size;
     client->mixed_mapping.generation = generation;
     if(SoundockRingValidate(system_address, system_size, generation) != kSoundockRingStatusOK ||
-       SoundockRingValidate(mixed_address, mixed_size, generation) != kSoundockRingStatusOK)
+       SoundockRingValidate(mixed_address, mixed_size, generation) != kSoundockRingStatusOK ||
+       SoundockRingInitialize(
+           client->system_fanout_ring,
+           client->system_fanout_ring_size,
+           SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES,
+           generation
+       ) != kSoundockRingStatusOK)
     {
         (void)munmap(system_address, system_size);
         (void)munmap(mixed_address, mixed_size);
@@ -160,6 +169,7 @@ static void SoundockAppRingClientConfigure(
     client->system_mapped_address = system_address;
     client->mixed_mapped_address = mixed_address;
     client->mapped_size = system_size;
+    client->system_fanout_generation = generation;
     atomic_store_explicit(
         &client->published_system_mapping, &client->system_mapping, memory_order_release);
     atomic_store_explicit(
@@ -215,6 +225,17 @@ SoundockAppRingClient *SoundockAppRingClientCreate(void)
     SoundockAppRingClient *client = calloc(1u, sizeof(*client));
     if(client != NULL)
     {
+        client->system_fanout_ring_size = SoundockRingRequiredSize(
+            SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES);
+        if(client->system_fanout_ring_size == 0u || posix_memalign(
+            &client->system_fanout_ring,
+            _Alignof(SoundockRingHeader),
+            client->system_fanout_ring_size
+        ) != 0)
+        {
+            free(client);
+            return NULL;
+        }
         atomic_init(&client->published_system_mapping, NULL);
         atomic_init(&client->published_mixed_mapping, NULL);
         atomic_init(&client->system_callback_gate, SOUNDOCK_APP_RING_CLIENT_CLOSED);
@@ -281,6 +302,7 @@ void SoundockAppRingClientDestroy(SoundockAppRingClient *client)
     if(client != NULL)
     {
         SoundockAppRingClientStop(client);
+        free(client->system_fanout_ring);
         free(client);
     }
 }
@@ -324,10 +346,56 @@ uint32_t SoundockAppRingClientReadFrames(
             frame_count
         );
         frames = result.frames;
+        if(frames > 0u)
+        {
+            (void)SoundockRingWrite(
+                client->system_fanout_ring,
+                client->system_fanout_ring_size,
+                client->system_fanout_generation,
+                destination,
+                frames
+            );
+        }
     }
     (void)atomic_fetch_sub_explicit(
         &client->system_callback_gate, UINT64_C(1), memory_order_release);
     return frames;
+}
+
+uint32_t SoundockAppRingClientReadSystemForMix(
+    void *context,
+    float *destination,
+    uint32_t frame_count
+)
+{
+    SoundockAppRingClient *client = context;
+    if(client == NULL || destination == NULL)
+    {
+        return 0u;
+    }
+    uint64_t gate = atomic_load_explicit(&client->mixed_callback_gate, memory_order_acquire);
+    if((gate & SOUNDOCK_APP_RING_CLIENT_CLOSED) != 0u ||
+       (gate & SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK) == SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK ||
+       !atomic_compare_exchange_strong_explicit(
+           &client->mixed_callback_gate,
+           &gate,
+           gate + UINT64_C(1),
+           memory_order_acq_rel,
+           memory_order_acquire
+       ))
+    {
+        return 0u;
+    }
+    const SoundockRingResult result = SoundockRingRead(
+        client->system_fanout_ring,
+        client->system_fanout_ring_size,
+        client->system_fanout_generation,
+        destination,
+        frame_count
+    );
+    (void)atomic_fetch_sub_explicit(
+        &client->mixed_callback_gate, UINT64_C(1), memory_order_release);
+    return result.frames;
 }
 
 uint32_t SoundockAppRingClientWriteFrames(

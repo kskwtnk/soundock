@@ -82,6 +82,11 @@ generation、2つのshared-memory handleだけを扱い、音声sampleを含め�
 mapping revokeでは、まずatomic gateで新規callback参照を閉じ、active callbackが0になるまで非realtime側で待ち、
 公開pointerを消してからunmapする。app再接続とhelper再起動では新mappingとgenerationを配布し、旧ringを再生しない。
 
+Phase 3のsystem mixではDriver→App ringのSPSC契約を守るため、物理出力callbackだけを共有ringのconsumerとする。
+同callbackが読み出したsystem frameをApp内の別SPSC ringへfan-outし、物理入力callbackはそのローカルringとmicを
+mixしてApp→Driver ringへ書く。このMVPでは物理出力callback停止中はsystem sourceを供給しない。異なるcallback
+clock間のring driftと常駐dispatcher化はPhase 4で扱う。
+
 共有領域は方向ごとに1本のSPSCリングを持つ。
 
 - Driver→App: system output stereo frames

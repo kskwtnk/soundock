@@ -37,6 +37,14 @@ uint32_t SoundockAppRingClientReadFrames(
     uint32_t frame_count
 );
 
+// Reads the App-local fan-out ring used by the mixer. The physical-output
+// callback remains the sole consumer of the Driver→App shared SPSC ring.
+uint32_t SoundockAppRingClientReadSystemForMix(
+    void *context,
+    float *destination,
+    uint32_t frame_count
+);
+
 // Realtime-safe producer for the App→Driver mixed-audio ring. The complete
 // request is written or dropped; no blocking or partial write is performed.
 uint32_t SoundockAppRingClientWriteFrames(

@@ -8,6 +8,12 @@ typealias AudioInputFrameWriter = @convention(c) (
     UInt32
 ) -> UInt32
 
+typealias AudioInputSystemReader = @convention(c) (
+    UnsafeMutableRawPointer?,
+    UnsafeMutablePointer<Float>?,
+    UInt32
+) -> UInt32
+
 enum AudioInputRouterError: LocalizedError {
     case componentUnavailable
     case deviceUnavailable(String)
@@ -43,8 +49,13 @@ private struct AudioInputCaptureState {
     var audioUnit: AudioUnit?
     var writer: AudioInputFrameWriter?
     var writerContext: UnsafeMutableRawPointer?
+    var systemReader: AudioInputSystemReader?
+    var systemReaderContext: UnsafeMutableRawPointer?
     var inputScratch: UnsafeMutablePointer<Float>?
     var stereoScratch: UnsafeMutablePointer<Float>?
+    var systemScratch: UnsafeMutablePointer<Float>?
+    var mixedScratch: UnsafeMutablePointer<Float>?
+    var mixerControl: OpaquePointer?
     var inputChannels: UInt32
     var scratchFrameCapacity: UInt32
 }
@@ -58,22 +69,31 @@ final class AudioInputRouter {
     private(set) var state: AudioInputRouterState = .stopped
 
     private let configuration: Configuration
+    private let mixerControl: OpaquePointer?
     private var audioUnit: AudioUnit?
     private var captureState: UnsafeMutablePointer<AudioInputCaptureState>?
     private var isInitialized = false
 
     init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
+        mixerControl = SoundockMixerControlCreate()
     }
 
     deinit {
         stop()
+        SoundockMixerControlDestroy(mixerControl)
+    }
+
+    func setSources(systemEnabled: Bool, microphoneEnabled: Bool) {
+        SoundockMixerControlSetSources(mixerControl, systemEnabled, microphoneEnabled)
     }
 
     func start(
         deviceUID: String,
         writer: AudioInputFrameWriter,
         writerContext: UnsafeMutableRawPointer? = nil,
+        systemReader: AudioInputSystemReader? = nil,
+        systemReaderContext: UnsafeMutableRawPointer? = nil,
         deviceService: AudioDeviceService = AudioDeviceService()
     ) throws {
         stop()
@@ -98,7 +118,9 @@ final class AudioInputRouter {
             deviceID: deviceID,
             inputChannels: UInt32(device.inputChannels),
             writer: writer,
-            writerContext: writerContext
+            writerContext: writerContext,
+            systemReader: systemReader,
+            systemReaderContext: systemReaderContext
         )
     }
 
@@ -116,6 +138,8 @@ final class AudioInputRouter {
         if let captureState {
             captureState.pointee.inputScratch?.deallocate()
             captureState.pointee.stereoScratch?.deallocate()
+            captureState.pointee.systemScratch?.deallocate()
+            captureState.pointee.mixedScratch?.deallocate()
             captureState.deinitialize(count: 1)
             captureState.deallocate()
         }
@@ -127,7 +151,9 @@ final class AudioInputRouter {
         deviceID: AudioDeviceID,
         inputChannels: UInt32,
         writer: AudioInputFrameWriter,
-        writerContext: UnsafeMutableRawPointer?
+        writerContext: UnsafeMutableRawPointer?,
+        systemReader: AudioInputSystemReader?,
+        systemReaderContext: UnsafeMutableRawPointer?
     ) throws {
         guard configuration.maxCallbackFrames > 0 else {
             throw AudioInputRouterError.unsupportedFormat("zero callback capacity")
@@ -153,7 +179,9 @@ final class AudioInputRouter {
                 unit: unit,
                 inputChannels: inputChannels,
                 writer: writer,
-                writerContext: writerContext
+                writerContext: writerContext,
+                systemReader: systemReader,
+                systemReaderContext: systemReaderContext
             )
             try check(AudioUnitInitialize(unit), "Initializing the AUHAL input unit")
             isInitialized = true
@@ -206,7 +234,9 @@ final class AudioInputRouter {
         unit: AudioUnit,
         inputChannels: UInt32,
         writer: AudioInputFrameWriter,
-        writerContext: UnsafeMutableRawPointer?
+        writerContext: UnsafeMutableRawPointer?,
+        systemReader: AudioInputSystemReader?,
+        systemReaderContext: UnsafeMutableRawPointer?
     ) throws {
         let inputScratch = UnsafeMutablePointer<Float>.allocate(
             capacity: Int(configuration.maxCallbackFrames * inputChannels)
@@ -214,13 +244,24 @@ final class AudioInputRouter {
         let stereoScratch = UnsafeMutablePointer<Float>.allocate(
             capacity: Int(configuration.maxCallbackFrames * 2)
         )
+        let systemScratch = UnsafeMutablePointer<Float>.allocate(
+            capacity: Int(configuration.maxCallbackFrames * 2)
+        )
+        let mixedScratch = UnsafeMutablePointer<Float>.allocate(
+            capacity: Int(configuration.maxCallbackFrames * 2)
+        )
         let state = UnsafeMutablePointer<AudioInputCaptureState>.allocate(capacity: 1)
         state.initialize(to: AudioInputCaptureState(
             audioUnit: unit,
             writer: writer,
             writerContext: writerContext,
+            systemReader: systemReader,
+            systemReaderContext: systemReaderContext,
             inputScratch: inputScratch,
             stereoScratch: stereoScratch,
+            systemScratch: systemScratch,
+            mixedScratch: mixedScratch,
+            mixerControl: mixerControl,
             inputChannels: inputChannels,
             scratchFrameCapacity: configuration.maxCallbackFrames
         ))
@@ -239,6 +280,8 @@ final class AudioInputRouter {
             captureState = nil
             inputScratch.deallocate()
             stereoScratch.deallocate()
+            systemScratch.deallocate()
+            mixedScratch.deallocate()
             state.deinitialize(count: 1)
             state.deallocate()
             throw error
@@ -264,13 +307,17 @@ private func soundockInputCaptureCallback(
     guard inNumberFrames <= state.scratchFrameCapacity,
           let unit = state.audioUnit,
           let input = state.inputScratch,
-          let stereo = state.stereoScratch else {
+          let stereo = state.stereoScratch,
+          let system = state.systemScratch,
+          let mixed = state.mixedScratch else {
         return noErr
     }
 
     let inputSampleCount = Int(inNumberFrames * state.inputChannels)
     memset(input, 0, inputSampleCount * MemoryLayout<Float>.size)
     memset(stereo, 0, Int(inNumberFrames * 2) * MemoryLayout<Float>.size)
+    memset(system, 0, Int(inNumberFrames * 2) * MemoryLayout<Float>.size)
+    memset(mixed, 0, Int(inNumberFrames * 2) * MemoryLayout<Float>.size)
     var bufferList = AudioBufferList(
         mNumberBuffers: 1,
         mBuffers: AudioBuffer(
@@ -293,6 +340,19 @@ private func soundockInputCaptureCallback(
     } else {
         memcpy(stereo, input, Int(inNumberFrames * 2) * MemoryLayout<Float>.size)
     }
-    _ = state.writer?(state.writerContext, stereo, inNumberFrames)
+    let systemFrames = state.systemReader?(
+        state.systemReaderContext, system, inNumberFrames
+    ) ?? 0
+    var mixerConfiguration = SoundockMixerControlGetConfiguration(state.mixerControl)
+    SoundockMixerProcess(
+        &mixerConfiguration,
+        system,
+        systemFrames,
+        stereo,
+        inNumberFrames,
+        mixed,
+        inNumberFrames
+    )
+    _ = state.writer?(state.writerContext, mixed, inNumberFrames)
     return noErr
 }

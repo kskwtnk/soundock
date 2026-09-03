@@ -88,7 +88,7 @@ coreaudiod、system LaunchDaemon、共有mapping、実音声を含むBuilt-in出
 実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。
 
-## Phase 3 — 物理マイク取得まで実装、実機音声は未検証
+## Phase 3 — 基本ミックスまで実装、実機音声は未検証
 
 詳細な実装順、非対象範囲、合格条件は[Phase 3実装計画](PHASE3_PLAN.md)に固定しました。
 Phase 2の主要経路と着手ゲートは確認済みです。共有ring ABI、generation切替、callback停止順序を
@@ -108,11 +108,17 @@ Phase 3でも維持する方針を固定しました。
 - 選択UIDを開始直前に再解決し、48 kHz対応のmono/stereo物理入力だけをAUHAL inputへ接続
 - AUHAL callbackで事前確保bufferへcaptureし、monoは左右へ複製、stereoは維持してmixed ringへ書込み
 - 入力デバイスの生存、sample rate、stream構成変更を監視し、停止・再構成する導線を追加
+- system音は共有ringのsingle consumerを物理出力callbackに固定し、App内の独立SPSC ringへ
+  fan-outしてmixer callbackへ渡す。共有ringを複数consumerから読まない
+- system/micを既定gain `0.5`ずつで加算し、source不足は無音、NaN/Infは0、結果は`[-1, 1]`へclamp
+- system/micの有効状態はC atomic maskからcallbackごとにsnapshotし、UI側とのdata raceを避ける
+- mixerのsource組み合わせ、欠損frame、alias、NaN/Inf、巨大有限値、clamp、64/128/256/512/1024 frameを
+  pure Cホストテスト済み
 
 実機HALへversion 2 helper/driverをインストールした物理マイク音声供給と権限状態遷移は未検証です。
-system音とのmix、gain、NaN/Inf除去、clampは未実装です。
+system音のfan-outは物理出力callbackが動作している間だけ供給されます。独立クロック間の長時間drift補正は
+Phase 4の対象です。source切替GUIは未実装です。
 
-- マイクと共有対象システム音のミックス
 - macOS 14.2+ Core Audio tapを利用した会議アプリ除外モード
 
 ## Phase 4 — 未実装

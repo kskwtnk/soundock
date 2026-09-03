@@ -414,6 +414,8 @@ final class RouterViewModel: ObservableObject {
                     deviceUID: selectedInputUID,
                     writer: SoundockAppRingClientWriteFrames,
                     writerContext: UnsafeMutableRawPointer(ringClient),
+                    systemReader: SoundockAppRingClientReadSystemForMix,
+                    systemReaderContext: UnsafeMutableRawPointer(ringClient),
                     deviceService: service
                 )
                 installInputPropertyListener(deviceID: deviceID)
