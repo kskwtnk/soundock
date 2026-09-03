@@ -57,6 +57,8 @@ SoundockAppRingClientState SoundockAppRingClientGetState(
     const SoundockAppRingClient *client
 );
 SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client);
+SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *client);
+SoundockAppRingStats SoundockAppRingClientGetSystemFanoutStats(SoundockAppRingClient *client);
 
 #ifdef __cplusplus
 }

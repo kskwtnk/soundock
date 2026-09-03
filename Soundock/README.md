@@ -8,8 +8,9 @@ AppのAUHALを経由して選択物理出力へ転送します。ローカルbui
 10分連続再生と再接続を確認済みです。USB等の着脱可能な物理出力、他macOS/Intel、Developer ID配布は
 未検証です。3.5 mm EarPodsへの切替とStudio Display Speakersでの再生は確認済みです。
 App→Driver共有ring、Driver `ReadInput`、48 kHz mono/stereo物理micのAUHAL取得を実装済みです。
-system/micの基本ミックス、NaN/Inf除去、clampまで実装済みですが、source切替GUIは未実装で、
-仮想入力への実音声供給と権限状態遷移は実機未検証です。
+system/micの基本ミックス、NaN/Inf除去、clampを実装し、4つのsource組み合わせをGUIで切替できます。
+仮想入力への実音声供給と権限・切断状態遷移は
+実機未検証です。
 
 詳細は[設計書](docs/DESIGN.md)、[実装状況](docs/IMPLEMENTATION_STATUS.md)、
 [ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、

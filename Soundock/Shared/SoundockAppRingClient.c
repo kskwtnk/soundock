@@ -120,6 +120,7 @@ static void SoundockAppRingClientConfigure(
        xpc_get_type(system_object) != XPC_TYPE_SHMEM ||
        xpc_get_type(mixed_object) != XPC_TYPE_SHMEM)
     {
+        SoundockAppRingClientRevoke(client);
         atomic_store_explicit(&client->state, kSoundockAppRingClientFailed, memory_order_release);
         return;
     }
@@ -131,6 +132,7 @@ static void SoundockAppRingClientConfigure(
     if(system_address == NULL || mixed_address == NULL || system_size == 0u ||
        system_size != announced_size || mixed_size != announced_size)
     {
+        SoundockAppRingClientRevoke(client);
         if(system_address != NULL)
         {
             (void)munmap(system_address, system_size);
@@ -499,5 +501,77 @@ SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client
     );
     (void)atomic_fetch_sub_explicit(
         &client->system_callback_gate, UINT64_C(1), memory_order_release);
+    return stats;
+}
+
+SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *client)
+{
+    SoundockAppRingStats stats = { 0u, 0u, 0u, 0u };
+    if(client == NULL)
+    {
+        return stats;
+    }
+    uint64_t gate = atomic_load_explicit(&client->mixed_callback_gate, memory_order_acquire);
+    if((gate & SOUNDOCK_APP_RING_CLIENT_CLOSED) != 0u ||
+       !atomic_compare_exchange_strong_explicit(
+           &client->mixed_callback_gate,
+           &gate,
+           gate + UINT64_C(1),
+           memory_order_acq_rel,
+           memory_order_acquire
+       ))
+    {
+        return stats;
+    }
+    const SoundockDriverRingMapping *mapping = atomic_load_explicit(
+        &client->published_mixed_mapping, memory_order_acquire);
+    if(mapping != NULL)
+    {
+        const SoundockRingHeader *header = mapping->address;
+        stats.generation = header->metadata.generation;
+        stats.fill_frames = SoundockRingFillFrames(header);
+        stats.underrun_frames = atomic_load_explicit(
+            &header->consumer.underrun_frames, memory_order_relaxed);
+        stats.overrun_frames = atomic_load_explicit(
+            &header->producer.overrun_frames, memory_order_relaxed);
+    }
+    (void)atomic_fetch_sub_explicit(
+        &client->mixed_callback_gate, UINT64_C(1), memory_order_release);
+    return stats;
+}
+
+SoundockAppRingStats SoundockAppRingClientGetSystemFanoutStats(
+    SoundockAppRingClient *client
+)
+{
+    SoundockAppRingStats stats = { 0u, 0u, 0u, 0u };
+    if(client == NULL)
+    {
+        return stats;
+    }
+    uint64_t gate = atomic_load_explicit(&client->mixed_callback_gate, memory_order_acquire);
+    if((gate & SOUNDOCK_APP_RING_CLIENT_CLOSED) != 0u ||
+       !atomic_compare_exchange_strong_explicit(
+           &client->mixed_callback_gate,
+           &gate,
+           gate + UINT64_C(1),
+           memory_order_acq_rel,
+           memory_order_acquire
+       ))
+    {
+        return stats;
+    }
+    const SoundockRingHeader *header = client->system_fanout_ring;
+    if(header != NULL)
+    {
+        stats.generation = header->metadata.generation;
+        stats.fill_frames = SoundockRingFillFrames(header);
+        stats.underrun_frames = atomic_load_explicit(
+            &header->consumer.underrun_frames, memory_order_relaxed);
+        stats.overrun_frames = atomic_load_explicit(
+            &header->producer.overrun_frames, memory_order_relaxed);
+    }
+    (void)atomic_fetch_sub_explicit(
+        &client->mixed_callback_gate, UINT64_C(1), memory_order_release);
     return stats;
 }

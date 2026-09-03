@@ -16,6 +16,7 @@ typealias AudioInputSystemReader = @convention(c) (
 
 enum AudioInputRouterError: LocalizedError {
     case componentUnavailable
+    case mixerUnavailable
     case deviceUnavailable(String)
     case unsupportedFormat(String)
     case coreAudio(OSStatus, String)
@@ -24,6 +25,8 @@ enum AudioInputRouterError: LocalizedError {
         switch self {
         case .componentUnavailable:
             return "The AUHAL input component is unavailable."
+        case .mixerUnavailable:
+            return "The virtual input mixer is unavailable."
         case let .deviceUnavailable(uid):
             return "The selected physical microphone is unavailable (\(uid))."
         case let .unsupportedFormat(reason):
@@ -38,6 +41,8 @@ enum AudioInputRouterState: Equatable {
     case stopped
     case waitingForPermission
     case permissionDenied
+    case connecting
+    case disconnected
     case starting
     case running
     case unavailable(String)
@@ -98,6 +103,11 @@ final class AudioInputRouter {
     ) throws {
         stop()
         state = .starting
+
+        guard mixerControl != nil else {
+            state = .failed(AudioInputRouterError.mixerUnavailable.localizedDescription)
+            throw AudioInputRouterError.mixerUnavailable
+        }
 
         guard let device = try deviceService.devices().first(where: { $0.uid == deviceUID }) else {
             let error = AudioInputRouterError.deviceUnavailable(deviceUID)

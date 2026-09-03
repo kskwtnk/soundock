@@ -76,6 +76,7 @@ static void SoundockDriverControlClientConfigure(
        xpc_get_type(system_memory) != XPC_TYPE_SHMEM ||
        xpc_get_type(mixed_memory) != XPC_TYPE_SHMEM)
     {
+        SoundockDriverControlClientRevoke(client);
         return;
     }
 
@@ -86,6 +87,7 @@ static void SoundockDriverControlClientConfigure(
     if(output_address == NULL || input_address == NULL || output_size == 0u ||
        output_size != announced_size || input_size != announced_size)
     {
+        SoundockDriverControlClientRevoke(client);
         if(output_address != NULL)
         {
             (void)munmap(output_address, output_size);
@@ -99,6 +101,7 @@ static void SoundockDriverControlClientConfigure(
     if(SoundockRingValidate(output_address, output_size, generation) != kSoundockRingStatusOK ||
        SoundockRingValidate(input_address, input_size, generation) != kSoundockRingStatusOK)
     {
+        SoundockDriverControlClientRevoke(client);
         (void)munmap(output_address, output_size);
         (void)munmap(input_address, input_size);
         return;

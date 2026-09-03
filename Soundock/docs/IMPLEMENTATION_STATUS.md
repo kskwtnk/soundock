@@ -88,7 +88,7 @@ coreaudiod、system LaunchDaemon、共有mapping、実音声を含むBuilt-in出
 実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。
 
-## Phase 3 — 基本ミックスまで実装、実機音声は未検証
+## Phase 3 — GUIと基本状態遷移まで実装、実機音声は未検証
 
 詳細な実装順、非対象範囲、合格条件は[Phase 3実装計画](PHASE3_PLAN.md)に固定しました。
 Phase 2の主要経路と着手ゲートは確認済みです。共有ring ABI、generation切替、callback停止順序を
@@ -114,10 +114,15 @@ Phase 3でも維持する方針を固定しました。
 - system/micの有効状態はC atomic maskからcallbackごとにsnapshotし、UI側とのdata raceを避ける
 - mixerのsource組み合わせ、欠損frame、alias、NaN/Inf、巨大有限値、clamp、64/128/256/512/1024 frameを
   pure Cホストテスト済み
+- GUIからsystemのみ、micのみ、両方、muteを切替でき、設定をUserDefaultsへ保存
+- control接続待ち・切断、権限待ち・拒否、入力開始・実行、非対応format、device不在、失敗を区別
+- Driver→App、App→Driver、App内fan-out ringのgeneration、fill、underrun、overrunを非realtime timerで表示
+- 同じUID・権限・接続状態のrunning engineは再利用し、選択・device property変更時だけ対象AUHALを再構成
+- 不正なcontrol再設定では旧mappingをrevokeし、古いgenerationの音声を継続しない
 
 実機HALへversion 2 helper/driverをインストールした物理マイク音声供給と権限状態遷移は未検証です。
 system音のfan-outは物理出力callbackが動作している間だけ供給されます。独立クロック間の長時間drift補正は
-Phase 4の対象です。source切替GUIは未実装です。
+Phase 4の対象です。GUIと状態遷移はbuild検証済みですが、実機の権限取消、device切断、control再接続は未検証です。
 
 - macOS 14.2+ Core Audio tapを利用した会議アプリ除外モード
 

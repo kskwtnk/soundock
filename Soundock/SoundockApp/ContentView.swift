@@ -52,6 +52,18 @@ struct ContentView: View {
                 .padding(10)
             }
 
+            GroupBox("Virtual input sources") {
+                HStack(spacing: 24) {
+                    Toggle("System audio", isOn: $model.systemAudioEnabled)
+                    Toggle("Microphone", isOn: $model.microphoneEnabled)
+                    Spacer()
+                    Text(sourceCombinationText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(10)
+            }
+
             GroupBox("Current implementation") {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Device selection is persisted in UserDefaults.", systemImage: "checkmark.circle")
@@ -64,7 +76,12 @@ struct ContentView: View {
                     Text("Control: \(model.controlConnectionState) · Generation: \(model.outputRingGeneration) · Ring fill: \(model.outputRingFillFrames) · Underrun: \(model.outputUnderrunFrames) · Overrun: \(model.outputOverrunFrames) frames")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Label("System/microphone mixing remains Phase 3 work.", systemImage: "wrench.and.screwdriver")
+                    Text("Virtual input: Generation \(model.mixedRingGeneration) · Ring fill: \(model.mixedRingFillFrames) · Underrun: \(model.mixedUnderrunFrames) · Overrun: \(model.mixedOverrunFrames) frames")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Text("System fan-out: Ring fill \(model.systemFanoutFillFrames) · Underrun: \(model.systemFanoutUnderrunFrames) · Overrun: \(model.systemFanoutOverrunFrames) frames")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
@@ -77,7 +94,9 @@ struct ContentView: View {
             }
 
             HStack {
-                Button("Refresh devices") { model.refresh() }
+                Button("Refresh devices") {
+                    model.refresh(forceInputReconfigure: true, forceOutputReconfigure: true)
+                }
                 Spacer()
                 Text("Install the driver manually; this app never runs sudo.")
                     .font(.caption)
@@ -109,6 +128,8 @@ struct ContentView: View {
         case .stopped: return "Physical microphone capture is stopped."
         case .waitingForPermission: return "Waiting for microphone permission."
         case .permissionDenied: return "Microphone permission is denied. Virtual input remains silent."
+        case .connecting: return "Waiting for the driver control connection."
+        case .disconnected: return "Driver control is disconnected. Virtual input remains silent."
         case .starting: return "Physical microphone capture is starting."
         case .running: return "Physical microphone is supplying the virtual input."
         case let .unavailable(reason): return "Physical microphone unavailable: \(reason)"
@@ -119,6 +140,15 @@ struct ContentView: View {
 
     private var inputStatusIcon: String {
         model.inputRouterState == .running ? "mic.circle.fill" : "mic.circle"
+    }
+
+    private var sourceCombinationText: String {
+        switch (model.systemAudioEnabled, model.microphoneEnabled) {
+        case (true, true): return "System + microphone"
+        case (true, false): return "System only"
+        case (false, true): return "Microphone only"
+        case (false, false): return "Muted"
+        }
     }
 
     private var driverStatus: some View {
