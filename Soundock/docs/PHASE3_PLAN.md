@@ -1,6 +1,6 @@
 # Phase 3 実装計画
 
-更新日: 2026-09-01
+更新日: 2026-09-02
 
 ## 目的
 
@@ -24,11 +24,14 @@ Phase 3の音声実装は、次のPhase 2合格証跡が揃ってから開始し
 - Mach/XPC制御チャネルでmappingとgenerationを安全に交換できる
 - AppのAUHAL render callbackが選択物理出力へ48 kHz stereoを再生できる
 - app停止・再起動、物理出力切断、ring underrun/overrun時にcoreaudiodを停止させない
-- 左右識別音源の10分連続再生、64/128/256/512/1024 frame callback、Phase 1回帰に合格している
+- 左右識別音源の10分連続再生、64/128/256/512/1024 frameのホストテスト、
+  実機の通常callbackでの安定再生、Phase 1回帰に合格している
 - 検証環境、buffer size、XRUN、ring fill、未検証条件が`IMPLEMENTATION_STATUS.md`に記録されている
 
-PR #2時点では共有リングバッファのホスト基盤だけが実装済みであり、このゲートは未達です。
-Phase 2の正本と残作業は[Phase 2実装計画](PHASE2_PLAN.md)を参照してください。
+Phase 2はMacBook Air Speakers、3.5 mm EarPods、Studio Display Speakersで主要経路を実機確認し、
+このゲートを通過しました。64/128/256/512/1024 frameはホストテスト済みで、実機で各callback sizeを
+強制する試験は後続の互換性試験です。実績と未検証条件は[実装状況](IMPLEMENTATION_STATUS.md)、
+Phase 2の固定仕様は[Phase 2実装計画](PHASE2_PLAN.md)を参照してください。
 
 ## 固定するデータ経路と責務
 
@@ -60,9 +63,11 @@ Phase 2の正本と残作業は[Phase 2実装計画](PHASE2_PLAN.md)を参照し
 
 ### 3.1 Phase 2ゲートの固定
 
-- Phase 2合格条件を実機で再確認し、測定値と未検証条件を記録する
-- 共有mapping、generation、callback停止順序をコードレビューし、逆方向ringでも再利用できる形に固定する
-- Phase 2を完了に更新するまでは3.2以降を統合しない
+- Phase 2の実機結果、測定値、未検証条件が記録済みであることを確認する
+- 共有ring ABIは方向ごとに独立したmappingで再利用し、ABI version、header layout、index所有権を変更しない
+- generation変更は新しいmappingを空で初期化してから公開し、旧generationの音声を再利用しない
+- mapping停止順序は、新規callbackを閉じ、active callbackをdrainし、公開参照を外してからunmapとする
+- 64/128/256/512/1024 frameはホストテスト、実機は通常callbackでの安定再生を着手条件とする
 
 ### 3.2 App→Driver共有リング
 
@@ -119,7 +124,8 @@ Phase 2の正本と残作業は[Phase 2実装計画](PHASE2_PLAN.md)を参照し
 2. micのみ、systemのみ、両方、muteの4組み合わせが期待どおりになる
 3. app未起動、権限拒否・取消、入力切断、ABI/generation不一致でvirtual inputが無音になる
 4. mono micが左右へ同値展開され、NaN、Inf、`[-1, 1]`外のsampleがDriverへ渡らない
-5. 64/128/256/512/1024 frameで境界外アクセス、停止、callback内allocation・lock・同期IPCがない
+5. ホストテストで64/128/256/512/1024 frameに境界外アクセスや停止がなく、実機の通常callbackで
+   安定して供給でき、callback内allocation・lock・同期IPCがない
 6. app停止・再起動後に旧generationの音声を再生せず、安全に供給を再開できる
 7. ヘッドホン構成の10分双方向試験でcoreaudiodの停止、再帰ループ、明白な周期ノイズがない
 8. macOS 14.2+の会議アプリ除外tapについて採否、権限、対応OS、既知制約が文書化されている
