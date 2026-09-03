@@ -46,6 +46,19 @@ Mach/XPC control serviceのprocess間mappingは、管理者権限を使わない
 ./Scripts/test-control-service.sh
 ```
 
+### Phase 4開発診断
+
+アプリの`Start diagnostics`を明示的に押した場合だけ、音声を含まないring/callback統計を1秒ごとに
+`~/Library/Application Support/Soundock/Diagnostics/`のCSVへ保存します。停止後、次のコマンドで
+generation別のfill傾向、実効frame rate、ppm、予測XRUN時点をJSONへ集計できます。
+
+```sh
+rtk ./Scripts/analyze-phase4-diagnostics.py \
+  "$HOME/Library/Application Support/Soundock/Diagnostics/<file>.csv"
+```
+
+これはPhase 4の開発・実機検証用です。既定では停止しており、音声sampleは保存しません。
+
 生成物:
 
 - `.build/app/Build/Products/Debug/Soundock.app`

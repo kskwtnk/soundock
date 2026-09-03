@@ -44,6 +44,8 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var tapRingFillFrames: UInt64 = 0
     @Published private(set) var tapRingOverrunFrames: UInt64 = 0
     @Published private(set) var controlConnectionState = "Stopped"
+    @Published private(set) var diagnosticsRecording = false
+    @Published private(set) var diagnosticsFilePath = ""
     @Published private(set) var errorMessage: String?
 
     @Published var selectedInputUID: String {
@@ -99,6 +101,7 @@ final class RouterViewModel: ObservableObject {
     private let ringClient: OpaquePointer?
     private let tapRing: OpaquePointer?
     private let systemTap: OpaquePointer?
+    private let diagnosticsRecorder = SoundockDiagnosticsRecorder()
     private var deviceListListener: AudioObjectPropertyListenerBlock?
     private var outputPropertyListener: AudioObjectPropertyListenerBlock?
     private var monitoredOutputDeviceID = AudioDeviceID(kAudioObjectUnknown)
@@ -112,6 +115,14 @@ final class RouterViewModel: ObservableObject {
     private var activeConferenceBundleID = ""
     private var activeConferencePID: pid_t = 0
     private var activeConferenceTapEnabled = false
+    private var previousMixedGeneration: UInt64 = 0
+    private var previousMixedReadIndex: UInt64 = 0
+    private var mixedConsumerActive = false
+    private var diagnosticsLastHealthy: Bool?
+    private var diagnosticsReconnectCount: UInt64 = 0
+    private var diagnosticsLastDisconnectReason = ""
+    private var diagnosticsSilenceStartedNs: UInt64 = 0
+    private var diagnosticsLastRecoveryNs: UInt64 = 0
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -134,6 +145,7 @@ final class RouterViewModel: ObservableObject {
     }
 
     deinit {
+        diagnosticsRecorder.stop()
         if let inputPropertyListener,
            monitoredInputDeviceID != AudioDeviceID(kAudioObjectUnknown) {
             var addresses = [
@@ -400,6 +412,10 @@ final class RouterViewModel: ObservableObject {
     }
 
     func refreshRouterStatus() {
+        var systemStats = SoundockAppRingStats()
+        var mixedStats = SoundockAppRingStats()
+        var fanoutStats = SoundockAppRingStats()
+        var tapStats = SoundockAppRingStats()
         let currentPermission = Self.microphonePermission()
         if currentPermission != microphonePermissionState {
             microphonePermissionState = currentPermission
@@ -415,12 +431,12 @@ final class RouterViewModel: ObservableObject {
             outputRouterState = outputRouter.state
         }
         if let ringClient {
-            let stats = SoundockAppRingClientGetStats(ringClient)
-            outputUnderrunFrames = stats.underrun_frames
-            outputOverrunFrames = stats.overrun_frames
-            outputRingFillFrames = stats.fill_frames
-            outputRingGeneration = stats.generation
-            let mixedStats = SoundockAppRingClientGetMixedStats(ringClient)
+            systemStats = SoundockAppRingClientGetStats(ringClient)
+            outputUnderrunFrames = systemStats.underrun_frames
+            outputOverrunFrames = systemStats.overrun_frames
+            outputRingFillFrames = systemStats.fill_frames
+            outputRingGeneration = systemStats.generation
+            mixedStats = SoundockAppRingClientGetMixedStats(ringClient)
             mixedUnderrunFrames = mixedStats.underrun_frames
             mixedOverrunFrames = mixedStats.overrun_frames
             mixedRingFillFrames = mixedStats.fill_frames
@@ -428,12 +444,17 @@ final class RouterViewModel: ObservableObject {
             mixedWriteFrameIndex = mixedStats.write_frame_index
             mixedReadFrameIndex = mixedStats.read_frame_index
             mixedDiscardedFrames = mixedStats.discarded_frames
-            let fanoutStats = SoundockAppRingClientGetSystemFanoutStats(ringClient)
+            mixedConsumerActive = mixedStats.generation != 0 &&
+                mixedStats.generation == previousMixedGeneration &&
+                mixedStats.read_frame_index > previousMixedReadIndex
+            previousMixedGeneration = mixedStats.generation
+            previousMixedReadIndex = mixedStats.read_frame_index
+            fanoutStats = SoundockAppRingClientGetSystemFanoutStats(ringClient)
             systemFanoutUnderrunFrames = fanoutStats.underrun_frames
             systemFanoutOverrunFrames = fanoutStats.overrun_frames
             systemFanoutFillFrames = fanoutStats.fill_frames
             if let tapRing {
-                let tapStats = SoundockTapRingGetStats(tapRing)
+                tapStats = SoundockTapRingGetStats(tapRing)
                 tapRingFillFrames = tapStats.fill_frames
                 tapRingOverrunFrames = tapStats.overrun_frames
             }
@@ -461,6 +482,9 @@ final class RouterViewModel: ObservableObject {
             systemFanoutOverrunFrames = 0
             systemFanoutFillFrames = 0
             controlConnectionState = "Failed"
+            mixedConsumerActive = false
+            previousMixedGeneration = 0
+            previousMixedReadIndex = 0
         }
         switch SoundockSystemTapGetState(systemTap) {
         case kSoundockSystemTapRunning: tapStateText = "Running"
@@ -479,6 +503,153 @@ final class RouterViewModel: ObservableObject {
                 configureInputRouter(force: true)
             }
         }
+        updateDiagnosticsConnectionState()
+        appendDiagnosticSample(
+            system: systemStats,
+            mixed: mixedStats,
+            fanout: fanoutStats,
+            tap: tapStats
+        )
+    }
+
+    func startDiagnostics() {
+        do {
+            let url = try diagnosticsRecorder.start()
+            diagnosticsFilePath = url.path
+            diagnosticsRecording = true
+            diagnosticsLastHealthy = nil
+            diagnosticsReconnectCount = 0
+            diagnosticsLastDisconnectReason = ""
+            diagnosticsSilenceStartedNs = 0
+            diagnosticsLastRecoveryNs = 0
+        } catch {
+            diagnosticsRecording = false
+            errorMessage = "Starting diagnostics failed: \(error.localizedDescription)"
+        }
+    }
+
+    func stopDiagnostics() {
+        diagnosticsRecorder.stop()
+        diagnosticsRecording = false
+    }
+
+    private func appendDiagnosticSample(
+        system: SoundockAppRingStats,
+        mixed: SoundockAppRingStats,
+        fanout: SoundockAppRingStats,
+        tap: SoundockAppRingStats
+    ) {
+        guard diagnosticsRecorder.isRecording else { return }
+
+        let outputClock = outputRouter.realtimeSnapshot()
+        let inputClock = inputRouter.realtimeSnapshot()
+        var tapClockValue = SoundockRealtimeSnapshot()
+        let tapClock = SoundockSystemTapGetRealtimeSnapshot(systemTap, &tapClockValue)
+            ? tapClockValue : nil
+        let inputTiming = diagnosticTiming(uid: selectedInputUID, scope: kAudioObjectPropertyScopeInput)
+        let outputTiming = diagnosticTiming(uid: selectedOutputUID, scope: kAudioObjectPropertyScopeOutput)
+
+        var fields = [
+            "1",
+            diagnosticsRecorder.sessionID,
+            ISO8601DateFormatter().string(from: Date()),
+            String(DispatchTime.now().uptimeNanoseconds),
+            controlConnectionState,
+            String(describing: outputRouterState),
+            String(describing: inputRouterState),
+            tapStateText,
+            selectedInputUID,
+            selectedOutputUID,
+            systemAudioEnabled ? "1" : "0",
+            microphoneEnabled ? "1" : "0",
+            conferenceTapEnabled ? "1" : "0",
+            mixedConsumerActive ? "1" : "0",
+            String(diagnosticsReconnectCount),
+            diagnosticsLastDisconnectReason,
+            String(diagnosticsSilenceStartedNs),
+            String(diagnosticsLastRecoveryNs)
+        ]
+        fields += timingFields(inputTiming)
+        fields += timingFields(outputTiming)
+        fields += ringFields(system, capacity: 16_384, valid: system.generation != 0)
+        fields += ringFields(mixed, capacity: 16_384, valid: mixed.generation != 0)
+        fields += ringFields(fanout, capacity: 16_384, valid: fanout.generation != 0)
+        fields += ringFields(tap, capacity: 16_384, valid: tap.generation != 0)
+        fields += realtimeFields(outputClock)
+        fields += realtimeFields(inputClock)
+        fields += realtimeFields(tapClock)
+
+        do {
+            try diagnosticsRecorder.append(fields)
+        } catch {
+            diagnosticsRecorder.stop()
+            diagnosticsRecording = false
+            errorMessage = "Writing diagnostics failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func diagnosticTiming(
+        uid: String,
+        scope: AudioObjectPropertyScope
+    ) -> AudioDeviceTiming? {
+        guard !uid.isEmpty,
+              let deviceID = try? service.deviceID(forUID: uid) else { return nil }
+        return try? service.diagnosticTiming(for: deviceID, scope: scope)
+    }
+
+    private func timingFields(_ timing: AudioDeviceTiming?) -> [String] {
+        guard let timing else { return ["", "", "", ""] }
+        return [
+            String(format: "%.6f", timing.sampleRate),
+            String(timing.bufferFrames),
+            String(timing.latencyFrames),
+            String(timing.safetyOffsetFrames)
+        ]
+    }
+
+    private func ringFields(
+        _ stats: SoundockAppRingStats,
+        capacity: UInt64,
+        valid: Bool
+    ) -> [String] {
+        [
+            valid ? "1" : "0", String(stats.generation), String(capacity), String(stats.fill_frames),
+            String(stats.underrun_frames), String(stats.overrun_frames),
+            String(stats.write_frame_index), String(stats.read_frame_index),
+            String(stats.discarded_frames)
+        ]
+    }
+
+    private func realtimeFields(_ snapshot: SoundockRealtimeSnapshot?) -> [String] {
+        guard let snapshot else { return ["0", "", "", "", "", "", ""] }
+        return [
+            "1", String(snapshot.callback_count), String(snapshot.frame_count),
+            String(snapshot.host_time), String(format: "%.6f", snapshot.sample_time),
+            String(snapshot.callback_frames), String(snapshot.timestamp_flags)
+        ]
+    }
+
+    private func updateDiagnosticsConnectionState() {
+        guard diagnosticsRecorder.isRecording else { return }
+        let tapHealthy = !conferenceTapEnabled || tapStateText == "Running"
+        let healthy = controlConnectionState == "Connected" &&
+            outputRouterState == .running && inputRouterState == .running && tapHealthy
+        let now = DispatchTime.now().uptimeNanoseconds
+        if let previous = diagnosticsLastHealthy, previous != healthy {
+            if healthy {
+                diagnosticsReconnectCount += 1
+                diagnosticsLastRecoveryNs = now
+            } else {
+                diagnosticsSilenceStartedNs = now
+                diagnosticsLastDisconnectReason =
+                    "control=\(controlConnectionState);output=\(outputRouterState);input=\(inputRouterState)"
+            }
+        } else if diagnosticsLastHealthy == nil && !healthy {
+            diagnosticsSilenceStartedNs = now
+            diagnosticsLastDisconnectReason =
+                "control=\(controlConnectionState);output=\(outputRouterState);input=\(inputRouterState)"
+        }
+        diagnosticsLastHealthy = healthy
     }
 
     private func refreshTapApps() {

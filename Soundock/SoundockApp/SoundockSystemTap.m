@@ -21,6 +21,7 @@ struct SoundockSystemTap {
     SoundockSystemTapState state;
     OSStatus last_error;
     _Atomic(uint64_t) callback_gate;
+    SoundockRealtimeObserver *realtime_observer;
 };
 
 #define SOUNDOCK_TAP_CALLBACK_CLOSED (UINT64_C(1) << 63u)
@@ -126,7 +127,6 @@ static OSStatus SoundockSystemTapIOProc(
 {
     (void)device_id;
     (void)now;
-    (void)input_time;
     (void)output_data;
     (void)output_time;
     SoundockSystemTap *tap = context;
@@ -159,6 +159,16 @@ static OSStatus SoundockSystemTapIOProc(
         }
         const uint32_t frames = input_data->mBuffers[0].mDataByteSize /
             (2u * (uint32_t)sizeof(float));
+        const uint32_t timestamp_flags = input_time != NULL ? input_time->mFlags : 0u;
+        SoundockRealtimeObserverRecord(
+            tap->realtime_observer,
+            input_time != NULL && (timestamp_flags & kAudioTimeStampHostTimeValid) != 0u
+                ? input_time->mHostTime : 0u,
+            input_time != NULL && (timestamp_flags & kAudioTimeStampSampleTimeValid) != 0u
+                ? input_time->mSampleTime : 0.0,
+            frames,
+            timestamp_flags
+        );
         const float *source = input_data->mBuffers[0].mData;
         uint32_t offset = 0u;
         while(offset < frames)
@@ -194,6 +204,16 @@ static OSStatus SoundockSystemTapIOProc(
     {
         frames = right_frames;
     }
+    const uint32_t timestamp_flags = input_time != NULL ? input_time->mFlags : 0u;
+    SoundockRealtimeObserverRecord(
+        tap->realtime_observer,
+        input_time != NULL && (timestamp_flags & kAudioTimeStampHostTimeValid) != 0u
+            ? input_time->mHostTime : 0u,
+        input_time != NULL && (timestamp_flags & kAudioTimeStampSampleTimeValid) != 0u
+            ? input_time->mSampleTime : 0.0,
+        frames,
+        timestamp_flags
+    );
     const float *left = input_data->mBuffers[0].mData;
     const float *right = input_data->mBuffers[1].mData;
     uint32_t offset = 0u;
@@ -234,6 +254,13 @@ SoundockSystemTap *SoundockSystemTapCreate(
         (size_t)max_callback_frames * 2u, sizeof(float));
     if(tap->interleaved_scratch == NULL)
     {
+        free(tap);
+        return NULL;
+    }
+    tap->realtime_observer = SoundockRealtimeObserverCreate();
+    if(tap->realtime_observer == NULL)
+    {
+        free(tap->interleaved_scratch);
         free(tap);
         return NULL;
     }
@@ -286,6 +313,7 @@ void SoundockSystemTapDestroy(SoundockSystemTap *tap)
     if(tap != NULL)
     {
         SoundockSystemTapStop(tap);
+        SoundockRealtimeObserverDestroy(tap->realtime_observer);
         free(tap->interleaved_scratch);
         free(tap);
     }
@@ -301,6 +329,7 @@ bool SoundockSystemTapStartExcludingBundleID(
         return false;
     }
     SoundockSystemTapStop(tap);
+    SoundockRealtimeObserverReset(tap->realtime_observer);
     tap->last_error = noErr;
     NSString *selected_bundle_id = [NSString stringWithUTF8String:excluded_bundle_id];
     if(selected_bundle_id == nil)
@@ -446,4 +475,13 @@ SoundockSystemTapState SoundockSystemTapGetState(const SoundockSystemTap *tap)
 OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap)
 {
     return tap == NULL ? kAudioHardwareIllegalOperationError : tap->last_error;
+}
+
+bool SoundockSystemTapGetRealtimeSnapshot(
+    const SoundockSystemTap *tap,
+    SoundockRealtimeSnapshot *snapshot
+)
+{
+    return tap != NULL && SoundockRealtimeObserverGetSnapshot(
+        tap->realtime_observer, snapshot);
 }

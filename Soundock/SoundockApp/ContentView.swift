@@ -105,6 +105,25 @@ struct ContentView: View {
                     Text("Conference tap: \(model.tapStateText) · Ring fill: \(model.tapRingFillFrames) · Overrun: \(model.tapRingOverrunFrames) frames")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                    Divider()
+                    HStack {
+                        Button(model.diagnosticsRecording ? "Stop diagnostics" : "Start diagnostics") {
+                            if model.diagnosticsRecording {
+                                model.stopDiagnostics()
+                            } else {
+                                model.startDiagnostics()
+                            }
+                        }
+                        Text(model.diagnosticsRecording ? "Recording one sample per second" : "Developer diagnostics are off")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(model.diagnosticsRecording ? .orange : .secondary)
+                    }
+                    if !model.diagnosticsFilePath.isEmpty {
+                        Text("Diagnostics file: \(model.diagnosticsFilePath)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)

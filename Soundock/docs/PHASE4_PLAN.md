@@ -66,6 +66,16 @@ Phase 3で固定した双方向音声経路を維持しながら、独立した�
 2. generation切替を跨いでもindex差分がoverflowせず、sessionが分割される
 3. 収集ON/OFFでhost testと通常callbackのXRUN結果が変わらない
 
+実装状況（2026-09-03）:
+
+- callbackのhost/sample time、frame数、回数をlock-free atomic snapshotへ記録
+- 既存ring統計、device timing、engine状態とともに明示開始時だけ1 HzのCSVへ保存
+- snapshot validity、source/consumer状態、再接続回数、切断理由、無音化・復帰時刻をCSVへ保存
+- UI用ring snapshotを再利用し、診断ONによるcallback gate競合を追加しない
+- generation/gap/counter resetで区間を分け、warm-up後のfill統計、rate、ppm、予測XRUN時点をJSON集計
+- observerと解析器のhost test、app targetのDebug buildは成功
+- 実機CSV、10分収集、診断ON/OFF比較、reconnect回数・理由・復帰時間は未検証
+
 ### 4.3 driftとlatencyの実測
 
 - Built-in入出力を必須、独立USB audio deviceを利用可能な場合の必須追加条件とする

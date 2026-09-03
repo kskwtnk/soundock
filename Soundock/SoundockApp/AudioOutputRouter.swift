@@ -62,6 +62,7 @@ private struct AudioOutputRenderState {
     var readerContext: UnsafeMutableRawPointer?
     var scratch: UnsafeMutablePointer<Float>?
     var scratchFrameCapacity: UInt32
+    var observer: OpaquePointer?
 }
 
 /// AUHAL output-only engine for a selected physical device.
@@ -80,16 +81,25 @@ final class AudioOutputRouter {
     private(set) var state: AudioOutputRouterState = .stopped
 
     private let configuration: Configuration
+    private let realtimeObserver: OpaquePointer?
     private var audioUnit: AudioUnit?
     private var renderState: UnsafeMutablePointer<AudioOutputRenderState>?
     private var isInitialized = false
 
     init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
+        realtimeObserver = SoundockRealtimeObserverCreate()
     }
 
     deinit {
         stop()
+        SoundockRealtimeObserverDestroy(realtimeObserver)
+    }
+
+    func realtimeSnapshot() -> SoundockRealtimeSnapshot? {
+        var snapshot = SoundockRealtimeSnapshot()
+        return SoundockRealtimeObserverGetSnapshot(realtimeObserver, &snapshot)
+            ? snapshot : nil
     }
 
     func start(
@@ -98,6 +108,7 @@ final class AudioOutputRouter {
         readerContext: UnsafeMutableRawPointer? = nil
     ) throws {
         stop()
+        SoundockRealtimeObserverReset(realtimeObserver)
         state = .starting
 
         guard configuration.maxCallbackFrames > 0 else {
@@ -272,7 +283,8 @@ final class AudioOutputRouter {
                 reader: reader,
                 readerContext: readerContext,
                 scratch: scratch,
-                scratchFrameCapacity: configuration.maxCallbackFrames
+                scratchFrameCapacity: configuration.maxCallbackFrames,
+                observer: realtimeObserver
             )
         )
         renderState = state
@@ -318,8 +330,18 @@ private func soundockOutputRenderCallback(
     _ ioData: UnsafeMutablePointer<AudioBufferList>?
 ) -> OSStatus {
     _ = ioActionFlags
-    _ = inTimeStamp
     _ = inBusNumber
+
+    let timestamp = inTimeStamp.pointee
+    let hostTime = timestamp.mFlags.contains(.hostTimeValid)
+        ? timestamp.mHostTime : 0
+    let sampleTime = timestamp.mFlags.contains(.sampleTimeValid)
+        ? timestamp.mSampleTime : 0
+    let observer = inRefCon.assumingMemoryBound(to: AudioOutputRenderState.self)
+        .pointee.observer
+    SoundockRealtimeObserverRecord(
+        observer, hostTime, sampleTime, inNumberFrames, timestamp.mFlags.rawValue
+    )
 
     guard let ioData else { return noErr }
     let state = inRefCon.assumingMemoryBound(to: AudioOutputRenderState.self).pointee

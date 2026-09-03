@@ -164,13 +164,21 @@ Phase 4の対象です。
 Phase 3 ABI・generation・停止順序・realtime規約を維持したまま、計測、drift判断、補正、再接続、
 音声品質、長時間試験へ進む依存順を固定しました。
 
-現時点では計測値の機械可読な保存と解析は未実装です。10分以上の入力soak、clock drift測定、ASRC、
-製品品質の再接続を実装・検証済みとは扱いません。次の実装単位は、既存ring統計とcallback時刻を
-非realtime側で1秒間隔に保存し、generation別のfill傾向、実効frame rate、ppm、予測XRUN時点を
-再計算できる診断収集です。
+Phase 4.2の診断基盤として、input/output/tap callbackが固定回数のlock-free atomic操作だけで
+host/sample time、frame数、callback回数を更新し、非realtime側の1秒timerが既存ring統計、
+device timing、engine状態とともにCSVへ保存する実装を追加しました。診断はユーザーが明示的に
+開始した場合だけ動作し、音声sampleを保存しません。CSVからgeneration別のfill傾向、実効frame rate、
+ppm、予測XRUN時点を再計算する標準ライブラリだけの解析スクリプトとホストテストも追加しました。
+画面表示用に取得したring snapshotをCSVでも再利用し、診断ON時にcallback gateとの競合を増やさない構成です。
+snapshotのvalidity、source有効状態、mixed consumer動作、再接続回数、切断理由、無音化・復帰時刻も記録します。
+
+realtime observerと解析器のホストテスト、Soundock app targetのDebug buildは成功しています。
+実機でのCSV生成、10分以上の欠落なし収集、診断ON/OFF時のXRUN比較は未検証です。したがって、
+10分以上の入力soak、clock drift評価、ASRC、製品品質の再接続を実装・検証済みとは扱いません。
 
 引き続き未実装:
 
 - 非同期サンプルレート変換とクロックドリフト制御
 - 音量、ミュート、メーター、モニタリング、再接続、抜き差し、スリープ復帰
 - AEC/feedback安全策、遅延・XRUN・長時間ドリフトの自動テスト
+- reconnect診断の実機状態遷移と復帰時間の検証
