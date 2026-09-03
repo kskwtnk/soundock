@@ -88,7 +88,7 @@ coreaudiod、system LaunchDaemon、共有mapping、実音声を含むBuilt-in出
 実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。
 
-## Phase 3 — App→Driver共有リングを実装、物理マイクは未実装
+## Phase 3 — 物理マイク取得まで実装、実機音声は未検証
 
 詳細な実装順、非対象範囲、合格条件は[Phase 3実装計画](PHASE3_PLAN.md)に固定しました。
 Phase 2の主要経路と着手ゲートは確認済みです。共有ring ABI、generation切替、callback停止順序を
@@ -102,11 +102,16 @@ Phase 3でも維持する方針を固定しました。
 - 両ringのmapping revokeは新規callbackを閉じ、active callbackをdrainしてからunmap
 - ring endpoint、64/128/256/512/1024 frame、両ringの独立性、XPC mappingをホストテスト済み
 - app/driver/helperのDebug buildとローカルad-hoc署名検証済み
+- system ring読出しとmixed ring書込みのcallback gateを方向別に分離し、物理出力と入力の
+  同時callbackが互いをdropしないよう修正
+- microphone権限の未決定、許可、拒否、取消を非realtime側で監視し、未許可時は入力経路を開始しない
+- 選択UIDを開始直前に再解決し、48 kHz対応のmono/stereo物理入力だけをAUHAL inputへ接続
+- AUHAL callbackで事前確保bufferへcaptureし、monoは左右へ複製、stereoは維持してmixed ringへ書込み
+- 入力デバイスの生存、sample rate、stream構成変更を監視し、停止・再構成する導線を追加
 
-実機HALへversion 2 helper/driverをインストールした音声供給は未検証です。現在は物理マイクとmixerが
-未実装のため、Appはmixed ringへ実音声をまだ書きません。
+実機HALへversion 2 helper/driverをインストールした物理マイク音声供給と権限状態遷移は未検証です。
+system音とのmix、gain、NaN/Inf除去、clampは未実装です。
 
-- 選択物理マイクのAUHALキャプチャ
 - マイクと共有対象システム音のミックス
 - macOS 14.2+ Core Audio tapを利用した会議アプリ除外モード
 

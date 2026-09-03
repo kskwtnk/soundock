@@ -1,13 +1,23 @@
+import AVFoundation
 import Combine
 import CoreAudio
 import Foundation
 
 @MainActor
 final class RouterViewModel: ObservableObject {
+    enum MicrophonePermissionState: String {
+        case notDetermined = "Not determined"
+        case authorized = "Authorized"
+        case denied = "Denied"
+        case restricted = "Restricted"
+    }
+
     @Published private(set) var inputDevices: [AudioDevice] = []
     @Published private(set) var outputDevices: [AudioDevice] = []
     @Published private(set) var driverInstalled = false
     @Published private(set) var outputRouterState: AudioOutputRouterState = .stopped
+    @Published private(set) var inputRouterState: AudioInputRouterState = .stopped
+    @Published private(set) var microphonePermissionState: MicrophonePermissionState = .notDetermined
     @Published private(set) var outputUnderrunFrames: UInt64 = 0
     @Published private(set) var outputOverrunFrames: UInt64 = 0
     @Published private(set) var outputRingFillFrames: UInt64 = 0
@@ -16,7 +26,10 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var errorMessage: String?
 
     @Published var selectedInputUID: String {
-        didSet { defaults.set(selectedInputUID, forKey: Keys.inputUID) }
+        didSet {
+            defaults.set(selectedInputUID, forKey: Keys.inputUID)
+            configureInputRouter()
+        }
     }
     @Published var selectedOutputUID: String {
         didSet {
@@ -33,10 +46,14 @@ final class RouterViewModel: ObservableObject {
     private let defaults: UserDefaults
     private let service = AudioDeviceService()
     private let outputRouter = AudioOutputRouter()
+    private let inputRouter = AudioInputRouter()
     private let ringClient: OpaquePointer?
     private var deviceListListener: AudioObjectPropertyListenerBlock?
     private var outputPropertyListener: AudioObjectPropertyListenerBlock?
     private var monitoredOutputDeviceID = AudioDeviceID(kAudioObjectUnknown)
+    private var inputPropertyListener: AudioObjectPropertyListenerBlock?
+    private var monitoredInputDeviceID = AudioDeviceID(kAudioObjectUnknown)
+    private var microphonePermissionRequestInFlight = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -51,6 +68,34 @@ final class RouterViewModel: ObservableObject {
     }
 
     deinit {
+        if let inputPropertyListener,
+           monitoredInputDeviceID != AudioDeviceID(kAudioObjectUnknown) {
+            var addresses = [
+                AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyDeviceIsAlive,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain
+                ),
+                AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyNominalSampleRate,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain
+                ),
+                AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyStreamConfiguration,
+                    mScope: kAudioObjectPropertyScopeInput,
+                    mElement: kAudioObjectPropertyElementMain
+                )
+            ]
+            for index in addresses.indices {
+                AudioObjectRemovePropertyListenerBlock(
+                    monitoredInputDeviceID,
+                    &addresses[index],
+                    .main,
+                    inputPropertyListener
+                )
+            }
+        }
         if let outputPropertyListener,
            monitoredOutputDeviceID != AudioDeviceID(kAudioObjectUnknown) {
             var addresses = [
@@ -93,6 +138,7 @@ final class RouterViewModel: ObservableObject {
             )
         }
         outputRouter.stop()
+        inputRouter.stop()
         if let ringClient {
             SoundockAppRingClientDestroy(ringClient)
         }
@@ -140,6 +186,69 @@ final class RouterViewModel: ObservableObject {
                 mElement: kAudioObjectPropertyElementMain
             )
         ]
+    }
+
+    private static var inputPropertyAddresses: [AudioObjectPropertyAddress] {
+        [
+            AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDeviceIsAlive,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            ),
+            AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyNominalSampleRate,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            ),
+            AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyStreamConfiguration,
+                mScope: kAudioObjectPropertyScopeInput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+        ]
+    }
+
+    private func removeInputPropertyListener() {
+        guard let inputPropertyListener,
+              monitoredInputDeviceID != AudioDeviceID(kAudioObjectUnknown) else { return }
+        var addresses = Self.inputPropertyAddresses
+        for index in addresses.indices {
+            AudioObjectRemovePropertyListenerBlock(
+                monitoredInputDeviceID,
+                &addresses[index],
+                .main,
+                inputPropertyListener
+            )
+        }
+        self.inputPropertyListener = nil
+        monitoredInputDeviceID = AudioDeviceID(kAudioObjectUnknown)
+    }
+
+    private func installInputPropertyListener(deviceID: AudioDeviceID) {
+        removeInputPropertyListener()
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor in
+                self?.refresh()
+            }
+        }
+        var addresses = Self.inputPropertyAddresses
+        var installedCount = 0
+        for index in addresses.indices {
+            let status = AudioObjectAddPropertyListenerBlock(
+                deviceID, &addresses[index], .main, listener
+            )
+            guard status == noErr else {
+                for installedIndex in 0..<installedCount {
+                    AudioObjectRemovePropertyListenerBlock(
+                        deviceID, &addresses[installedIndex], .main, listener
+                    )
+                }
+                return
+            }
+            installedCount += 1
+        }
+        monitoredInputDeviceID = deviceID
+        inputPropertyListener = listener
     }
 
     private func removeOutputPropertyListener() {
@@ -200,12 +309,18 @@ final class RouterViewModel: ObservableObject {
             errorMessage = nil
             selectFallbacksIfNeeded()
             configureOutputRouter()
+            configureInputRouter()
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     func refreshRouterStatus() {
+        let currentPermission = Self.microphonePermission()
+        if currentPermission != microphonePermissionState {
+            microphonePermissionState = currentPermission
+            configureInputRouter()
+        }
         // Preserve a preflight error until the next explicit reconfiguration.
         // AudioOutputRouter remains stopped when the selected device is rejected
         // before an AUHAL instance is started.
@@ -262,6 +377,61 @@ final class RouterViewModel: ObservableObject {
         } catch {
             outputRouterState = .failed(error.localizedDescription)
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func configureInputRouter() {
+        removeInputPropertyListener()
+        inputRouter.stop()
+        inputRouterState = .stopped
+        microphonePermissionState = Self.microphonePermission()
+
+        guard driverInstalled, !selectedInputUID.isEmpty, let ringClient else { return }
+        switch microphonePermissionState {
+        case .notDetermined:
+            inputRouterState = .waitingForPermission
+            guard !microphonePermissionRequestInFlight else { return }
+            microphonePermissionRequestInFlight = true
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
+                Task { @MainActor in
+                    self?.microphonePermissionRequestInFlight = false
+                    self?.configureInputRouter()
+                }
+            }
+        case .denied, .restricted:
+            inputRouterState = .permissionDenied
+            return
+        case .authorized:
+            do {
+                guard let device = inputDevices.first(where: { $0.uid == selectedInputUID }),
+                      let deviceID = try service.prepareMVPInput(device) else {
+                    inputRouterState = .unsupportedFormat(
+                        "A 48 kHz mono or stereo input is required."
+                    )
+                    return
+                }
+                try inputRouter.start(
+                    deviceUID: selectedInputUID,
+                    writer: SoundockAppRingClientWriteFrames,
+                    writerContext: UnsafeMutableRawPointer(ringClient),
+                    deviceService: service
+                )
+                installInputPropertyListener(deviceID: deviceID)
+                inputRouterState = inputRouter.state
+            } catch {
+                inputRouterState = inputRouter.state
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private static func microphonePermission() -> MicrophonePermissionState {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return .authorized
+        case .denied: return .denied
+        case .restricted: return .restricted
+        case .notDetermined: return .notDetermined
+        @unknown default: return .restricted
         }
     }
 

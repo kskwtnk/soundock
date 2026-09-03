@@ -9,7 +9,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Soundock")
                         .font(.largeTitle.bold())
-                    Text("Virtual audio router — Phase 2 routing prototype")
+                    Text("Virtual audio router — Phase 3 routing prototype")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -57,10 +57,14 @@ struct ContentView: View {
                     Label("Device selection is persisted in UserDefaults.", systemImage: "checkmark.circle")
                     Label("The driver publishes 2-channel input and output streams.", systemImage: "checkmark.circle")
                     Label(outputStatusText, systemImage: outputStatusIcon)
+                    Label(inputStatusText, systemImage: inputStatusIcon)
+                    Text("Microphone permission: \(model.microphonePermissionState.rawValue)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Text("Control: \(model.controlConnectionState) · Generation: \(model.outputRingGeneration) · Ring fill: \(model.outputRingFillFrames) · Underrun: \(model.outputUnderrunFrames) · Overrun: \(model.outputOverrunFrames) frames")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Label("Microphone capture and mixing remain Phase 3 work.", systemImage: "wrench.and.screwdriver")
+                    Label("System/microphone mixing remains Phase 3 work.", systemImage: "wrench.and.screwdriver")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
@@ -98,6 +102,23 @@ struct ContentView: View {
 
     private var outputStatusIcon: String {
         model.outputRouterState == .running ? "waveform.circle.fill" : "waveform.circle"
+    }
+
+    private var inputStatusText: String {
+        switch model.inputRouterState {
+        case .stopped: return "Physical microphone capture is stopped."
+        case .waitingForPermission: return "Waiting for microphone permission."
+        case .permissionDenied: return "Microphone permission is denied. Virtual input remains silent."
+        case .starting: return "Physical microphone capture is starting."
+        case .running: return "Physical microphone is supplying the virtual input."
+        case let .unavailable(reason): return "Physical microphone unavailable: \(reason)"
+        case let .unsupportedFormat(reason): return "Physical microphone unsupported: \(reason)"
+        case let .failed(reason): return "Physical microphone capture failed: \(reason)"
+        }
+    }
+
+    private var inputStatusIcon: String {
+        model.inputRouterState == .running ? "mic.circle.fill" : "mic.circle"
     }
 
     private var driverStatus: some View {

@@ -61,6 +61,37 @@ struct AudioDeviceService {
         return try canSetNominalSampleRate(48_000.0, for: id)
     }
 
+    func supportsMVPInput(_ device: AudioDevice) throws -> Bool {
+        guard device.inputChannels == 1 || device.inputChannels == 2 else { return false }
+        guard let id = try deviceID(forUID: device.uid) else { return false }
+        if abs(try nominalSampleRate(for: id) - 48_000.0) < 0.5 {
+            return true
+        }
+        return try canSetNominalSampleRate(48_000.0, for: id)
+    }
+
+    func prepareMVPInput(_ device: AudioDevice) throws -> AudioDeviceID? {
+        guard try supportsMVPInput(device),
+              let id = try deviceID(forUID: device.uid) else { return nil }
+        guard abs(try nominalSampleRate(for: id) - 48_000.0) >= 0.5 else {
+            return id
+        }
+
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var sampleRate = 48_000.0
+        try check(
+            AudioObjectSetPropertyData(
+                id, &address, 0, nil, UInt32(MemoryLayout<Double>.size), &sampleRate
+            ),
+            "Setting microphone nominal sample rate"
+        )
+        return id
+    }
+
     /// Prepares a selected output on the control thread before AUHAL starts.
     /// Soundock's MVP stream is fixed at 48 kHz, so a device that supports
     /// 48 kHz is switched from its current nominal rate when necessary.

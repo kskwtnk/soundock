@@ -48,6 +48,8 @@ Core Audio tapは`AudioHardwareCreateProcessTap`でプロセス出力を取得�
 - 仮想デバイス自身を物理I/O候補から除外
 - ドライバ接続、状態、XRUN、実効サンプルレート、遅延を表示
 - AUHALで物理マイクをcapture、物理出力へrender
+- 物理マイクは48 kHz対応のmono/stereoだけをMVP対象とし、monoを左右へ複製して入力ringへ書く
+- microphone権限はAUHAL構築前の非realtime側で確認・要求し、拒否・取消時は入力ringを無音化する
 - 48 kHzの多ch物理出力にはstereoを先頭2chへmappingする
 - 48 kHz対応の物理出力は、AUHAL開始前にnominal sample rateを48 kHzへ合わせる
 - SRC、ゲイン、ミュート、ミックス、メーター、再接続を担当
