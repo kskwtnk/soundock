@@ -3,15 +3,20 @@
 macOSに2入力・2出力、48 kHz、Float32 PCMの`Soundock Virtual Device`を公開する
 AudioServerPlugInと、物理マイク・物理出力を選択して保存するSwiftUIアプリです。
 
-これは**Phase 2プロトタイプ**です。Driver `WriteMix`から共有ring、XPC/Mach control helper、
+これは**Phase 3完了時点の機能MVP**です。Driver `WriteMix`から共有ring、XPC/Mach control helper、
 AppのAUHALを経由して選択物理出力へ転送します。ローカルbuild、host test、MacBook Air Speakersでの
 10分連続再生と再接続を確認済みです。USB等の着脱可能な物理出力、他macOS/Intel、Developer ID配布は
 未検証です。3.5 mm EarPodsへの切替とStudio Display Speakersでの再生は確認済みです。
-仮想入力は引き続き無音で、物理mic取得とmixはPhase 3です。
+App→Driver共有ring、Driver `ReadInput`、48 kHz mono/stereo物理micのAUHAL取得を実装済みです。
+system/micの基本ミックス、NaN/Inf除去、clampを実装し、4つのsource組み合わせをGUIで切替できます。
+仮想入力への実音声供給、権限・切断状態遷移、macOS 14.2+の会議アプリ除外tapを実機確認済みです。
+10分以上の入力soak、独立clock drift補正、他macOS/Intel、Developer ID配布はPhase 4以降の対象です。
 
 詳細は[設計書](docs/DESIGN.md)、[実装状況](docs/IMPLEMENTATION_STATUS.md)、
 [ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、
-[Phase 2実機検証手順](docs/PHASE2_VALIDATION.md)を参照してください。
+[Phase 2実機検証手順](docs/PHASE2_VALIDATION.md)、
+[Phase 3実装計画](docs/PHASE3_PLAN.md)、
+[Phase 3実機検証手順](docs/PHASE3_VALIDATION.md)を参照してください。
 
 ## 構成
 

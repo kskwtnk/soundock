@@ -54,7 +54,8 @@ typedef struct SoundockRingProducerState {
 typedef struct SoundockRingConsumerState {
     _Alignas(SOUNDOCK_RING_CACHE_LINE_SIZE) _Atomic(uint64_t) read_frame_index;
     _Atomic(uint64_t) underrun_frames;
-    uint8_t reserved[112];
+    _Atomic(uint64_t) discarded_frames;
+    uint8_t reserved[104];
 } SoundockRingConsumerState;
 
 typedef struct SoundockRingHeader {
@@ -84,6 +85,7 @@ _Static_assert(offsetof(SoundockRingProducerState, write_frame_index) == 0u, "wr
 _Static_assert(offsetof(SoundockRingProducerState, overrun_frames) == 8u, "overrun counter offset is ABI");
 _Static_assert(offsetof(SoundockRingConsumerState, read_frame_index) == 0u, "read index offset is ABI");
 _Static_assert(offsetof(SoundockRingConsumerState, underrun_frames) == 8u, "underrun counter offset is ABI");
+_Static_assert(offsetof(SoundockRingConsumerState, discarded_frames) == 16u, "discard counter offset is ABI");
 _Static_assert(_Alignof(SoundockRingMetadata) == 8u, "metadata alignment is ABI");
 _Static_assert(_Alignof(SoundockRingProducerState) == SOUNDOCK_RING_CACHE_LINE_SIZE, "producer alignment is ABI");
 _Static_assert(_Alignof(SoundockRingConsumerState) == SOUNDOCK_RING_CACHE_LINE_SIZE, "consumer alignment is ABI");
@@ -98,7 +100,7 @@ _Static_assert(sizeof(SoundockRingHeader) == 3u * SOUNDOCK_RING_CACHE_LINE_SIZE,
 size_t SoundockRingRequiredSize(uint32_t capacity_frames);
 
 // Mapping lifecycle contract:
-// - Initialize and Validate run off the realtime path. Validate checks that the four shared
+// - Initialize and Validate run off the realtime path. Validate checks that the five shared
 //   uint64 atomics are lock-free; Read and Write deliberately omit that runtime query.
 // - Metadata is immutable after a validated mapping is published to either endpoint.
 // - A published mapping must remain mapped until every callback that could hold its address is
@@ -137,6 +139,17 @@ SoundockRingResult SoundockRingRead(
     uint64_t expected_generation,
     float *interleaved_frames,
     uint32_t requested_frames
+);
+
+// Consumer-only latency control. Advances the read index when the queued audio
+// exceeds max_fill_frames, discarding the oldest frames and retaining the most
+// recent audio. This is realtime-safe and must only be called by the ring's
+// single consumer.
+SoundockRingResult SoundockRingTrimToFill(
+    void *mapping,
+    size_t mapped_size,
+    uint64_t expected_generation,
+    uint32_t max_fill_frames
 );
 
 uint64_t SoundockRingFillFrames(const SoundockRingHeader *header);

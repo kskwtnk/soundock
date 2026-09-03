@@ -23,7 +23,7 @@ xcrun clang -std=c11 -fblocks -Wall -Wextra -Werror \
   --identifier com.kskwtnk.soundock "$TEST_BINARY"
 
 /bin/cp "$SERVICE_TEMPLATE" "$TEST_PLIST"
-/usr/bin/plutil -replace ProgramArguments.0 -string "$SERVICE_BINARY" "$TEST_PLIST"
+/usr/bin/plutil -replace ProgramArguments -json "[\"$SERVICE_BINARY\"]" "$TEST_PLIST"
 
 cleanup() {
   /bin/launchctl bootout "$LAUNCH_DOMAIN/com.kskwtnk.soundock.driver-control" >/dev/null 2>&1 || true

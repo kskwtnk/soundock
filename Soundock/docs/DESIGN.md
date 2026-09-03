@@ -48,6 +48,8 @@ Core Audio tapは`AudioHardwareCreateProcessTap`でプロセス出力を取得�
 - 仮想デバイス自身を物理I/O候補から除外
 - ドライバ接続、状態、XRUN、実効サンプルレート、遅延を表示
 - AUHALで物理マイクをcapture、物理出力へrender
+- 物理マイクは48 kHz対応のmono/stereoだけをMVP対象とし、monoを左右へ複製して入力ringへ書く
+- microphone権限はAUHAL構築前の非realtime側で確認・要求し、拒否・取消時は入力ringを無音化する
 - 48 kHzの多ch物理出力にはstereoを先頭2chへmappingする
 - 48 kHz対応の物理出力は、AUHAL開始前にnominal sample rateを48 kHzへ合わせる
 - SRC、ゲイン、ミュート、ミックス、メーター、再接続を担当
@@ -59,7 +61,8 @@ Core Audio tapは`AudioHardwareCreateProcessTap`でプロセス出力を取得�
 - 2 ch、48 kHz、32-bit Float32、1 frame/packet、interleavedを提示
 - host timeとsample timeの一貫したzero timestampを提供
 - `WriteMix`で仮想出力をSPSCリングへ書き、`ReadInput`で入力リングから読む
-- アプリ未接続・underrun時は必ず無音、overrun時は最古データを捨てて継続
+- アプリ未接続・underrun時は必ず無音。通常のring writeは空き不足時に新しいblockを破棄し、
+  mixed inputはconsumer開始・backlog過多時にconsumer側で古い音声を捨てて低遅延と空きを回復
 - 設定変更通知とI/O start/stopをHAL契約どおり処理
 
 AudioServerPlugInは制限されたcoreaudiod環境で実行され、プラグイン自身からCore Audioのclient HAL APIを呼んではならない。
@@ -70,14 +73,20 @@ AudioServerPlugInは制限されたcoreaudiod環境で実行され、プラグ�
 制御面はXPC/Mach、データ面は共有メモリに分ける。XPCメッセージでオーディオバッファを毎周期送ると、allocation、
 serialization、priority inversionが発生するため不採用とする。
 
-Phase 2では`com.kskwtnk.soundock.driver-control`をsystem LaunchDaemonのMach serviceとして登録する。
-helperが`MAP_SHARED`領域を作成して`xpc_shmem` objectとしてAppとDriverへ渡し、両clientはmappingを
+Phase 2では`com.kskwtnk.soundock.driver-control`をsystem LaunchDaemonのMach serviceとして登録した。
+Phase 3ではcontrol protocol version 2とし、helperが方向ごとに独立した2つの`MAP_SHARED`領域を
+同一generationで作成して`xpc_shmem` objectとしてAppとDriverへ渡す。両clientは各mappingを
 `SoundockRingValidate`してからcallbackへ公開する。制御メッセージはrole、protocol version、mapped size、
-generation、shared-memory handleだけを扱い、音声sampleを含めない。AudioServerPlugIn側は同service名を
+generation、2つのshared-memory handleだけを扱い、音声sampleを含めない。AudioServerPlugIn側は同service名を
 `AudioServerPlugIn_MachServices`へ列挙する。
 
 mapping revokeでは、まずatomic gateで新規callback参照を閉じ、active callbackが0になるまで非realtime側で待ち、
 公開pointerを消してからunmapする。app再接続とhelper再起動では新mappingとgenerationを配布し、旧ringを再生しない。
+
+Phase 3のsystem mixではDriver→App ringのSPSC契約を守るため、物理出力callbackだけを共有ringのconsumerとする。
+同callbackが読み出したsystem frameをApp内の別SPSC ringへfan-outし、物理入力callbackはそのローカルringとmicを
+mixしてApp→Driver ringへ書く。このMVPでは物理出力callback停止中はsystem sourceを供給しない。異なるcallback
+clock間のring driftと常駐dispatcher化はPhase 4で扱う。
 
 共有領域は方向ごとに1本のSPSCリングを持つ。
 

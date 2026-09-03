@@ -70,7 +70,8 @@ static SoundockRingStatus SoundockRingValidateInternal(
        (!atomic_is_lock_free(&header->producer.write_frame_index) ||
         !atomic_is_lock_free(&header->producer.overrun_frames) ||
         !atomic_is_lock_free(&header->consumer.read_frame_index) ||
-        !atomic_is_lock_free(&header->consumer.underrun_frames)))
+        !atomic_is_lock_free(&header->consumer.underrun_frames) ||
+        !atomic_is_lock_free(&header->consumer.discarded_frames)))
     {
         return kSoundockRingStatusAtomicNotLockFree;
     }
@@ -114,6 +115,7 @@ SoundockRingStatus SoundockRingInitialize(
     atomic_init(&header->producer.overrun_frames, 0u);
     atomic_init(&header->consumer.read_frame_index, 0u);
     atomic_init(&header->consumer.underrun_frames, 0u);
+    atomic_init(&header->consumer.discarded_frames, 0u);
 
     return SoundockRingValidate(mapping, mapped_size, generation);
 }
@@ -277,6 +279,53 @@ SoundockRingResult SoundockRingRead(
         result.status = kSoundockRingStatusInsufficientSpace;
     }
     result.frames = frames_to_read;
+    return result;
+}
+
+SoundockRingResult SoundockRingTrimToFill(
+    void *mapping,
+    size_t mapped_size,
+    uint64_t expected_generation,
+    uint32_t max_fill_frames
+)
+{
+    SoundockRingResult result = { kSoundockRingStatusOK, 0u };
+    result.status = SoundockRingValidateInternal(
+        mapping, mapped_size, expected_generation, false);
+    if(result.status != kSoundockRingStatusOK)
+    {
+        return result;
+    }
+
+    SoundockRingHeader *header = (SoundockRingHeader *)mapping;
+    if(max_fill_frames > header->metadata.capacity_frames)
+    {
+        result.status = kSoundockRingStatusInvalidArgument;
+        return result;
+    }
+    const uint64_t read_index = atomic_load_explicit(
+        &header->consumer.read_frame_index, memory_order_relaxed);
+    const uint64_t write_index = atomic_load_explicit(
+        &header->producer.write_frame_index, memory_order_acquire);
+    const uint64_t available_frames = write_index - read_index;
+    if(available_frames > header->metadata.capacity_frames)
+    {
+        result.status = kSoundockRingStatusCorruptIndices;
+        return result;
+    }
+    if(available_frames > max_fill_frames)
+    {
+        const uint64_t frames_to_discard = available_frames - max_fill_frames;
+        atomic_store_explicit(
+            &header->consumer.read_frame_index,
+            read_index + frames_to_discard,
+            memory_order_release);
+        atomic_fetch_add_explicit(
+            &header->consumer.discarded_frames,
+            frames_to_discard,
+            memory_order_relaxed);
+        result.frames = (uint32_t)frames_to_discard;
+    }
     return result;
 }
 

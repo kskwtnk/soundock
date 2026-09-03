@@ -46,6 +46,34 @@ SoundockRingResult SoundockDriverRingEndpointWrite(
     uint32_t frame_count
 );
 
+// Reuses the same callback gate for the Driver-side consumer. The caller owns
+// zero-filling any unread tail so the generic ring operation stays direction-neutral.
+SoundockRingResult SoundockDriverRingEndpointRead(
+    SoundockDriverRingEndpoint *endpoint,
+    float *interleaved_frames,
+    uint32_t frame_count
+);
+
+// Driver ReadInput helper. Clears the complete destination before attempting
+// a read, so no mapping, validation failure, empty ring, and short read all
+// leave the unavailable portion as silence.
+SoundockRingResult SoundockDriverRingEndpointReadWithSilence(
+    SoundockDriverRingEndpoint *endpoint,
+    float *interleaved_frames,
+    uint32_t frame_count
+);
+
+// Input-only latency control. Before reading, discards stale queued audio down
+// to target_fill_frames so a consumer that starts after an idle period leaves
+// headroom for the realtime producer. The effective target is never smaller
+// than the current read request.
+SoundockRingResult SoundockDriverRingEndpointReadWithSilenceAndTargetFill(
+    SoundockDriverRingEndpoint *endpoint,
+    float *interleaved_frames,
+    uint32_t frame_count,
+    uint32_t target_fill_frames
+);
+
 #ifdef __cplusplus
 }
 #endif

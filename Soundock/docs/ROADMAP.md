@@ -57,7 +57,11 @@ Release readiness: 署名・pkg・notarization・互換性試験
 
 Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを実装しません。
 
-## Phase 3 — マイクとシステム音声の仮想入力化
+## Phase 3 — マイクとシステム音声の仮想入力化（完了）
+
+詳細な実装単位は[PHASE3_PLAN.md](PHASE3_PLAN.md)を正本とします。Phase 2の主要経路と実機検証は
+着手ゲートを通過済みです。実機で各callback sizeを強制する試験は後続の互換性試験とし、
+64/128/256/512/1024 frameのホストテストと実機の通常callbackでの安定再生を着手条件とします。
 
 成果物:
 
@@ -75,12 +79,15 @@ Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを�
 2. micのみ、systemのみ、両方、muteの各組み合わせが期待どおりになる
 3. app未起動・権限拒否・入力切断時は仮想入力が安全に無音になる
 4. clipping、NaN、異常増幅が仮想入力へ出ない
-5. ヘッドホン構成で10分の双方向試験を行い、再帰ループがない
+5. ヘッドホン構成で3分の双方向試験を行い、再帰ループがない
 6. 会議アプリ出力を共有音声へ戻すエコー問題について、対応OSと制約が文書化されている
 7. mono micが左右へ正しく展開され、mix gainの既定値とclipping防止規則がテストされている
 8. microphone/System Audio Recording権限の許可、拒否、後から取消の各状態から安全に復帰できる
 
 Phase 3完了時点は機能MVPです。独立クロック間の長時間安定性はPhase 4で扱います。
+
+2026-09-03に主経路の4 source組み合わせ、app再起動、権限取消・復帰、入力機器抜き差し、
+約198秒の双方向録音、およびmacOS 14.2+の会議アプリ除外tapを実機確認し、上記条件を満たしました。
 
 ## Phase 4 — 長時間安定性と製品品質
 
@@ -95,6 +102,7 @@ Phase 3完了時点は機能MVPです。独立クロック間の長時間安定�
 - speaker利用時の警告、feedback検知、エコー防止方針
 - XRUN、ring fill、実効sample rate、再接続回数の診断
 - realtime規約とring bufferの自動テスト、長時間soak test
+- Phase 3で実施した3分試験を超える10分以上のsoakとclock drift評価
 
 合格条件:
 

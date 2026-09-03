@@ -51,24 +51,48 @@ int main(void)
             event,
             SOUNDOCK_CONTROL_KEY_MAPPED_SIZE
         );
-        xpc_object_t object = xpc_dictionary_get_value(
+        xpc_object_t system_object = xpc_dictionary_get_value(
             event,
             SOUNDOCK_CONTROL_KEY_SYSTEM_RING
         );
-        void *address = NULL;
-        const size_t mapped_size = object == NULL ? 0u : xpc_shmem_map(object, &address);
-        if(address != NULL && mapped_size == announced_size &&
-           SoundockRingValidate(address, mapped_size, generation) == kSoundockRingStatusOK)
+        xpc_object_t mixed_object = xpc_dictionary_get_value(
+            event,
+            SOUNDOCK_CONTROL_KEY_MIXED_RING
+        );
+        void *system_address = NULL;
+        void *mixed_address = NULL;
+        const size_t system_size = system_object == NULL
+            ? 0u : xpc_shmem_map(system_object, &system_address);
+        const size_t mixed_size = mixed_object == NULL
+            ? 0u : xpc_shmem_map(mixed_object, &mixed_address);
+        if(system_address != NULL && mixed_address != NULL &&
+           system_address != mixed_address && system_size == announced_size &&
+           mixed_size == announced_size &&
+           SoundockRingValidate(
+               system_address, system_size, generation) == kSoundockRingStatusOK &&
+           SoundockRingValidate(
+               mixed_address, mixed_size, generation) == kSoundockRingStatusOK)
         {
-            const SoundockRingHeader *header = address;
-            if(header->metadata.capacity_frames == SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES)
+            const SoundockRingHeader *system_header = system_address;
+            const SoundockRingHeader *mixed_header = mixed_address;
+            float frames[4] = { 0.25f, -0.25f, 0.5f, -0.5f };
+            if(system_header->metadata.capacity_frames == SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES &&
+               mixed_header->metadata.capacity_frames == SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES &&
+               SoundockRingWrite(
+                   mixed_address, mixed_size, generation, frames, 2u).frames == 2u &&
+               SoundockRingFillFrames(system_header) == 0u &&
+               SoundockRingFillFrames(mixed_header) == 2u)
             {
                 result = EXIT_SUCCESS;
             }
         }
-        if(address != NULL)
+        if(system_address != NULL)
         {
-            (void)munmap(address, mapped_size);
+            (void)munmap(system_address, system_size);
+        }
+        if(mixed_address != NULL)
+        {
+            (void)munmap(mixed_address, mixed_size);
         }
         dispatch_semaphore_signal(completed);
     });

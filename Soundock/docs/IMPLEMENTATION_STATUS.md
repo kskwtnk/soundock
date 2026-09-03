@@ -88,12 +88,75 @@ coreaudiod、system LaunchDaemon、共有mapping、実音声を含むBuilt-in出
 実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。
 
-## Phase 3 — 未実装
+## Phase 3 — 完了
 
-- 選択物理マイクのAUHALキャプチャ
-- マイクと共有対象システム音のミックス
-- App→Driver共有リングバッファと仮想入力`ReadInput`
-- macOS 14.2+ Core Audio tapを利用した会議アプリ除外モード
+詳細な実装順、非対象範囲、合格条件は[Phase 3実装計画](PHASE3_PLAN.md)に固定しました。
+Phase 2の主要経路と着手ゲートは確認済みです。共有ring ABI、generation切替、callback停止順序を
+Phase 3でも維持する方針を固定しました。
+
+- control protocolをversion 2へ更新し、Driver→Appのsystem ringとApp→Driverのmixed ringを
+  独立したmappingとして同一generationで配布
+- App側にmixed ring producer、Driver側にmixed ring consumerを追加
+- Driverの`ReadInput`は先に全体をzero-fillし、取得できたframeだけをmixed ringから上書き
+- 入力consumer不在中にmixed ringが満杯になった場合、`ReadInput`開始時またはbacklog過多時に古い音声を
+  4096 frames（約85 ms）まで破棄し、producer用のheadroomと低遅延を回復する
+- 未接続、short read、ABI/generation不一致、接続解除時は未取得部分を無音のまま継続
+- 両ringのmapping revokeは新規callbackを閉じ、active callbackをdrainしてからunmap
+- ring endpoint、64/128/256/512/1024 frame、両ringの独立性、XPC mappingをホストテスト済み
+- app/driver/helperのDebug buildとローカルad-hoc署名検証済み
+- system ring読出しとmixed ring書込みのcallback gateを方向別に分離し、物理出力と入力の
+  同時callbackが互いをdropしないよう修正
+- microphone権限の未決定、許可、拒否、取消を非realtime側で監視し、未許可時は入力経路を開始しない
+- 選択UIDを開始直前に再解決し、48 kHz対応のmono/stereo物理入力だけをAUHAL inputへ接続
+- AUHAL callbackで事前確保bufferへcaptureし、monoは左右へ複製、stereoは維持してmixed ringへ書込み
+- 入力デバイスの生存、sample rate、stream構成変更を監視し、停止・再構成する導線を追加
+- system音は共有ringのsingle consumerを物理出力callbackに固定し、App内の独立SPSC ringへ
+  fan-outしてmixer callbackへ渡す。共有ringを複数consumerから読まない
+- system/micを既定gain `0.5`ずつで加算し、source不足は無音、NaN/Infは0、結果は`[-1, 1]`へclamp
+- system/micの有効状態はC atomic maskからcallbackごとにsnapshotし、UI側とのdata raceを避ける
+- mixerのsource組み合わせ、欠損frame、alias、NaN/Inf、巨大有限値、clamp、64/128/256/512/1024 frameを
+  pure Cホストテスト済み
+- GUIからsystemのみ、micのみ、両方、muteを切替でき、設定をUserDefaultsへ保存
+- control接続待ち・切断、権限待ち・拒否、入力開始・実行、非対応format、device不在、失敗を区別
+- Driver→App、App→Driver、App内fan-out ringのgeneration、fill、underrun、overrunを非realtime timerで表示
+- mixed ringはwrite/read indexと、consumer開始時に破棄した古いframeの累積値も表示し、
+  backlog回復が実機で動いたかを判別可能
+- 同じUID・権限・接続状態のrunning engineは再利用し、選択・device property変更時だけ対象AUHALを再構成
+- 不正なcontrol再設定では旧mappingをrevokeし、古いgenerationの音声を継続しない
+- Driver `ReadInput`の未接続・empty・short read時zero-fillを共通C関数化し、tailを含むホストテストを追加
+- Phase 3主経路の実機手順、観測値、合否、後続へ送る試験を
+  [Phase 3実機検証手順](PHASE3_VALIDATION.md)へ固定
+
+実機HALへversion 2 helper/driverをインストールし、Sound設定への入出力表示、マイク権限許可、
+QuickTime入力meterの反応と録音、停止・crashがないことを確認済みです。consumer不在中に
+16,384 framesまで満杯になったmixed ringは、QuickTime起動時に古い12,288 framesを破棄して
+4,096 framesへ回復し、録音中は3,584 framesで安定しました。録音中のoverrun増加は0で、
+QuickTime終了後にconsumer不在となると再び満杯になる安全な動作も確認済みです。
+systemのみ、microphoneのみ、両方、両方OFFの4組み合わせは、QuickTimeの入力meterと録音音声が
+それぞれ期待どおりに切り替わり、使用中のoverrun増加、error、停止、crashがないことを確認済みです。
+QuickTimeを開いたままappを終了するとvirtual inputが無音になり、app再起動後はgenerationが
+3から4へ更新されました。終了前の古い音声を再生せず、新しい音声供給が復帰することを確認済みです。
+システム設定でSoundockのmicrophone権限を取消すとpermission表示がDeniedへ変わってvirtual inputが
+無音になり、再許可後はAuthorizedへ戻って古い音声を再生せず供給が復帰することを確認済みです。
+一体型のexternal microphone/headphonesを録音中に外すと、crashせずMacBook内蔵マイク／スピーカーへ
+自動fallbackしました。再接続した機器はRefreshなしで候補へ戻り、再選択後に録音が復帰しました。
+ヘッドホン構成でsystem audioとmicrophoneを約198秒同時録音し、両方の音声、無停止、無crash、
+明白な周期noise・音切れ・feedback・再帰loopがないことを確認しました。system fan-out overrunは
+増加せず、mixed discardedは8,000 frames増えましたが聴感問題はありませんでした。
+10分以上のsoakは未実施で、独立clock drift評価とともにPhase 4へ移管します。
+system音のfan-outは物理出力callbackが動作している間だけ供給されます。独立クロック間の長時間drift補正は
+Phase 4の対象です。
+
+- macOS 14.2+では、選択した実行中の会議アプリとSoundock自身を除外するプロセス除外型のCore Audio tapを
+  private aggregate deviceへ接続し、専用SPSC ringからsystem sourceへ供給する試作経路を実装
+- tap callbackは事前確保bufferとatomic gateだけを使い、停止時はcallbackを閉じてdrainした後に
+  aggregate deviceとprocess tapを破棄する。会議アプリ本体の終了・再起動時は非realtime側で再構成する
+- app/driverのDebug build、ad-hoc署名、tap専用ringのbacklog/wrap/reset host testは成功済み
+- 実機でSystem Audio Recording権限の許可、取消、再許可を確認。別アプリのsystem音と物理micは
+  virtual inputへ届き、選択した会議アプリの音声だけが除外されることを録音で確認
+- tapは録音中にoverrunが増え続けず、明白な周期noise、停止、crash、再帰loopなし。会議アプリの
+  終了・再起動後も安全に再構成し、権限取消時もcoreaudiodや録音アプリを巻き込まないことを確認
+- 開始後に別bundle IDのhelperがHALへ接続する場合の自動追従、tap経路の遅延測定、10分以上のsoakは未実装・未検証
 
 ## Phase 4 — 未実装
 
