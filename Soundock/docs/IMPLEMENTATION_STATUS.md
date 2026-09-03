@@ -88,7 +88,7 @@ coreaudiod、system LaunchDaemon、共有mapping、実音声を含むBuilt-in出
 実装範囲、順序、合格条件は[Phase 2実装計画](PHASE2_PLAN.md)に固定しています。
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。
 
-## Phase 3 — GUIと基本状態遷移まで実装、実機音声は未検証
+## Phase 3 — 主経路の実機音声を確認、残りの状態遷移試験は未完了
 
 詳細な実装順、非対象範囲、合格条件は[Phase 3実装計画](PHASE3_PLAN.md)に固定しました。
 Phase 2の主要経路と着手ゲートは確認済みです。共有ring ABI、generation切替、callback停止順序を
@@ -132,8 +132,20 @@ QuickTime入力meterの反応と録音、停止・crashがないことを確認�
 16,384 framesまで満杯になったmixed ringは、QuickTime起動時に古い12,288 framesを破棄して
 4,096 framesへ回復し、録音中は3,584 framesで安定しました。録音中のoverrun増加は0で、
 QuickTime終了後にconsumer不在となると再び満杯になる安全な動作も確認済みです。
+systemのみ、microphoneのみ、両方、両方OFFの4組み合わせは、QuickTimeの入力meterと録音音声が
+それぞれ期待どおりに切り替わり、使用中のoverrun増加、error、停止、crashがないことを確認済みです。
+QuickTimeを開いたままappを終了するとvirtual inputが無音になり、app再起動後はgenerationが
+3から4へ更新されました。終了前の古い音声を再生せず、新しい音声供給が復帰することを確認済みです。
+システム設定でSoundockのmicrophone権限を取消すとpermission表示がDeniedへ変わってvirtual inputが
+無音になり、再許可後はAuthorizedへ戻って古い音声を再生せず供給が復帰することを確認済みです。
+一体型のexternal microphone/headphonesを録音中に外すと、crashせずMacBook内蔵マイク／スピーカーへ
+自動fallbackしました。再接続した機器はRefreshなしで候補へ戻り、再選択後に録音が復帰しました。
+ヘッドホン構成でsystem audioとmicrophoneを約198秒同時録音し、両方の音声、無停止、無crash、
+明白な周期noise・音切れ・feedback・再帰loopがないことを確認しました。system fan-out overrunは
+増加せず、mixed discardedは8,000 frames増えましたが聴感問題はありませんでした。
+10分以上のsoakは未実施で、独立clock drift評価とともにPhase 4へ移管します。
 system音のfan-outは物理出力callbackが動作している間だけ供給されます。独立クロック間の長時間drift補正は
-Phase 4の対象です。GUIと状態遷移はbuild検証済みですが、実機の権限取消、device切断、control再接続は未検証です。
+Phase 4の対象です。
 
 - macOS 14.2+ Core Audio tapを利用した会議アプリ除外モード
 

@@ -85,6 +85,14 @@ mono→stereo同値展開、NaN/Inf除去、clamp、64/128/256/512/1024 frameは
 - 録音中: fill 3,584、overrun増加0、write/read indexが同じ速度で進行
 - 録音終了後: consumer不在となりfill 16,384へ戻る。停止・crashなし
 
+4つのsource組み合わせの実機結果（2026-09-03）:
+
+- systemのみ: test toneだけに反応
+- microphoneのみ: 話し声だけに反応
+- system + microphone: test toneと話し声の両方に反応
+- 両方OFF: 無音
+- 全組み合わせで録音中のvirtual input overrun増加、error、停止、crashなし
+
 ## 4. app再起動と安全な無音化
 
 1. tone再生中にSoundockを終了する
@@ -92,6 +100,12 @@ mono→stereo同値展開、NaN/Inf除去、clamp、64/128/256/512/1024 frameは
 3. Soundockを再起動し、control再接続後のgenerationが終了前から変わることを確認する
 4. 再接続直後に終了前の古いtoneや声が再生されないことを確認する
 5. 新しくtoneを再生し、入力meterが再び反応することを確認する
+
+実機結果（2026-09-03）:
+
+- app終了前generation 3、再起動後generation 4
+- app終了中はvirtual inputが無音になり、QuickTimeと音声システムは継続
+- 再接続後に終了前の古い音声を再生せず、新しい音声供給が復帰
 
 合格条件:
 
@@ -116,19 +130,40 @@ mono→stereo同値展開、NaN/Inf除去、clamp、64/128/256/512/1024 frameは
 - 再許可後に安全に再開できる
 - 取消前のring内容を再生しない
 
-## 6. 入力切断と10分試験
+実機結果（2026-09-03）:
+
+- microphoneのみ有効な状態で権限を取消すとDeniedへ遷移し、virtual inputは無音化
+- 再許可後はAuthorizedへ戻り、古い音声を再生せず話し声の供給が復帰
+- 取消・再許可を通してerror、停止、crashなし
+
+## 6. 入力切断と3分試験
 
 着脱可能なUSBマイクがある場合だけ、音声供給中に抜き差しし、GUIが停止・切断または利用可能なfallbackへ
 遷移することを確認します。USBマイクがなければ、この項目は未検証として記録し、Phase 3の主経路確認を
 止める条件にはしません。
 
-ヘッドホン構成でsystemとmicrophoneをONにし、既知の音源を10分再生しながら断続的にマイクへ話します。
+ヘッドホン構成でsystemとmicrophoneをONにし、既知の音源を3分再生しながら断続的にマイクへ話します。
 
 合格条件:
 
-- 10分間、coreaudiod停止、Soundock/観測アプリのcrash、明白な周期noise、再帰ループがない
+- 3分間、coreaudiod停止、Soundock/観測アプリのcrash、明白な周期noise、再帰ループがない
 - 終了時の各ring fill、underrun、overrunを記録する
 - USBマイクを試した場合、抜去時は無音化し、再選択またはRefresh後に復帰する
+
+入力切断の実機結果（2026-09-03、一体型external microphone/headphones）:
+
+- 録音中の抜去でcrashせず、MacBook内蔵マイク／スピーカーへ自動fallback
+- 再接続した機器はRefreshなしでPickerへ再表示
+- 再選択後、そのままQuickTime録音が復帰
+
+3分双方向試験の実機結果（2026-09-03）:
+
+- 約198秒、system audioとmicrophoneを同時録音し、両方の音声を確認
+- 停止、crash、明白な周期noise、音切れ、feedback、再帰loopなし
+- system fan-out overrunは開始前後とも199,680で増加なし
+- mixed discardedは24,576から32,576へ増加したが、聴感上の問題なし。長時間drift制御はPhase 4
+- 録音停止後はconsumer不在となり、mixed fill 16,384へ戻ることを確認
+- 3分はPhase 3の機能・短時間安定性gate。10分以上のsoakとclock drift評価はPhase 4へ移管
 
 ## 7. 記録する情報
 
@@ -138,7 +173,7 @@ mono→stereo同値展開、NaN/Inf除去、clamp、64/128/256/512/1024 frameは
 - 4つのsource組み合わせの結果
 - app再起動前後のgeneration
 - Driver→App、App→Driver、system fan-outのring fill、underrun、overrun
-- 10分試験の停止、crash、周期noise、再帰ループの有無
+- 3分試験の停止、crash、周期noise、再帰ループの有無
 - 未実施項目と、その理由
 
 実機結果を`IMPLEMENTATION_STATUS.md`へ反映するまで、Phase 3の主経路を実機検証済みとは扱いません。

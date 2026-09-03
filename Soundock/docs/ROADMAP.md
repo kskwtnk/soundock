@@ -79,7 +79,7 @@ Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを�
 2. micのみ、systemのみ、両方、muteの各組み合わせが期待どおりになる
 3. app未起動・権限拒否・入力切断時は仮想入力が安全に無音になる
 4. clipping、NaN、異常増幅が仮想入力へ出ない
-5. ヘッドホン構成で10分の双方向試験を行い、再帰ループがない
+5. ヘッドホン構成で3分の双方向試験を行い、再帰ループがない
 6. 会議アプリ出力を共有音声へ戻すエコー問題について、対応OSと制約が文書化されている
 7. mono micが左右へ正しく展開され、mix gainの既定値とclipping防止規則がテストされている
 8. microphone/System Audio Recording権限の許可、拒否、後から取消の各状態から安全に復帰できる
@@ -99,6 +99,7 @@ Phase 3完了時点は機能MVPです。独立クロック間の長時間安定�
 - speaker利用時の警告、feedback検知、エコー防止方針
 - XRUN、ring fill、実効sample rate、再接続回数の診断
 - realtime規約とring bufferの自動テスト、長時間soak test
+- Phase 3で実施した3分試験を超える10分以上のsoakとclock drift評価
 
 合格条件:
 

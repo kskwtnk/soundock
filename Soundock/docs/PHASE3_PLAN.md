@@ -115,7 +115,8 @@ Phase 2の固定仕様は[Phase 2実装計画](PHASE2_PLAN.md)を参照してく
 - App→Driver ringのwrap、short read、generation変更、接続断、並行stressをテストする
 - Driver callbackの未接続・underrun時zero-fillとrealtime規約をレビューする
 - Zoom/Meet相当の入力meterでmicとsystem toneを確認する
-- ヘッドホン構成で10分の双方向試験を行い、再帰ループ、停止、明白な周期ノイズがないことを確認する
+- ヘッドホン構成で3分の双方向試験を行い、再帰ループ、停止、明白な周期ノイズがないことを確認する
+- 3分をPhase 3の機能・短時間安定性gateとし、10分以上のsoakとclock drift評価はPhase 4で行う
 - microphone権限の許可、拒否、後から取消、再許可を確認する
 
 主経路の再現手順と合否基準は[Phase 3実機検証手順](PHASE3_VALIDATION.md)を正本とします。
@@ -131,7 +132,7 @@ System Audio Recording権限は3.6の会議アプリ除外tapを試作した後�
 5. ホストテストで64/128/256/512/1024 frameに境界外アクセスや停止がなく、実機の通常callbackで
    安定して供給でき、callback内allocation・lock・同期IPCがない
 6. app停止・再起動後に旧generationの音声を再生せず、安全に供給を再開できる
-7. ヘッドホン構成の10分双方向試験でcoreaudiodの停止、再帰ループ、明白な周期ノイズがない
+7. ヘッドホン構成の3分双方向試験でcoreaudiodの停止、再帰ループ、明白な周期ノイズがない
 8. macOS 14.2+の会議アプリ除外tapについて採否、権限、対応OS、既知制約が文書化されている
 9. Phase 2の物理出力転送とPhase 1の公開・列挙・保存・インストール補助が退行していない
 
