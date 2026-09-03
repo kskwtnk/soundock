@@ -23,19 +23,27 @@ static void SoundockDriverControlClientSendHello(xpc_connection_t connection)
 
 static void SoundockDriverControlClientRevoke(SoundockDriverControlClient *client)
 {
-    if(client == NULL || client->output_endpoint == NULL)
+    if(client == NULL)
     {
         return;
     }
     SoundockDriverRingEndpointUnpublish(client->output_endpoint);
+    SoundockDriverRingEndpointUnpublish(client->input_endpoint);
     SoundockDriverRingEndpointWaitForQuiescence(client->output_endpoint);
-    if(client->mapped_address != NULL)
+    SoundockDriverRingEndpointWaitForQuiescence(client->input_endpoint);
+    if(client->output_mapped_address != NULL)
     {
-        (void)munmap(client->mapped_address, client->mapped_size);
+        (void)munmap(client->output_mapped_address, client->mapped_size);
     }
-    client->mapped_address = NULL;
+    if(client->input_mapped_address != NULL)
+    {
+        (void)munmap(client->input_mapped_address, client->mapped_size);
+    }
+    client->output_mapped_address = NULL;
+    client->input_mapped_address = NULL;
     client->mapped_size = 0u;
     memset(&client->output_mapping, 0, sizeof(client->output_mapping));
+    memset(&client->input_mapping, 0, sizeof(client->input_mapping));
 }
 
 static void SoundockDriverControlClientConfigure(
@@ -55,37 +63,63 @@ static void SoundockDriverControlClientConfigure(
         event,
         SOUNDOCK_CONTROL_KEY_MAPPED_SIZE
     );
-    xpc_object_t shared_memory = xpc_dictionary_get_value(
+    xpc_object_t system_memory = xpc_dictionary_get_value(
         event,
         SOUNDOCK_CONTROL_KEY_SYSTEM_RING
     );
+    xpc_object_t mixed_memory = xpc_dictionary_get_value(
+        event,
+        SOUNDOCK_CONTROL_KEY_MIXED_RING
+    );
     if(version != SOUNDOCK_CONTROL_PROTOCOL_VERSION || generation == 0u ||
-       announced_size == 0u || shared_memory == NULL ||
-       xpc_get_type(shared_memory) != XPC_TYPE_SHMEM)
+       announced_size == 0u || system_memory == NULL || mixed_memory == NULL ||
+       xpc_get_type(system_memory) != XPC_TYPE_SHMEM ||
+       xpc_get_type(mixed_memory) != XPC_TYPE_SHMEM)
     {
         return;
     }
 
-    void *address = NULL;
-    const size_t mapped_size = xpc_shmem_map(shared_memory, &address);
-    if(address == NULL || mapped_size == 0u || mapped_size != announced_size)
+    void *output_address = NULL;
+    void *input_address = NULL;
+    const size_t output_size = xpc_shmem_map(system_memory, &output_address);
+    const size_t input_size = xpc_shmem_map(mixed_memory, &input_address);
+    if(output_address == NULL || input_address == NULL || output_size == 0u ||
+       output_size != announced_size || input_size != announced_size)
     {
-        if(address != NULL)
+        if(output_address != NULL)
         {
-            (void)munmap(address, mapped_size);
+            (void)munmap(output_address, output_size);
         }
+        if(input_address != NULL)
+        {
+            (void)munmap(input_address, input_size);
+        }
+        return;
+    }
+    if(SoundockRingValidate(output_address, output_size, generation) != kSoundockRingStatusOK ||
+       SoundockRingValidate(input_address, input_size, generation) != kSoundockRingStatusOK)
+    {
+        (void)munmap(output_address, output_size);
+        (void)munmap(input_address, input_size);
         return;
     }
 
     SoundockDriverControlClientRevoke(client);
-    client->mapped_address = address;
-    client->mapped_size = mapped_size;
-    client->output_mapping.address = address;
-    client->output_mapping.mapped_size = mapped_size;
+    client->output_mapped_address = output_address;
+    client->input_mapped_address = input_address;
+    client->mapped_size = output_size;
+    client->output_mapping.address = output_address;
+    client->output_mapping.mapped_size = output_size;
     client->output_mapping.generation = generation;
+    client->input_mapping.address = input_address;
+    client->input_mapping.mapped_size = input_size;
+    client->input_mapping.generation = generation;
     if(SoundockDriverRingEndpointPublish(
         client->output_endpoint,
         &client->output_mapping
+    ) != kSoundockRingStatusOK || SoundockDriverRingEndpointPublish(
+        client->input_endpoint,
+        &client->input_mapping
     ) != kSoundockRingStatusOK)
     {
         SoundockDriverControlClientRevoke(client);
@@ -132,15 +166,17 @@ static void SoundockDriverControlClientHandleEvent(
 
 bool SoundockDriverControlClientStart(
     SoundockDriverControlClient *client,
-    SoundockDriverRingEndpoint *output_endpoint
+    SoundockDriverRingEndpoint *output_endpoint,
+    SoundockDriverRingEndpoint *input_endpoint
 )
 {
-    if(client == NULL || output_endpoint == NULL)
+    if(client == NULL || output_endpoint == NULL || input_endpoint == NULL)
     {
         return false;
     }
     memset(client, 0, sizeof(*client));
     client->output_endpoint = output_endpoint;
+    client->input_endpoint = input_endpoint;
 
     dispatch_queue_t queue = dispatch_queue_create(
         "com.kskwtnk.soundock.driver-control-client",

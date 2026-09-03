@@ -19,8 +19,10 @@ typedef struct SoundockControlState {
     xpc_connection_t app;
     xpc_connection_t driver;
     void *system_ring;
+    void *mixed_ring;
     size_t mapped_size;
     xpc_object_t system_ring_object;
+    xpc_object_t mixed_ring_object;
     uint64_t generation;
 } SoundockControlState;
 
@@ -45,10 +47,20 @@ static void SoundockDestroyRing(void)
         xpc_release(gState.system_ring_object);
         gState.system_ring_object = NULL;
     }
+    if(gState.mixed_ring_object != NULL)
+    {
+        xpc_release(gState.mixed_ring_object);
+        gState.mixed_ring_object = NULL;
+    }
     if(gState.system_ring != NULL)
     {
         (void)munmap(gState.system_ring, gState.mapped_size);
         gState.system_ring = NULL;
+    }
+    if(gState.mixed_ring != NULL)
+    {
+        (void)munmap(gState.mixed_ring, gState.mapped_size);
+        gState.mixed_ring = NULL;
     }
     gState.mapped_size = 0u;
 }
@@ -76,7 +88,7 @@ static bool SoundockCreateRing(void)
     }
     const size_t mapped_size = (required_size + page_size - 1u) & ~(page_size - 1u);
 
-    void *mapping = mmap(
+    void *system_mapping = mmap(
         NULL,
         mapped_size,
         PROT_READ | PROT_WRITE,
@@ -84,8 +96,21 @@ static bool SoundockCreateRing(void)
         -1,
         0
     );
-    if(mapping == MAP_FAILED)
+    if(system_mapping == MAP_FAILED)
     {
+        return false;
+    }
+    void *mixed_mapping = mmap(
+        NULL,
+        mapped_size,
+        PROT_READ | PROT_WRITE,
+        MAP_ANON | MAP_SHARED,
+        -1,
+        0
+    );
+    if(mixed_mapping == MAP_FAILED)
+    {
+        (void)munmap(system_mapping, mapped_size);
         return false;
     }
 
@@ -94,28 +119,47 @@ static bool SoundockCreateRing(void)
     {
         ++gState.generation;
     }
-    const SoundockRingStatus status = SoundockRingInitialize(
-        mapping,
+    const SoundockRingStatus system_status = SoundockRingInitialize(
+        system_mapping,
         mapped_size,
         SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES,
         gState.generation
     );
-    if(status != kSoundockRingStatusOK)
+    const SoundockRingStatus mixed_status = SoundockRingInitialize(
+        mixed_mapping,
+        mapped_size,
+        SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES,
+        gState.generation
+    );
+    if(system_status != kSoundockRingStatusOK || mixed_status != kSoundockRingStatusOK)
     {
-        (void)munmap(mapping, mapped_size);
+        (void)munmap(system_mapping, mapped_size);
+        (void)munmap(mixed_mapping, mapped_size);
         return false;
     }
 
-    xpc_object_t object = xpc_shmem_create(mapping, mapped_size);
-    if(object == NULL)
+    xpc_object_t system_object = xpc_shmem_create(system_mapping, mapped_size);
+    xpc_object_t mixed_object = xpc_shmem_create(mixed_mapping, mapped_size);
+    if(system_object == NULL || mixed_object == NULL)
     {
-        (void)munmap(mapping, mapped_size);
+        if(system_object != NULL)
+        {
+            xpc_release(system_object);
+        }
+        if(mixed_object != NULL)
+        {
+            xpc_release(mixed_object);
+        }
+        (void)munmap(system_mapping, mapped_size);
+        (void)munmap(mixed_mapping, mapped_size);
         return false;
     }
 
-    gState.system_ring = mapping;
+    gState.system_ring = system_mapping;
+    gState.mixed_ring = mixed_mapping;
     gState.mapped_size = mapped_size;
-    gState.system_ring_object = object;
+    gState.system_ring_object = system_object;
+    gState.mixed_ring_object = mixed_object;
     return true;
 }
 
@@ -150,7 +194,7 @@ static void SoundockSendRevoke(xpc_connection_t peer)
 
 static void SoundockSendConfiguration(xpc_connection_t peer)
 {
-    if(peer == NULL || gState.system_ring_object == NULL)
+    if(peer == NULL || gState.system_ring_object == NULL || gState.mixed_ring_object == NULL)
     {
         return;
     }
@@ -179,6 +223,11 @@ static void SoundockSendConfiguration(xpc_connection_t peer)
         message,
         SOUNDOCK_CONTROL_KEY_SYSTEM_RING,
         gState.system_ring_object
+    );
+    xpc_dictionary_set_value(
+        message,
+        SOUNDOCK_CONTROL_KEY_MIXED_RING,
+        gState.mixed_ring_object
     );
     xpc_connection_send_message(peer, message);
     xpc_release(message);

@@ -17,11 +17,14 @@
 struct SoundockAppRingClient {
     xpc_connection_t connection;
     dispatch_queue_t control_queue;
-    _Atomic(const SoundockDriverRingMapping *) published_mapping;
+    _Atomic(const SoundockDriverRingMapping *) published_system_mapping;
+    _Atomic(const SoundockDriverRingMapping *) published_mixed_mapping;
     _Atomic(uint64_t) callback_gate;
     _Atomic(uint32_t) state;
-    SoundockDriverRingMapping mapping;
-    void *mapped_address;
+    SoundockDriverRingMapping system_mapping;
+    SoundockDriverRingMapping mixed_mapping;
+    void *system_mapped_address;
+    void *mixed_mapped_address;
     size_t mapped_size;
 };
 
@@ -60,14 +63,21 @@ static void SoundockAppRingClientRevoke(SoundockAppRingClient *client)
         memory_order_acq_rel
     );
     SoundockAppRingClientWaitForQuiescence(client);
-    atomic_store_explicit(&client->published_mapping, NULL, memory_order_release);
-    if(client->mapped_address != NULL)
+    atomic_store_explicit(&client->published_system_mapping, NULL, memory_order_release);
+    atomic_store_explicit(&client->published_mixed_mapping, NULL, memory_order_release);
+    if(client->system_mapped_address != NULL)
     {
-        (void)munmap(client->mapped_address, client->mapped_size);
+        (void)munmap(client->system_mapped_address, client->mapped_size);
     }
-    client->mapped_address = NULL;
+    if(client->mixed_mapped_address != NULL)
+    {
+        (void)munmap(client->mixed_mapped_address, client->mapped_size);
+    }
+    client->system_mapped_address = NULL;
+    client->mixed_mapped_address = NULL;
     client->mapped_size = 0u;
-    memset(&client->mapping, 0, sizeof(client->mapping));
+    memset(&client->system_mapping, 0, sizeof(client->system_mapping));
+    memset(&client->mixed_mapping, 0, sizeof(client->mixed_mapping));
 }
 
 static void SoundockAppRingClientConfigure(
@@ -87,43 +97,66 @@ static void SoundockAppRingClientConfigure(
         event,
         SOUNDOCK_CONTROL_KEY_MAPPED_SIZE
     );
-    xpc_object_t object = xpc_dictionary_get_value(
+    xpc_object_t system_object = xpc_dictionary_get_value(
         event,
         SOUNDOCK_CONTROL_KEY_SYSTEM_RING
     );
+    xpc_object_t mixed_object = xpc_dictionary_get_value(
+        event,
+        SOUNDOCK_CONTROL_KEY_MIXED_RING
+    );
     if(version != SOUNDOCK_CONTROL_PROTOCOL_VERSION || generation == 0u ||
-       announced_size == 0u || object == NULL || xpc_get_type(object) != XPC_TYPE_SHMEM)
+       announced_size == 0u || system_object == NULL || mixed_object == NULL ||
+       xpc_get_type(system_object) != XPC_TYPE_SHMEM ||
+       xpc_get_type(mixed_object) != XPC_TYPE_SHMEM)
     {
         atomic_store_explicit(&client->state, kSoundockAppRingClientFailed, memory_order_release);
         return;
     }
 
-    void *address = NULL;
-    const size_t mapped_size = xpc_shmem_map(object, &address);
-    if(address == NULL || mapped_size == 0u || mapped_size != announced_size)
+    void *system_address = NULL;
+    void *mixed_address = NULL;
+    const size_t system_size = xpc_shmem_map(system_object, &system_address);
+    const size_t mixed_size = xpc_shmem_map(mixed_object, &mixed_address);
+    if(system_address == NULL || mixed_address == NULL || system_size == 0u ||
+       system_size != announced_size || mixed_size != announced_size)
     {
-        if(address != NULL)
+        if(system_address != NULL)
         {
-            (void)munmap(address, mapped_size);
+            (void)munmap(system_address, system_size);
+        }
+        if(mixed_address != NULL)
+        {
+            (void)munmap(mixed_address, mixed_size);
         }
         atomic_store_explicit(&client->state, kSoundockAppRingClientFailed, memory_order_release);
         return;
     }
 
     SoundockAppRingClientRevoke(client);
-    client->mapping.address = address;
-    client->mapping.mapped_size = mapped_size;
-    client->mapping.generation = generation;
-    if(SoundockRingValidate(address, mapped_size, generation) != kSoundockRingStatusOK)
+    client->system_mapping.address = system_address;
+    client->system_mapping.mapped_size = system_size;
+    client->system_mapping.generation = generation;
+    client->mixed_mapping.address = mixed_address;
+    client->mixed_mapping.mapped_size = mixed_size;
+    client->mixed_mapping.generation = generation;
+    if(SoundockRingValidate(system_address, system_size, generation) != kSoundockRingStatusOK ||
+       SoundockRingValidate(mixed_address, mixed_size, generation) != kSoundockRingStatusOK)
     {
-        (void)munmap(address, mapped_size);
-        memset(&client->mapping, 0, sizeof(client->mapping));
+        (void)munmap(system_address, system_size);
+        (void)munmap(mixed_address, mixed_size);
+        memset(&client->system_mapping, 0, sizeof(client->system_mapping));
+        memset(&client->mixed_mapping, 0, sizeof(client->mixed_mapping));
         atomic_store_explicit(&client->state, kSoundockAppRingClientFailed, memory_order_release);
         return;
     }
-    client->mapped_address = address;
-    client->mapped_size = mapped_size;
-    atomic_store_explicit(&client->published_mapping, &client->mapping, memory_order_release);
+    client->system_mapped_address = system_address;
+    client->mixed_mapped_address = mixed_address;
+    client->mapped_size = system_size;
+    atomic_store_explicit(
+        &client->published_system_mapping, &client->system_mapping, memory_order_release);
+    atomic_store_explicit(
+        &client->published_mixed_mapping, &client->mixed_mapping, memory_order_release);
     atomic_store_explicit(&client->callback_gate, UINT64_C(0), memory_order_release);
     atomic_store_explicit(&client->state, kSoundockAppRingClientConnected, memory_order_release);
 }
@@ -174,7 +207,8 @@ SoundockAppRingClient *SoundockAppRingClientCreate(void)
     SoundockAppRingClient *client = calloc(1u, sizeof(*client));
     if(client != NULL)
     {
-        atomic_init(&client->published_mapping, NULL);
+        atomic_init(&client->published_system_mapping, NULL);
+        atomic_init(&client->published_mixed_mapping, NULL);
         atomic_init(&client->callback_gate, SOUNDOCK_APP_RING_CLIENT_CLOSED);
         atomic_init(&client->state, kSoundockAppRingClientStopped);
     }
@@ -267,7 +301,7 @@ uint32_t SoundockAppRingClientReadFrames(
         return 0u;
     }
     const SoundockDriverRingMapping *mapping = atomic_load_explicit(
-        &client->published_mapping,
+        &client->published_system_mapping,
         memory_order_acquire
     );
     uint32_t frames = 0u;
@@ -278,6 +312,50 @@ uint32_t SoundockAppRingClientReadFrames(
             mapping->mapped_size,
             mapping->generation,
             destination,
+            frame_count
+        );
+        frames = result.frames;
+    }
+    (void)atomic_fetch_sub_explicit(&client->callback_gate, UINT64_C(1), memory_order_release);
+    return frames;
+}
+
+uint32_t SoundockAppRingClientWriteFrames(
+    void *context,
+    const float *source,
+    uint32_t frame_count
+)
+{
+    SoundockAppRingClient *client = context;
+    if(client == NULL || (frame_count > 0u && source == NULL))
+    {
+        return 0u;
+    }
+    uint64_t gate = atomic_load_explicit(&client->callback_gate, memory_order_acquire);
+    if((gate & SOUNDOCK_APP_RING_CLIENT_CLOSED) != 0u ||
+       (gate & SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK) == SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK ||
+       !atomic_compare_exchange_strong_explicit(
+           &client->callback_gate,
+           &gate,
+           gate + UINT64_C(1),
+           memory_order_acq_rel,
+           memory_order_acquire
+       ))
+    {
+        return 0u;
+    }
+    const SoundockDriverRingMapping *mapping = atomic_load_explicit(
+        &client->published_mixed_mapping,
+        memory_order_acquire
+    );
+    uint32_t frames = 0u;
+    if(mapping != NULL)
+    {
+        const SoundockRingResult result = SoundockRingWrite(
+            mapping->address,
+            mapping->mapped_size,
+            mapping->generation,
+            source,
             frame_count
         );
         frames = result.frames;
@@ -320,7 +398,7 @@ SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client
         return stats;
     }
     const SoundockDriverRingMapping *mapping = atomic_load_explicit(
-        &client->published_mapping,
+        &client->published_system_mapping,
         memory_order_acquire
     );
     if(mapping == NULL)

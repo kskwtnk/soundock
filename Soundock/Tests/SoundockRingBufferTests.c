@@ -396,6 +396,8 @@ static void TestDriverRingEndpoint(void)
 
     SoundockRingResult unpublished = SoundockDriverRingEndpointWrite(&endpoint, input, 4u);
     CHECK(unpublished.status == kSoundockRingStatusInvalidArgument && unpublished.frames == 0u);
+    unpublished = SoundockDriverRingEndpointRead(&endpoint, output, 4u);
+    CHECK(unpublished.status == kSoundockRingStatusInvalidArgument && unpublished.frames == 0u);
 
     SoundockDriverRingMapping invalid = {
         .address = ring.mapping,
@@ -419,8 +421,19 @@ static void TestDriverRingEndpoint(void)
     CHECK(read.status == kSoundockRingStatusOK && read.frames == 4u);
     CheckFrames(output, 4u, 500u);
 
+    CHECK(SoundockRingWrite(
+        ring.mapping, ring.size, TEST_GENERATION, input, 3u).frames == 3u);
+    memset(output, 0, sizeof(output));
+    SoundockRingResult endpoint_read = SoundockDriverRingEndpointRead(&endpoint, output, 4u);
+    CHECK(endpoint_read.status == kSoundockRingStatusInsufficientSpace &&
+          endpoint_read.frames == 3u);
+    CheckFrames(output, 3u, 500u);
+
     SoundockDriverRingEndpointUnpublish(&endpoint);
     SoundockRingResult after_unpublish = SoundockDriverRingEndpointWrite(&endpoint, input, 4u);
+    CHECK(after_unpublish.status == kSoundockRingStatusInvalidArgument &&
+          after_unpublish.frames == 0u);
+    after_unpublish = SoundockDriverRingEndpointRead(&endpoint, output, 4u);
     CHECK(after_unpublish.status == kSoundockRingStatusInvalidArgument &&
           after_unpublish.frames == 0u);
     SoundockDriverRingEndpointWaitForQuiescence(&endpoint);

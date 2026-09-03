@@ -148,3 +148,58 @@ SoundockRingResult SoundockDriverRingEndpointWrite(
     );
     return result;
 }
+
+SoundockRingResult SoundockDriverRingEndpointRead(
+    SoundockDriverRingEndpoint *endpoint,
+    float *interleaved_frames,
+    uint32_t frame_count
+)
+{
+    SoundockRingResult result = { kSoundockRingStatusInvalidArgument, 0u };
+    if(endpoint == NULL)
+    {
+        return result;
+    }
+
+    uint64_t gate = atomic_load_explicit(
+        &endpoint->callback_gate,
+        memory_order_acquire
+    );
+    if((gate & SOUNDOCK_DRIVER_RING_ENDPOINT_CLOSED) != 0u ||
+       (gate & SOUNDOCK_DRIVER_RING_ENDPOINT_ACTIVE_MASK) ==
+           SOUNDOCK_DRIVER_RING_ENDPOINT_ACTIVE_MASK)
+    {
+        return result;
+    }
+    if(!atomic_compare_exchange_strong_explicit(
+        &endpoint->callback_gate,
+        &gate,
+        gate + UINT64_C(1),
+        memory_order_acq_rel,
+        memory_order_acquire
+    ))
+    {
+        return result;
+    }
+
+    const SoundockDriverRingMapping *mapping = atomic_load_explicit(
+        &endpoint->published_mapping,
+        memory_order_acquire
+    );
+    if(mapping != NULL)
+    {
+        result = SoundockRingRead(
+            mapping->address,
+            mapping->mapped_size,
+            mapping->generation,
+            interleaved_frames,
+            frame_count
+        );
+    }
+    (void)atomic_fetch_sub_explicit(
+        &endpoint->callback_gate,
+        UINT64_C(1),
+        memory_order_release
+    );
+    return result;
+}

@@ -152,6 +152,7 @@ static UInt64								gDevice_NumberTimeStamps		= 0;
 static Float64								gDevice_AnchorSampleTime		= 0.0;
 static UInt64								gDevice_AnchorHostTime			= 0;
 static SoundockDriverRingEndpoint			gDevice_OutputRingEndpoint		= { 0 };
+static SoundockDriverRingEndpoint			gDevice_InputRingEndpoint		= { 0 };
 static SoundockDriverControlClient			gDevice_ControlClient			= { 0 };
 
 static bool									gStream_Input_IsActive			= true;
@@ -443,9 +444,11 @@ static OSStatus	SoundockDriver_Initialize(AudioServerPlugInDriverRef inDriver, A
 	theHostClockFrequency *= 1000000000.0;
 	gDevice_HostTicksPerFrame = theHostClockFrequency / gDevice_SampleRate;
 	SoundockDriverRingEndpointInitialize(&gDevice_OutputRingEndpoint);
+	SoundockDriverRingEndpointInitialize(&gDevice_InputRingEndpoint);
 	(void)SoundockDriverControlClientStart(
 		&gDevice_ControlClient,
-		&gDevice_OutputRingEndpoint
+		&gDevice_OutputRingEndpoint,
+		&gDevice_InputRingEndpoint
 	);
 	
 Done:
@@ -4199,6 +4202,11 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	{
 		//	we are always dealing with a 2 channel 32 bit float buffer
 		memset(ioMainBuffer, 0, inIOBufferFrameSize * 8);
+		(void)SoundockDriverRingEndpointRead(
+			&gDevice_InputRingEndpoint,
+			(float *)ioMainBuffer,
+			inIOBufferFrameSize
+		);
 	}
 
 Done:

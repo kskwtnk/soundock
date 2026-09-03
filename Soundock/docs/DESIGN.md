@@ -70,10 +70,11 @@ AudioServerPlugInは制限されたcoreaudiod環境で実行され、プラグ�
 制御面はXPC/Mach、データ面は共有メモリに分ける。XPCメッセージでオーディオバッファを毎周期送ると、allocation、
 serialization、priority inversionが発生するため不採用とする。
 
-Phase 2では`com.kskwtnk.soundock.driver-control`をsystem LaunchDaemonのMach serviceとして登録する。
-helperが`MAP_SHARED`領域を作成して`xpc_shmem` objectとしてAppとDriverへ渡し、両clientはmappingを
+Phase 2では`com.kskwtnk.soundock.driver-control`をsystem LaunchDaemonのMach serviceとして登録した。
+Phase 3ではcontrol protocol version 2とし、helperが方向ごとに独立した2つの`MAP_SHARED`領域を
+同一generationで作成して`xpc_shmem` objectとしてAppとDriverへ渡す。両clientは各mappingを
 `SoundockRingValidate`してからcallbackへ公開する。制御メッセージはrole、protocol version、mapped size、
-generation、shared-memory handleだけを扱い、音声sampleを含めない。AudioServerPlugIn側は同service名を
+generation、2つのshared-memory handleだけを扱い、音声sampleを含めない。AudioServerPlugIn側は同service名を
 `AudioServerPlugIn_MachServices`へ列挙する。
 
 mapping revokeでは、まずatomic gateで新規callback参照を閉じ、active callbackが0になるまで非realtime側で待ち、

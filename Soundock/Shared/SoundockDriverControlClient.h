@@ -14,8 +14,11 @@ extern "C" {
 typedef struct SoundockDriverControlClient {
     xpc_connection_t connection;
     SoundockDriverRingEndpoint *output_endpoint;
+    SoundockDriverRingEndpoint *input_endpoint;
     SoundockDriverRingMapping output_mapping;
-    void *mapped_address;
+    SoundockDriverRingMapping input_mapping;
+    void *output_mapped_address;
+    void *input_mapped_address;
     size_t mapped_size;
 } SoundockDriverControlClient;
 
@@ -23,7 +26,8 @@ typedef struct SoundockDriverControlClient {
 // the endpoint stays unpublished and WriteMix continues by dropping frames.
 bool SoundockDriverControlClientStart(
     SoundockDriverControlClient *client,
-    SoundockDriverRingEndpoint *output_endpoint
+    SoundockDriverRingEndpoint *output_endpoint,
+    SoundockDriverRingEndpoint *input_endpoint
 );
 
 void SoundockDriverControlClientStop(SoundockDriverControlClient *client);

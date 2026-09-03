@@ -37,6 +37,14 @@ uint32_t SoundockAppRingClientReadFrames(
     uint32_t frame_count
 );
 
+// Realtime-safe producer for the App→Driver mixed-audio ring. The complete
+// request is written or dropped; no blocking or partial write is performed.
+uint32_t SoundockAppRingClientWriteFrames(
+    void *context,
+    const float *source,
+    uint32_t frame_count
+);
+
 SoundockAppRingClientState SoundockAppRingClientGetState(
     const SoundockAppRingClient *client
 );
