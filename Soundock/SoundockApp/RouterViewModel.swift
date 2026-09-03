@@ -26,6 +26,9 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var mixedOverrunFrames: UInt64 = 0
     @Published private(set) var mixedRingFillFrames: UInt64 = 0
     @Published private(set) var mixedRingGeneration: UInt64 = 0
+    @Published private(set) var mixedWriteFrameIndex: UInt64 = 0
+    @Published private(set) var mixedReadFrameIndex: UInt64 = 0
+    @Published private(set) var mixedDiscardedFrames: UInt64 = 0
     @Published private(set) var systemFanoutUnderrunFrames: UInt64 = 0
     @Published private(set) var systemFanoutOverrunFrames: UInt64 = 0
     @Published private(set) var systemFanoutFillFrames: UInt64 = 0
@@ -384,6 +387,9 @@ final class RouterViewModel: ObservableObject {
             mixedOverrunFrames = mixedStats.overrun_frames
             mixedRingFillFrames = mixedStats.fill_frames
             mixedRingGeneration = mixedStats.generation
+            mixedWriteFrameIndex = mixedStats.write_frame_index
+            mixedReadFrameIndex = mixedStats.read_frame_index
+            mixedDiscardedFrames = mixedStats.discarded_frames
             let fanoutStats = SoundockAppRingClientGetSystemFanoutStats(ringClient)
             systemFanoutUnderrunFrames = fanoutStats.underrun_frames
             systemFanoutOverrunFrames = fanoutStats.overrun_frames

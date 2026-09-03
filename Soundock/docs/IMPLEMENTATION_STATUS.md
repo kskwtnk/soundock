@@ -98,6 +98,8 @@ Phase 3でも維持する方針を固定しました。
   独立したmappingとして同一generationで配布
 - App側にmixed ring producer、Driver側にmixed ring consumerを追加
 - Driverの`ReadInput`は先に全体をzero-fillし、取得できたframeだけをmixed ringから上書き
+- 入力consumer不在中にmixed ringが満杯になった場合、`ReadInput`開始時またはbacklog過多時に古い音声を
+  4096 frames（約85 ms）まで破棄し、producer用のheadroomと低遅延を回復する
 - 未接続、short read、ABI/generation不一致、接続解除時は未取得部分を無音のまま継続
 - 両ringのmapping revokeは新規callbackを閉じ、active callbackをdrainしてからunmap
 - ring endpoint、64/128/256/512/1024 frame、両ringの独立性、XPC mappingをホストテスト済み
@@ -117,13 +119,19 @@ Phase 3でも維持する方針を固定しました。
 - GUIからsystemのみ、micのみ、両方、muteを切替でき、設定をUserDefaultsへ保存
 - control接続待ち・切断、権限待ち・拒否、入力開始・実行、非対応format、device不在、失敗を区別
 - Driver→App、App→Driver、App内fan-out ringのgeneration、fill、underrun、overrunを非realtime timerで表示
+- mixed ringはwrite/read indexと、consumer開始時に破棄した古いframeの累積値も表示し、
+  backlog回復が実機で動いたかを判別可能
 - 同じUID・権限・接続状態のrunning engineは再利用し、選択・device property変更時だけ対象AUHALを再構成
 - 不正なcontrol再設定では旧mappingをrevokeし、古いgenerationの音声を継続しない
 - Driver `ReadInput`の未接続・empty・short read時zero-fillを共通C関数化し、tailを含むホストテストを追加
 - Phase 3主経路の実機手順、観測値、合否、後続へ送る試験を
   [Phase 3実機検証手順](PHASE3_VALIDATION.md)へ固定
 
-実機HALへversion 2 helper/driverをインストールした物理マイク音声供給と権限状態遷移は未検証です。
+実機HALへversion 2 helper/driverをインストールし、Sound設定への入出力表示、マイク権限許可、
+QuickTime入力meterの反応と録音、停止・crashがないことを確認済みです。consumer不在中に
+16,384 framesまで満杯になったmixed ringは、QuickTime起動時に古い12,288 framesを破棄して
+4,096 framesへ回復し、録音中は3,584 framesで安定しました。録音中のoverrun増加は0で、
+QuickTime終了後にconsumer不在となると再び満杯になる安全な動作も確認済みです。
 system音のfan-outは物理出力callbackが動作している間だけ供給されます。独立クロック間の長時間drift補正は
 Phase 4の対象です。GUIと状態遷移はbuild検証済みですが、実機の権限取消、device切断、control再接続は未検証です。
 

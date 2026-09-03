@@ -73,6 +73,17 @@ mono→stereo同値展開、NaN/Inf除去、clamp、64/128/256/512/1024 frameは
 - meterが表の期待どおりに反応する
 - source切替で停止やアプリのcrashがない
 - 通常callbackでvirtual inputの供給が継続する
+- 入力consumer不在中にvirtual input ringが満杯でも、録音開始後は約85 ms分まで古いbacklogを
+  破棄してfillが回復し、virtual inputのoverrunが増え続けない
+- 満杯から録音を開始した場合は`Discarded`が約12,288 frames増え、`Write`と`Read`が
+  その後ほぼ同じ速度で進む
+
+実機結果（2026-09-03、External Microphone / External Headphones、QuickTime Player）:
+
+- QuickTime起動前: fill 16,384、consumer不在のためoverrun増加
+- QuickTime起動時: 12,288 framesを破棄し、fill 4,096へ回復
+- 録音中: fill 3,584、overrun増加0、write/read indexが同じ速度で進行
+- 録音終了後: consumer不在となりfill 16,384へ戻る。停止・crashなし
 
 ## 4. app再起動と安全な無音化
 

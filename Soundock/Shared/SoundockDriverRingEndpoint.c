@@ -226,3 +226,82 @@ SoundockRingResult SoundockDriverRingEndpointReadWithSilence(
     }
     return SoundockDriverRingEndpointRead(endpoint, interleaved_frames, frame_count);
 }
+
+SoundockRingResult SoundockDriverRingEndpointReadWithSilenceAndTargetFill(
+    SoundockDriverRingEndpoint *endpoint,
+    float *interleaved_frames,
+    uint32_t frame_count,
+    uint32_t target_fill_frames
+)
+{
+    if(interleaved_frames == NULL && frame_count > 0u)
+    {
+        SoundockRingResult result = { kSoundockRingStatusInvalidArgument, 0u };
+        return result;
+    }
+    if(frame_count > 0u)
+    {
+        memset(
+            interleaved_frames,
+            0,
+            (size_t)frame_count * SOUNDOCK_RING_CHANNELS * sizeof(float)
+        );
+    }
+    if(endpoint == NULL)
+    {
+        SoundockRingResult result = { kSoundockRingStatusInvalidArgument, 0u };
+        return result;
+    }
+
+    uint64_t gate = atomic_load_explicit(&endpoint->callback_gate, memory_order_acquire);
+    if((gate & SOUNDOCK_DRIVER_RING_ENDPOINT_CLOSED) != 0u ||
+       (gate & SOUNDOCK_DRIVER_RING_ENDPOINT_ACTIVE_MASK) ==
+           SOUNDOCK_DRIVER_RING_ENDPOINT_ACTIVE_MASK ||
+       !atomic_compare_exchange_strong_explicit(
+           &endpoint->callback_gate,
+           &gate,
+           gate + UINT64_C(1),
+           memory_order_acq_rel,
+           memory_order_acquire))
+    {
+        SoundockRingResult result = { kSoundockRingStatusInvalidArgument, 0u };
+        return result;
+    }
+
+    SoundockRingResult result = { kSoundockRingStatusInvalidArgument, 0u };
+    const SoundockDriverRingMapping *mapping = atomic_load_explicit(
+        &endpoint->published_mapping, memory_order_acquire);
+    if(mapping != NULL)
+    {
+        const SoundockRingHeader *header = mapping->address;
+        const uint32_t capacity = header->metadata.capacity_frames;
+        const uint32_t requested_target = target_fill_frames > frame_count
+            ? target_fill_frames
+            : frame_count;
+        const uint32_t effective_target = requested_target < capacity
+            ? requested_target
+            : capacity;
+        const SoundockRingResult trim = SoundockRingTrimToFill(
+            mapping->address,
+            mapping->mapped_size,
+            mapping->generation,
+            effective_target);
+        if(trim.status == kSoundockRingStatusOK)
+        {
+            result = SoundockRingRead(
+                mapping->address,
+                mapping->mapped_size,
+                mapping->generation,
+                interleaved_frames,
+                frame_count);
+        }
+        else
+        {
+            result = trim;
+            result.frames = 0u;
+        }
+    }
+    (void)atomic_fetch_sub_explicit(
+        &endpoint->callback_gate, UINT64_C(1), memory_order_release);
+    return result;
+}

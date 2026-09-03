@@ -4200,10 +4200,11 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	//	clear the buffer if this is kAudioServerPlugInIOOperationReadInput
 	if(inOperationID == kAudioServerPlugInIOOperationReadInput)
 	{
-		(void)SoundockDriverRingEndpointReadWithSilence(
+		(void)SoundockDriverRingEndpointReadWithSilenceAndTargetFill(
 			&gDevice_InputRingEndpoint,
 			(float *)ioMainBuffer,
-			inIOBufferFrameSize
+			inIOBufferFrameSize,
+			4096u
 		);
 	}
 

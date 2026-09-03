@@ -461,7 +461,7 @@ SoundockAppRingClientState SoundockAppRingClientGetState(
 
 SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client)
 {
-    SoundockAppRingStats stats = { 0u, 0u, 0u, 0u };
+    SoundockAppRingStats stats = { 0 };
     if(client == NULL)
     {
         return stats;
@@ -499,6 +499,12 @@ SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client
         &header->producer.overrun_frames,
         memory_order_relaxed
     );
+    stats.write_frame_index = atomic_load_explicit(
+        &header->producer.write_frame_index, memory_order_relaxed);
+    stats.read_frame_index = atomic_load_explicit(
+        &header->consumer.read_frame_index, memory_order_relaxed);
+    stats.discarded_frames = atomic_load_explicit(
+        &header->consumer.discarded_frames, memory_order_relaxed);
     (void)atomic_fetch_sub_explicit(
         &client->system_callback_gate, UINT64_C(1), memory_order_release);
     return stats;
@@ -506,7 +512,7 @@ SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client
 
 SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *client)
 {
-    SoundockAppRingStats stats = { 0u, 0u, 0u, 0u };
+    SoundockAppRingStats stats = { 0 };
     if(client == NULL)
     {
         return stats;
@@ -534,6 +540,12 @@ SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *c
             &header->consumer.underrun_frames, memory_order_relaxed);
         stats.overrun_frames = atomic_load_explicit(
             &header->producer.overrun_frames, memory_order_relaxed);
+        stats.write_frame_index = atomic_load_explicit(
+            &header->producer.write_frame_index, memory_order_relaxed);
+        stats.read_frame_index = atomic_load_explicit(
+            &header->consumer.read_frame_index, memory_order_relaxed);
+        stats.discarded_frames = atomic_load_explicit(
+            &header->consumer.discarded_frames, memory_order_relaxed);
     }
     (void)atomic_fetch_sub_explicit(
         &client->mixed_callback_gate, UINT64_C(1), memory_order_release);
@@ -544,7 +556,7 @@ SoundockAppRingStats SoundockAppRingClientGetSystemFanoutStats(
     SoundockAppRingClient *client
 )
 {
-    SoundockAppRingStats stats = { 0u, 0u, 0u, 0u };
+    SoundockAppRingStats stats = { 0 };
     if(client == NULL)
     {
         return stats;

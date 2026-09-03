@@ -22,6 +22,9 @@ typedef struct SoundockAppRingStats {
     uint64_t fill_frames;
     uint64_t underrun_frames;
     uint64_t overrun_frames;
+    uint64_t write_frame_index;
+    uint64_t read_frame_index;
+    uint64_t discarded_frames;
 } SoundockAppRingStats;
 
 SoundockAppRingClient *SoundockAppRingClientCreate(void);

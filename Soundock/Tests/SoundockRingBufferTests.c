@@ -45,6 +45,7 @@ static void TestABILayout(void)
     CHECK(offsetof(SoundockRingProducerState, overrun_frames) == 8u);
     CHECK(offsetof(SoundockRingConsumerState, read_frame_index) == 0u);
     CHECK(offsetof(SoundockRingConsumerState, underrun_frames) == 8u);
+    CHECK(offsetof(SoundockRingConsumerState, discarded_frames) == 16u);
 }
 
 typedef struct TestRing {
@@ -480,6 +481,119 @@ static void TestDriverReadInputSilence(void)
     TestRingDestroy(ring);
 }
 
+static void TestDriverReadInputDropsStaleBacklog(void)
+{
+    TestRing ring = TestRingCreate(64u);
+    SoundockDriverRingEndpoint endpoint;
+    SoundockDriverRingEndpointInitialize(&endpoint);
+    float input[64u * 2u];
+    float output[8u * 2u];
+    FillFrames(input, 64u, 2000u);
+
+    SoundockDriverRingMapping mapping = {
+        .address = ring.mapping,
+        .mapped_size = ring.size,
+        .generation = TEST_GENERATION
+    };
+    CHECK(SoundockDriverRingEndpointPublish(&endpoint, &mapping) == kSoundockRingStatusOK);
+    CHECK(SoundockRingWrite(
+        ring.mapping, ring.size, TEST_GENERATION, input, 64u).frames == 64u);
+
+    SoundockRingResult result = SoundockDriverRingEndpointReadWithSilenceAndTargetFill(
+        &endpoint, output, 8u, 16u);
+    CHECK(result.status == kSoundockRingStatusOK && result.frames == 8u);
+    CheckFrames(output, 8u, 2048u);
+    CHECK(SoundockRingFillFrames((const SoundockRingHeader *)ring.mapping) == 8u);
+    CHECK(atomic_load_explicit(
+        &((SoundockRingHeader *)ring.mapping)->consumer.discarded_frames,
+        memory_order_acquire) == 48u);
+
+    SoundockDriverRingEndpointUnpublish(&endpoint);
+    SoundockDriverRingEndpointWaitForQuiescence(&endpoint);
+    TestRingDestroy(ring);
+}
+
+static void TestRingTrimToFillBoundaries(void)
+{
+    TestRing ring = TestRingCreate(64u);
+    float input[32u * 2u];
+    float output[8u * 2u];
+    FillFrames(input, 32u, 3000u);
+    CHECK(SoundockRingWrite(
+        ring.mapping, ring.size, TEST_GENERATION, input, 32u).frames == 32u);
+
+    SoundockRingResult trim = SoundockRingTrimToFill(
+        ring.mapping, ring.size, TEST_GENERATION, 32u);
+    CHECK(trim.status == kSoundockRingStatusOK && trim.frames == 0u);
+    SoundockRingResult read = SoundockRingRead(
+        ring.mapping, ring.size, TEST_GENERATION, output, 8u);
+    CHECK(read.status == kSoundockRingStatusOK && read.frames == 8u);
+    CheckFrames(output, 8u, 3000u);
+
+    const uint64_t read_before_invalid = atomic_load_explicit(
+        &((SoundockRingHeader *)ring.mapping)->consumer.read_frame_index,
+        memory_order_acquire);
+    trim = SoundockRingTrimToFill(
+        ring.mapping, ring.size, TEST_GENERATION, 65u);
+    CHECK(trim.status == kSoundockRingStatusInvalidArgument && trim.frames == 0u);
+    CHECK(atomic_load_explicit(
+        &((SoundockRingHeader *)ring.mapping)->consumer.read_frame_index,
+        memory_order_acquire) == read_before_invalid);
+
+    trim = SoundockRingTrimToFill(
+        ring.mapping, ring.size, TEST_GENERATION + 1u, 8u);
+    CHECK(trim.status == kSoundockRingStatusGenerationMismatch && trim.frames == 0u);
+    CHECK(atomic_load_explicit(
+        &((SoundockRingHeader *)ring.mapping)->consumer.read_frame_index,
+        memory_order_acquire) == read_before_invalid);
+
+    trim = SoundockRingTrimToFill(
+        ring.mapping, ring.size, TEST_GENERATION, 8u);
+    CHECK(trim.status == kSoundockRingStatusOK && trim.frames == 16u);
+    CHECK(SoundockRingFillFrames((const SoundockRingHeader *)ring.mapping) == 8u);
+    TestRingDestroy(ring);
+}
+
+static void TestDriverReadInputRecoversProducerHeadroom(void)
+{
+    TestRing ring = TestRingCreate(64u);
+    SoundockDriverRingEndpoint endpoint;
+    SoundockDriverRingEndpointInitialize(&endpoint);
+    float input[64u * 2u];
+    float output[8u * 2u];
+    FillFrames(input, 64u, 4000u);
+    SoundockDriverRingMapping mapping = {
+        .address = ring.mapping,
+        .mapped_size = ring.size,
+        .generation = TEST_GENERATION
+    };
+    CHECK(SoundockDriverRingEndpointPublish(&endpoint, &mapping) == kSoundockRingStatusOK);
+    CHECK(SoundockRingWrite(
+        ring.mapping, ring.size, TEST_GENERATION, input, 64u).frames == 64u);
+
+    CHECK(SoundockDriverRingEndpointReadWithSilenceAndTargetFill(
+        &endpoint, output, 8u, 16u).frames == 8u);
+    const uint64_t overrun_before = atomic_load_explicit(
+        &((SoundockRingHeader *)ring.mapping)->producer.overrun_frames,
+        memory_order_acquire);
+    for(uint32_t cycle = 0u; cycle < 256u; ++cycle)
+    {
+        FillFrames(input, 8u, 5000u + cycle * 8u);
+        CHECK(SoundockRingWrite(
+            ring.mapping, ring.size, TEST_GENERATION, input, 8u).frames == 8u);
+        CHECK(SoundockDriverRingEndpointReadWithSilenceAndTargetFill(
+            &endpoint, output, 8u, 16u).frames == 8u);
+        CHECK(SoundockRingFillFrames((const SoundockRingHeader *)ring.mapping) <= 16u);
+    }
+    CHECK(atomic_load_explicit(
+        &((SoundockRingHeader *)ring.mapping)->producer.overrun_frames,
+        memory_order_acquire) == overrun_before);
+
+    SoundockDriverRingEndpointUnpublish(&endpoint);
+    SoundockDriverRingEndpointWaitForQuiescence(&endpoint);
+    TestRingDestroy(ring);
+}
+
 typedef struct EndpointStressContext {
     SoundockDriverRingEndpoint *endpoint;
     _Atomic(bool) stop;
@@ -578,6 +692,9 @@ int main(void)
     TestInvalidInitialization();
     TestDriverRingEndpoint();
     TestDriverReadInputSilence();
+    TestDriverReadInputDropsStaleBacklog();
+    TestRingTrimToFillBoundaries();
+    TestDriverReadInputRecoversProducerHeadroom();
     TestEndpointConcurrentRevoke();
 
     if(gFailures != 0u)

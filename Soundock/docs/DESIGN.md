@@ -61,7 +61,8 @@ Core Audio tapは`AudioHardwareCreateProcessTap`でプロセス出力を取得�
 - 2 ch、48 kHz、32-bit Float32、1 frame/packet、interleavedを提示
 - host timeとsample timeの一貫したzero timestampを提供
 - `WriteMix`で仮想出力をSPSCリングへ書き、`ReadInput`で入力リングから読む
-- アプリ未接続・underrun時は必ず無音、overrun時は最古データを捨てて継続
+- アプリ未接続・underrun時は必ず無音。通常のring writeは空き不足時に新しいblockを破棄し、
+  mixed inputはconsumer開始・backlog過多時にconsumer側で古い音声を捨てて低遅延と空きを回復
 - 設定変更通知とI/O start/stopをHAL契約どおり処理
 
 AudioServerPlugInは制限されたcoreaudiod環境で実行され、プラグイン自身からCore Audioのclient HAL APIを呼んではならない。

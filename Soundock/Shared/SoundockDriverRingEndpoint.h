@@ -63,6 +63,17 @@ SoundockRingResult SoundockDriverRingEndpointReadWithSilence(
     uint32_t frame_count
 );
 
+// Input-only latency control. Before reading, discards stale queued audio down
+// to target_fill_frames so a consumer that starts after an idle period leaves
+// headroom for the realtime producer. The effective target is never smaller
+// than the current read request.
+SoundockRingResult SoundockDriverRingEndpointReadWithSilenceAndTargetFill(
+    SoundockDriverRingEndpoint *endpoint,
+    float *interleaved_frames,
+    uint32_t frame_count,
+    uint32_t target_fill_frames
+);
+
 #ifdef __cplusplus
 }
 #endif
