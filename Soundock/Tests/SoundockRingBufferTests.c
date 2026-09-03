@@ -1,5 +1,6 @@
 #include "SoundockDriverRingEndpoint.h"
 #include "SoundockRingBuffer.h"
+#include "SoundockTapRing.h"
 
 #include <pthread.h>
 #include <sched.h>
@@ -594,6 +595,40 @@ static void TestDriverReadInputRecoversProducerHeadroom(void)
     TestRingDestroy(ring);
 }
 
+static void TestTapRingLifecycle(void)
+{
+    CHECK(SoundockTapRingCreate(3u) == NULL);
+    SoundockTapRing *ring = SoundockTapRingCreate(64u);
+    CHECK(ring != NULL);
+    if(ring == NULL)
+    {
+        return;
+    }
+
+    float input[64u * 2u];
+    float output[8u * 2u];
+    FillFrames(input, 64u, 6000u);
+    CHECK(SoundockTapRingWriteFrames(ring, input, 64u) == 64u);
+    CHECK(SoundockTapRingWriteFrames(ring, input, 8u) == 0u);
+    SoundockAppRingStats stats = SoundockTapRingGetStats(ring);
+    CHECK(stats.generation == 1u && stats.fill_frames == 64u);
+    CHECK(stats.overrun_frames == 8u);
+
+    CHECK(SoundockTapRingReadFrames(ring, output, 8u) == 8u);
+    CheckFrames(output, 8u, 6000u);
+    stats = SoundockTapRingGetStats(ring);
+    CHECK(stats.fill_frames == 56u);
+    CHECK(stats.write_frame_index == 64u && stats.read_frame_index == 8u);
+
+    CHECK(SoundockTapRingReset(ring));
+    stats = SoundockTapRingGetStats(ring);
+    CHECK(stats.generation == 2u && stats.fill_frames == 0u);
+    CHECK(stats.overrun_frames == 0u && stats.underrun_frames == 0u);
+    CHECK(stats.write_frame_index == 0u && stats.read_frame_index == 0u);
+    CHECK(SoundockTapRingReadFrames(ring, output, 8u) == 0u);
+    SoundockTapRingDestroy(ring);
+}
+
 typedef struct EndpointStressContext {
     SoundockDriverRingEndpoint *endpoint;
     _Atomic(bool) stop;
@@ -695,6 +730,7 @@ int main(void)
     TestDriverReadInputDropsStaleBacklog();
     TestRingTrimToFillBoundaries();
     TestDriverReadInputRecoversProducerHeadroom();
+    TestTapRingLifecycle();
     TestEndpointConcurrentRevoke();
 
     if(gFailures != 0u)
