@@ -4,6 +4,7 @@
 
 > 注記（2026-09-04）: 本文書の3.6に記載した会議アプリ除外tap試作は仕様変更により廃止しました。
 > 現行仕様はPhase 4計画に従い、選択bundle IDのinclusive process tapを使用します。
+> また、本文書のsystem output・物理出力経路は仕様変更前の履歴であり、現行driverはinput streamだけを公開します。
 
 ## 目的
 

@@ -1,5 +1,8 @@
 # Phase 2 実装計画
 
+> 注記（2026-09-04）: 本文書は仕様変更前のMonitor output経路の履歴です。現行のSoundock Virtual Deviceは
+> input streamだけを公開し、物理出力再生は実装しません。
+
 ## 目的
 
 macOSが`Soundock Virtual Device`の出力ストリームへ書き込んだシステム音声を、

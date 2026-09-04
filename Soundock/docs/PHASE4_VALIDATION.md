@@ -8,28 +8,28 @@
 記録できるようにします。この文書は4.1の測定契約です。4.2の診断収集が実装されるまでは、
 10分以上のsoakをユーザーへ要求しません。
 
-現行のvirtual inputは、物理マイクを常に含め、ユーザーがチェックしたbundle IDのprocess objectだけを
+現行のvirtual inputは、マイクのチェック状態に従って物理マイクを含め、ユーザーがチェックしたbundle IDのprocess objectだけを
 inclusive process tapで追加します。選択アプリが0件、未起動、終了中の場合はsystem sourceを無音にし、
-マイクのみを継続します。従来のglobal/exclusion tap方式の結果は現行仕様の検証結果へ流用しません。
+マイクまたは無音を継続します。従来のglobal/exclusion tap方式の結果は現行仕様の検証結果へ流用しません。
 
 ## 安全上の前提
 
 - エージェントとアプリは`sudo`、`killall coreaudiod`、Mac再起動を実行しない
 - HALへのinstallと再起動が必要な場合は、影響を確認したユーザーだけが明示的に実行する
-- speakerでmic monitoringを有効にしない。双方向試験はヘッドホンを使用する
+- Soundockは出力を公開せずmic monitoringも行わない。アプリの再生音を同時に確認する場合はヘッドホンを使用する
 - 切断・sleep/wake試験では録音中データが失われる前提で、重要な音声アプリを終了する
 
 ## 収集するsample
 
 1秒ごとに次を単一のmonotonic timestampへ関連付けて保存します。
 
-- session ID、generation、control/output/input/tap state
-- 選択した入力・出力device UID、sample rate、buffer frame size、latency、safety offset
-- system shared、mixed shared、system fan-out、tap ringのcapacityとfill
+- session ID、generation、control/input/tap state
+- 選択した入力device UID、sample rate、buffer frame size、latency、safety offset
+- mixed shared、tap ringのcapacityとfill
 - 各ringのwrite/read frame index、underrun、overrun、discarded累積値
-- input/output/tap callbackの直近host time、sample time、frame数、callback累積回数
+- input/tap callbackの直近host time、sample time、frame数、callback累積回数
 - reconnect回数、最後の切断理由、無音化開始時刻、復帰時刻
-- 選択アプリ数、稼働中選択アプリ数、microphone常時包含、inclusive tap有効状態
+- 選択アプリ数、稼働中選択アプリ数、microphone包含状態、inclusive tap有効状態
 
 機器名やUIDに個人情報が含まれる場合があるため、外部共有前に確認します。音声sampleそのものは診断へ保存しません。
 
@@ -53,14 +53,14 @@ inclusive process tapで追加します。選択アプリが0件、未起動、�
 1. 4.2の診断収集が10分以上のsampleを保存・再解析できる
 2. host testと`build-local.sh`が成功している
 3. 必要なapp/driver/helperがユーザー操作で実機へ導入済みである
-4. ヘッドホン、識別可能なsystem音、物理mic、virtual input録音手段が揃っている
+4. ヘッドホン、選択アプリの識別可能な音、物理mic、virtual input録音手段が揃っている
 
 操作:
 
 1. 診断sessionを開始し、接続状態とgenerationを記録する
-2. 取り込むアプリを0件、1件、または複数件に設定し、virtual input consumerの録音を開始する
+2. マイクのチェックをオンまたはオフにし、取り込むアプリを0件、1件、または複数件に設定して、virtual input consumerの録音を開始する
 3. 選択アプリで既知の音源を再生し、未選択アプリ・通知音・Meet/Zoom自身の音声を別途発生させる
-4. マイクへ一定間隔で識別音を入力し、各選択数を十分な時間観測する
+4. マイクへ一定間隔で識別音を入力し、マイクのオン/オフと各選択数を十分な時間観測する
 5. 10分以上継続し、各区間で選択状態、device、権限を記録する
 6. 録音を止める前に診断sessionを停止・保存する
 7. CSV等の原データと集計結果、録音時間、聴感所見を対応付ける
@@ -70,36 +70,38 @@ inclusive process tapで追加します。選択アプリが0件、未起動、�
 - Soundock、観測app、coreaudiodの停止またはcrashがない
 - 通常稼働区間でoverrun/underrunが増え続けない
 - fill傾向、write/read実効rate差、discarded増分を数値として取得できる
-- 0件でマイクだけ、1件でそのアプリだけ、複数件で全選択アプリだけが入力に含まれる
-- 選択解除・アプリ終了では古いtap音声が再生されず、マイクが継続する
+- マイクオン・アプリ0件でマイクだけ、マイクオフ・アプリ1件でそのアプリだけ、複数件では全選択アプリだけ（およびオン時のマイク）が入力に含まれる
+- マイクオフ・アプリ0件では無音になる
+- 選択解除・アプリ終了では古いtap音声が再生されず、マイクのチェック状態に応じてマイクまたは無音が継続する
 - アプリ再起動後はbundle IDを基準に新しいprocess objectへ再構成される
 - 明白な周期noise、音切れ、feedback、再帰loopがない
 
 この試験への合格だけでdrift補正不要とは判断しません。本人利用で同じfill傾向、XRUN、音切れが
 再現するかを観測し、必要になった経路だけを4.4の補正対象にします。
 
-## 診断収集の短時間smoke結果
+## 仕様変更前の診断収集smoke結果（schema v2、参考履歴）
 
+以下はMonitor outputを含む旧構成の結果であり、現行のinput-only構成の検証結果ではありません。
 2026-09-04にBuilt-in microphone/speakers、generation 11で3回の短時間診断sessionを実行しました。
 
 - `soundock-diagnostics-20260904-074458-7cf98246.csv`はheaderを含む17行で保存され、
   1秒sample、device timing、callback timestampのvalidityを確認
-- input/outputは48 kHz、512 framesとして記録され、callback counterとframe累積値が増加
+- inputは48 kHz、512 framesとして記録され、callback counterとframe累積値が増加
 - virtual input consumer不在は`mixed_consumer_active=0`として記録され、解析器の通常稼働区間から除外
 - consumer不在でmixed ringが満杯になりoverrunが増える既知の安全なdropを、clock driftと誤分類しないことを確認
-- Soundock、control、input/output engineに停止・crashなし
+- Soundock、control、input engineに停止・crashなし
 - `soundock-diagnostics-20260904-075609-4b0a5de6.csv`はheaderを含む28行。QuickTimeの入力を
   Soundockへ設定し、録音開始前のmeter待機をvirtual input consumerとして約27秒収集
 - consumer稼働中のmixed fillは3,584〜4,096 frames、区間内overrun/underrun/discarded増分は0
 - 短時間集計ではmixed producer/consumer差を約389 ppm、fill傾向を約196 frames/minとして取得
-- `soundock-diagnostics-20260904-100939-db967473.csv`はheaderを含む166行。macOS出力をSoundock、
+- `soundock-diagnostics-20260904-100939-db967473.csv`はheaderを含む166行。旧構成でmacOS出力をSoundock、
   QuickTime録音をconsumerとして、10秒の48 kHz stereo既知音源を再生
 - 約54秒の有効な録音区間でmixed fillは3,584〜4,096 frames、区間内overrun/underrun/discarded増分は0
 - 同区間の短時間集計はproducer/consumer差約-197 ppm。連続system音は10秒だけのためdrift判定には不使用
 - 試験終了後、macOS出力をMacBook Air Speakersへ復元し、System Settingsの選択状態を確認
 
 このsmokeは保存形式、状態分類、virtual input consumer稼働中の短時間fill/rate収集の確認です。
-system音を連続供給したfan-outのrate、10分以上の欠落なし収集、診断ON/OFFのXRUN比較はまだ確認していません。
+旧構成のsystem音を連続供給したfan-outのrate、10分以上の欠落なし収集、診断ON/OFFのXRUN比較はまだ確認していません。
 約27秒・54秒の値はcallback量子化と開始・停止境界の影響が大きいため、drift量や補正要否の判定には使用しません。
 上記の短時間値はsmoke確認のため解析器へ`--warmup-seconds 0`を指定して算出しました。10分以上の判定では
 標準の60秒warm-upを適用します。
@@ -133,11 +135,10 @@ macOS出力をSoundockへ設定し、QuickTimeでSoundock入力を12分20秒録�
 1. app終了・再起動
 2. helper/driver control connection interruption
 3. 物理mic抜去・再接続
-4. 物理出力抜去・再接続
-5. 独立USB audio deviceの抜き差し
-6. default input/output変更
-7. sleep/wake
-8. microphone/System Audio Recording権限取消・再許可
+4. 独立USB audio deviceの抜き差し
+5. default input変更
+6. sleep/wake
+7. microphone/System Audio Recording権限取消・再許可
 
 各試験の合格条件:
 
@@ -156,7 +157,7 @@ Built-inと独立USBを別sessionとして実施します。Bluetooth/AirPlayは
 - warm-up後の通常稼働区間でXRUN増分0
 - ring fillのp95が容量25〜75%で、時間に対して発散しない
 - 音声停止、crash、明白な周期noise、再帰loopがない
-- 推奨bufferでBuilt-in/USBのmonitor latencyが実測50 ms未満
+- 推奨bufferでBuilt-in/USBのinput latencyを測定し、許容値を確認する
 - 終了後に原データ、集計、環境、未検証条件を保存する
 
 機器固有条件で基準を変える場合は、変更前の結果、理由、新基準を`IMPLEMENTATION_STATUS.md`へ記録します。
