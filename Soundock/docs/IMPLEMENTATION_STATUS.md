@@ -173,7 +173,18 @@ ppm、予測XRUN時点を再計算する標準ライブラリだけの解析ス�
 snapshotのvalidity、source有効状態、mixed consumer動作、再接続回数、切断理由、無音化・復帰時刻も記録します。
 
 realtime observerと解析器のホストテスト、Soundock app targetのDebug buildは成功しています。
-実機でのCSV生成、10分以上の欠落なし収集、診断ON/OFF時のXRUN比較は未検証です。したがって、
+2026-09-04にBuilt-in microphone/speakersで約17秒の診断CSVを実機生成し、48 kHz / 512-frameの
+device timing、input/output callback counter、timestamp validityが保存されることを確認しました。
+virtual input consumer不在は`mixed_consumer_active=0`として通常稼働区間から除外され、満杯のmixed ringと
+増加するdropをclock driftへ誤分類しませんでした。続いてQuickTimeの入力meter待機をconsumerとして
+約27秒収集し、mixed fill 3,584〜4,096 frames、区間内overrun/underrun/discarded増分0を確認しました。
+短時間集計ではproducer/consumer差約389 ppm、fill傾向約196 frames/minを取得できましたが、開始・停止境界と
+callback量子化の影響が大きいためdrift判定には使用しません。さらにmacOS出力をSoundockへ設定し、
+QuickTime録音中に10秒の48 kHz stereo既知音源を再生しました。約54秒の有効区間でmixed fillは
+3,584〜4,096 frames、区間内XRUN/discard増分0、短時間rate差は約-197 ppmでした。これらの短時間値は
+`--warmup-seconds 0`で算出し、drift判断には使用しません。試験後はmacOS出力を
+MacBook Air Speakersへ復元済みです。system音を連続供給したfan-out rate、10分以上の欠落なし収集、
+診断ON/OFF時のXRUN比較は未検証です。したがって、
 10分以上の入力soak、clock drift評価、ASRC、製品品質の再接続を実装・検証済みとは扱いません。
 
 引き続き未実装:

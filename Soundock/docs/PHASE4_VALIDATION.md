@@ -1,6 +1,6 @@
 # Phase 4 計測・実機検証手順
 
-更新日: 2026-09-03
+更新日: 2026-09-04
 
 ## 目的
 
@@ -69,6 +69,32 @@
 
 この試験への合格だけでdrift補正不要とは判断しません。8時間への外挿と、可能ならより長い実測を使って
 4.4の補正対象を決めます。
+
+## 診断収集の短時間smoke結果
+
+2026-09-04にBuilt-in microphone/speakers、generation 11で3回の短時間診断sessionを実行しました。
+
+- `soundock-diagnostics-20260904-074458-7cf98246.csv`はheaderを含む17行で保存され、
+  1秒sample、device timing、callback timestampのvalidityを確認
+- input/outputは48 kHz、512 framesとして記録され、callback counterとframe累積値が増加
+- virtual input consumer不在は`mixed_consumer_active=0`として記録され、解析器の通常稼働区間から除外
+- consumer不在でmixed ringが満杯になりoverrunが増える既知の安全なdropを、clock driftと誤分類しないことを確認
+- Soundock、control、input/output engineに停止・crashなし
+- `soundock-diagnostics-20260904-075609-4b0a5de6.csv`はheaderを含む28行。QuickTimeの入力を
+  Soundockへ設定し、録音開始前のmeter待機をvirtual input consumerとして約27秒収集
+- consumer稼働中のmixed fillは3,584〜4,096 frames、区間内overrun/underrun/discarded増分は0
+- 短時間集計ではmixed producer/consumer差を約389 ppm、fill傾向を約196 frames/minとして取得
+- `soundock-diagnostics-20260904-100939-db967473.csv`はheaderを含む166行。macOS出力をSoundock、
+  QuickTime録音をconsumerとして、10秒の48 kHz stereo既知音源を再生
+- 約54秒の有効な録音区間でmixed fillは3,584〜4,096 frames、区間内overrun/underrun/discarded増分は0
+- 同区間の短時間集計はproducer/consumer差約-197 ppm。連続system音は10秒だけのためdrift判定には不使用
+- 試験終了後、macOS出力をMacBook Air Speakersへ復元し、System Settingsの選択状態を確認
+
+このsmokeは保存形式、状態分類、virtual input consumer稼働中の短時間fill/rate収集の確認です。
+system音を連続供給したfan-outのrate、10分以上の欠落なし収集、診断ON/OFFのXRUN比較はまだ確認していません。
+約27秒・54秒の値はcallback量子化と開始・停止境界の影響が大きいため、drift量や補正要否の判定には使用しません。
+上記の短時間値はsmoke確認のため解析器へ`--warmup-seconds 0`を指定して算出しました。10分以上の判定では
+標準の60秒warm-upを適用します。
 
 ## reconnect系の検証単位
 
