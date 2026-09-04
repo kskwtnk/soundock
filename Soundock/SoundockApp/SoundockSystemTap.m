@@ -47,10 +47,30 @@ static AudioObjectID SoundockSystemTapProcessObjectForPID(pid_t pid)
     return status == noErr ? process_id : kAudioObjectUnknown;
 }
 
-static NSArray<NSNumber *> *SoundockSystemTapProcessesForBundleFamily(
-    NSString *selected_bundle_id
+static NSArray<NSNumber *> *SoundockSystemTapProcessesForBundleIDs(
+    const char * const *bundle_ids,
+    uint32_t bundle_id_count
 )
 {
+    if(bundle_ids == NULL || bundle_id_count == 0u)
+    {
+        return @[];
+    }
+    NSMutableSet<NSString *> *selected_bundle_ids = [NSMutableSet setWithCapacity:bundle_id_count];
+    for(uint32_t index = 0u; index < bundle_id_count; ++index)
+    {
+        if(bundle_ids[index] == NULL)
+        {
+            return @[];
+        }
+        NSString *bundle_id = [NSString stringWithUTF8String:bundle_ids[index]];
+        if(bundle_id == nil || bundle_id.length == 0u)
+        {
+            return @[];
+        }
+        [selected_bundle_ids addObject:bundle_id];
+    }
+
     AudioObjectPropertyAddress list_address = {
         kAudioHardwarePropertyProcessObjectList,
         kAudioObjectPropertyScopeGlobal,
@@ -85,7 +105,7 @@ static NSArray<NSNumber *> *SoundockSystemTapProcessesForBundleFamily(
 
     const uint32_t process_count = list_size / sizeof(AudioObjectID);
     NSMutableArray<NSNumber *> *matches = [NSMutableArray array];
-    NSString *bundle_prefix = [selected_bundle_id stringByAppendingString:@"."];
+    const AudioObjectID self_process = SoundockSystemTapProcessObjectForPID(getpid());
     AudioObjectPropertyAddress bundle_address = {
         kAudioProcessPropertyBundleID,
         kAudioObjectPropertyScopeGlobal,
@@ -104,8 +124,8 @@ static NSArray<NSNumber *> *SoundockSystemTapProcessesForBundleFamily(
             &bundle_ref) == noErr && bundle_ref != NULL)
         {
             NSString *bundle_id = CFBridgingRelease(bundle_ref);
-            if([bundle_id isEqualToString:selected_bundle_id] ||
-               [bundle_id hasPrefix:bundle_prefix])
+            if(process_ids[index] != self_process &&
+               [selected_bundle_ids containsObject:bundle_id])
             {
                 [matches addObject:@(process_ids[index])];
             }
@@ -305,6 +325,12 @@ void SoundockSystemTapStop(SoundockSystemTap *tap)
         }
     }
     tap->tap_id = kAudioObjectUnknown;
+    if(tap->ring != NULL)
+    {
+        // Invalidate any audio captured before the stop. The input consumer
+        // is stopped by the caller before this non-realtime method.
+        (void)SoundockTapRingReset(tap->ring);
+    }
     tap->state = kSoundockSystemTapStopped;
 }
 
@@ -319,48 +345,46 @@ void SoundockSystemTapDestroy(SoundockSystemTap *tap)
     }
 }
 
-bool SoundockSystemTapStartExcludingBundleID(
+bool SoundockSystemTapStartForBundleIDs(
     SoundockSystemTap *tap,
-    const char *excluded_bundle_id
+    const char * const *bundle_ids,
+    uint32_t bundle_id_count
 ) API_AVAILABLE(macos(14.2))
 {
-    if(tap == NULL || excluded_bundle_id == NULL || excluded_bundle_id[0] == '\0')
+    if(tap == NULL || (bundle_id_count > 0u && bundle_ids == NULL))
     {
         return false;
     }
     SoundockSystemTapStop(tap);
     SoundockRealtimeObserverReset(tap->realtime_observer);
     tap->last_error = noErr;
-    NSString *selected_bundle_id = [NSString stringWithUTF8String:excluded_bundle_id];
-    if(selected_bundle_id == nil)
+    if(bundle_id_count == 0u)
     {
-        tap->last_error = kAudioHardwareBadObjectError;
-        tap->state = kSoundockSystemTapFailed;
+        return true;
+    }
+
+    if(@available(macOS 14.2, *))
+    {
+        // Process taps are available on this deployment path.
+    }
+    else
+    {
+        tap->last_error = kAudioHardwareUnsupportedOperationError;
+        tap->state = kSoundockSystemTapUnavailable;
         return false;
     }
+
     NSMutableArray<NSNumber *> *processes = [
-        SoundockSystemTapProcessesForBundleFamily(selected_bundle_id) mutableCopy];
+        SoundockSystemTapProcessesForBundleIDs(bundle_ids, bundle_id_count) mutableCopy];
     if(processes.count == 0u)
     {
-        tap->last_error = kAudioHardwareBadObjectError;
-        tap->state = kSoundockSystemTapFailed;
-        return false;
-    }
-    const AudioObjectID self_process = SoundockSystemTapProcessObjectForPID(getpid());
-    if(self_process == kAudioObjectUnknown)
-    {
-        tap->last_error = kAudioHardwareBadObjectError;
-        tap->state = kSoundockSystemTapFailed;
-        return false;
-    }
-    if(![processes containsObject:@(self_process)])
-    {
-        [processes addObject:@(self_process)];
+        tap->state = kSoundockSystemTapWaitingForProcess;
+        return true;
     }
 
     CATapDescription *description =
-        [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:processes];
-    description.name = @"Soundock Conference Exclusion Tap";
+        [[CATapDescription alloc] initStereoMixdownOfProcesses:processes];
+    description.name = @"Soundock Selected App Tap";
     description.UUID = [NSUUID UUID];
     description.privateTap = YES;
     description.muteBehavior = CATapUnmuted;

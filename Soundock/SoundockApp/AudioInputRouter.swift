@@ -100,6 +100,9 @@ final class AudioInputRouter {
     }
 
     func setSources(systemEnabled: Bool, microphoneEnabled: Bool) {
+        // Source selection is an atomic mixer control read by the AUHAL
+        // callback. The callback keeps its fixed buffers and simply omits a
+        // disabled source from the next mixed block.
         SoundockMixerControlSetSources(mixerControl, systemEnabled, microphoneEnabled)
     }
 

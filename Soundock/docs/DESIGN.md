@@ -1,23 +1,21 @@
 # Soundock 実現方式設計書
 
-更新日: 2026-09-01
+更新日: 2026-09-04
 
 ## 1. 結論
 
-純粋な仮想入出力デバイスにはAudioServerPlugIn形式の`.driver`を採用する。AppleのAudioDriverKit公式サンプルは、
+純粋な仮想入力デバイスにはAudioServerPlugIn形式の`.driver`を採用する。AppleのAudioDriverKit公式サンプルは、
 仮想デバイスにはAudio Server Driver Plug-inを使うのがベストプラクティスであり、AudioDriverKitは物理オーディオ
 デバイスのみをサポートすると明記している。AudioDriverKitを使うとSystem Extension、DriverKit entitlement、
 provisioning、ユーザー承認が追加で必要になり、今回の純粋なソフトウェアデバイスには不適切である。
 
 ```text
 macOS / apps
-    │ system output (48 kHz stereo Float32)
+    │ selected process objects (macOS 14.2+)
     ▼
-SoundockDriver.driver  ── output ring ──▶ Router Engine ──▶ physical output
-    ▲                                              ▲
-    │ virtual input                                │ physical microphone
-    └────────────── input ring ◀──── mix / SRC ────┘
-                    shared memory
+inclusive process tap ── tap ring ──┐
+                                    ├─ mix ── input ring ──▶ SoundockDriver.driver ──▶ Meet / Zoom
+physical microphone ── AUHAL ──────┘
 
 Control plane: GUI / Driver ── XPC/Mach ── system control helper
 ```
@@ -28,40 +26,43 @@ Phase 1では`.driver`公開とGUI選択保存までを実装し、リングバ�
 
 | 技術 | 役割 | 採否 |
 |---|---|---|
-| Core Audio HAL | デバイス列挙、AUHAL I/O、既定デバイス、タイムスタンプの基盤 | 採用 |
+| Core Audio HAL | 入力デバイス列挙、AUHAL I/O、タイムスタンプの基盤 | 採用 |
 | AudioServerPlugIn `.driver` | coreaudiod内で仮想AudioObject/Streamを公開 | 採用。Appleの仮想デバイス向け公式サンプルと一致 |
 | AudioDriverKit / DriverKit | 物理機器ドライバをuser-space Driver Extensionで実装 | 不採用。純粋仮想デバイスには非推奨かつentitlement/承認が過剰 |
-| Core Audio tap | プロセス群の出力を権限付きで取得しaggregate inputとして使う | macOS 14.2+のPhase 3補助 |
+| Core Audio tap | ユーザーが選択したプロセス群の出力だけを権限付きで取得しaggregate inputとして使う | macOS 14.2+のPhase 4入力経路 |
 | AVAudioEngine | DSPグラフ、ミックス、試作 | 補助採用。製品I/Oはデバイス指定とクロック制御が明確なAUHALを推奨 |
-| Audio Unit / AUHAL | 指定物理デバイスのキャプチャ・レンダー | Phase 2以降の主I/O |
+| Audio Unit / AUHAL | 指定物理マイクのキャプチャ | Phase 2以降の主I/O |
 | XPC/Mach | 設定、状態、共有メモリハンドル交換 | Phase 2以降。音声サンプルをメッセージ単位では送らない |
 
 Core Audio tapは`AudioHardwareCreateProcessTap`でプロセス出力を取得し、aggregate deviceの入力として利用するAPIで、
-`NSAudioCaptureUsageDescription`と初回のSystem Audio Recording許可が必要である。単独では要求する双方向仮想デバイスに
-ならないが、Zoom/Meetなど特定プロセスを共有ミックスから除外する補助経路として有効である。
+`NSAudioCaptureUsageDescription`と初回のSystem Audio Recording許可が必要である。Soundockは
+`initStereoMixdownOfProcesses:`へ選択bundle IDに対応するprocess objectだけを渡し、選択外のsystem音を取得しない。
+アプリとマイクは独立に選択でき、両方が無効な場合はvirtual inputへ無音を供給する。
 
 ## 3. コンポーネント責務
 
 ### GUIアプリ / Router Engine
 
-- AudioObject APIで入力・出力デバイスを列挙し、永続UIDで選択を保存
-- 仮想デバイス自身を物理I/O候補から除外
+- AudioObject APIで入力デバイスを列挙し、永続UIDで選択を保存
+- 仮想デバイス自身と、Virtual/Aggregate deviceを入力候補から除外
 - ドライバ接続、状態、XRUN、実効サンプルレート、遅延を表示
-- AUHALで物理マイクをcapture、物理出力へrender
+- AUHALで物理マイクをcapture
 - 物理マイクは48 kHz対応のmono/stereoだけをMVP対象とし、monoを左右へ複製して入力ringへ書く
+- microphoneの包含状態を非realtime側からatomic mixer controlへ反映し、無効時は入力ringへマイク音声を混ぜない
 - microphone権限はAUHAL構築前の非realtime側で確認・要求し、拒否・取消時は入力ringを無音化する
-- 48 kHzの多ch物理出力にはstereoを先頭2chへmappingする
-- 48 kHz対応の物理出力は、AUHAL開始前にnominal sample rateを48 kHzへ合わせる
-- SRC、ゲイン、ミュート、ミックス、メーター、再接続を担当
+- GUIで取り込むアプリを複数チェックし、bundle IDを保存する
+- 選択bundle IDに対応するprocess objectを非realtime側で解決し、inclusive tapを開始・停止・再構成する
+- tap停止・アプリ終了・PID変更時にring generationを更新し、古い音声を再生しない
+- SRC、ゲイン、ソース切替、ミックス、メーター、再接続を担当
 - GUI/MainActorとリアルタイム処理を分離
 
 ### AudioServerPlugIn
 
-- HALへ1 device、input stream、output streamを公開
+- HALへ1 deviceとinput streamだけを公開する（output streamは公開しない）
 - 2 ch、48 kHz、32-bit Float32、1 frame/packet、interleavedを提示
 - host timeとsample timeの一貫したzero timestampを提供
-- `WriteMix`で仮想出力をSPSCリングへ書き、`ReadInput`で入力リングから読む
-- アプリ未接続・underrun時は必ず無音。通常のring writeは空き不足時に新しいblockを破棄し、
+- `ReadInput`でApp→Driver mixed ringから読む。`WriteMix`は実装しない
+- アプリ未接続・underrun時は必ず無音。入力ringの空き不足時は新しいblockを破棄し、
   mixed inputはconsumer開始・backlog過多時にconsumer側で古い音声を捨てて低遅延と空きを回復
 - 設定変更通知とI/O start/stopをHAL契約どおり処理
 
@@ -83,14 +84,13 @@ generation、2つのshared-memory handleだけを扱い、音声sampleを含め�
 mapping revokeでは、まずatomic gateで新規callback参照を閉じ、active callbackが0になるまで非realtime側で待ち、
 公開pointerを消してからunmapする。app再接続とhelper再起動では新mappingとgenerationを配布し、旧ringを再生しない。
 
-Phase 3のsystem mixではDriver→App ringのSPSC契約を守るため、物理出力callbackだけを共有ringのconsumerとする。
-同callbackが読み出したsystem frameをApp内の別SPSC ringへfan-outし、物理入力callbackはそのローカルringとmicを
-mixしてApp→Driver ringへ書く。このMVPでは物理出力callback停止中はsystem sourceを供給しない。異なるcallback
-clock間のring driftと常駐dispatcher化はPhase 4で扱う。
+現行の入力専用構成では、AppのAUHAL入力callbackがtap ringの選択アプリ音声と物理micをmixして
+App→Driver ringへ書く。Phase 3で固定したDriver→App mappingはcontrol protocol version 2のABI維持のため
+残すが、現在のHAL output callbackからは消費しない。
 
 共有領域は方向ごとに1本のSPSCリングを持つ。
 
-- Driver→App: system output stereo frames
+- Driver→App: Phase 3 ABIとして保持する予約mapping（現行の入力経路では未使用）
 - App→Driver: mixed virtual input stereo frames
 - header: ABI version、capacity、channels、format、atomic read/write index、generation、XRUN counters
 - payload: power-of-two frame capacityのinterleaved Float32
@@ -106,16 +106,15 @@ Phase 1にはIPCを入れない。Phase 2でMach service名を確定して`Audio
 
 ## 5. クロック、サンプルレート、遅延
 
-仮想デバイスは48 kHz固定でhost timeからsample timeを生成する。物理入力、物理出力、仮想デバイスは独立クロックで、
+仮想デバイスは48 kHz固定でhost timeからsample timeを生成する。物理入力、process tap、仮想デバイスは独立クロックで、
 公称48 kHzでも実速度は一致しない。単純コピーは数分〜数時間でring underrun/overrunになる。
 
 製品版は次を行う。
 
-1. 物理出力render callbackをモニター経路の消費タイミングとする。
-2. 入出力それぞれにelastic bufferを置き、中央充填量を目標にする。
-3. AudioConverterまたは高品質polyphase ASRCの比率を小さく連続補正する。
-4. host time/sample timeの観測とring fill errorからPI制御し、急なsample drop/duplicateを避ける。
-5. デバイス変更時だけ非RT側でconverterを再構築し、短いfadeを入れる。
+1. 入力tapと物理micのelastic bufferを観測する。
+2. AudioConverterまたは高品質polyphase ASRCの比率を小さく連続補正する。
+3. host time/sample timeの観測とring fill errorからPI制御し、急なsample drop/duplicateを避ける。
+4. デバイス変更時だけ非RT側でconverterを再構築し、短いfadeを入れる。
 
 目標初期値は128〜512 frames/device、共有ring 4096〜16384 frames。実値はBluetooth/AirPlayを含む実機測定で決める。
 mono micはL/Rへ複製し、2ch超の入力はGUIでsource channelを選択する。
@@ -135,19 +134,17 @@ callbackは事前確保メモリ、atomic、bounded copy/mix、既存converter�
 
 ## 7. ループ、ハウリング、エコー
 
-最重要制約として、macOS既定出力を仮想デバイスにするとZoom/Meetから届く相手音声もsystem outputへ入る。
-それをvirtual inputへ混ぜ返すと、相手へエコーが返る。
+Soundockは仮想出力を公開しないため、macOSの既定出力をSoundockへ向けるモニター経路を構成しない。
+仮想入力へ混ぜるのは選択process tapと物理micだけである。
 
-- 物理入力・出力Pickerから仮想デバイスを除外し、再帰ループを構成不能にする
-- mic monitorは既定OFF。ヘッドホン利用を推奨し、speaker選択時は警告
-- macOS 14.2+ではCore Audio tapのexclusive process構成で会議アプリ出力を共有ミックスから除外する
-- 会議プロセスを判別できない場合は、共有対象アプリ選択モードを既定にする
-- VoiceProcessingIO/AECはfar-end referenceを正しく与えられる場合のみ補助利用し、AECだけを保証にしない
-- limiterとfeedback detectorを設け、急激な相関/増幅時にmic pathをmute
+- 物理入力Pickerから仮想デバイスを除外する
+- macOS 14.2+ではCore Audio tapのinclusive process構成で、選択アプリ出力だけをvirtual inputへ追加する
+- Meet/Zoomを含む未選択プロセスの音声はtapの対象外とし、全system音をRT内で判定しない
+- AECとfeedback detectorは今回の対象外とし、通常の会議アプリ側のエコー対策を利用する
 - app/driver切断時は無音化し、古いring内容を再生しない
 
-古いmacOSで「全system outputを共有しつつ会議音だけ除外」を完全自動化するのは困難である。その場合は会議アプリの
-出力を物理デバイスへ個別指定するか、機能制約を明示する。
+macOS 14.2未満ではinclusive process tapを利用できないため、選択アプリ音声は取得せず物理micのみを供給する。
+この場合も仮想出力を追加したり、全system音を代替経路で取得したりはしない。
 
 ## 8. 権限、署名、配布
 
@@ -181,7 +178,7 @@ Mac App StoreではApp Sandboxが必須で、アプリは自己完結し、共�
 ## 9. macOS差異
 
 - AudioServerPlugIn: 現行Appleサンプルの対応表記はmacOS 12.0+。Phase 1アプリのdeployment targetは13.0
-- Core Audio tap: macOS 14.2+。それ以前にはprocess除外型captureを提供しない
+- Core Audio tap: macOS 14.2+。それ以前は選択アプリ音声を取得せず、マイクのチェック状態に応じて物理マイクまたは無音を維持する
 - macOS 26 SDKにはSwiftの`AudioHardware*`型もあるが、互換範囲を保つためMVPはC AudioObject APIを使用
 - Bluetooth/AirPlayは大きいlatency、可変format、route changeを伴い、Phase 4で個別検証が必要
 - OSアップデートごとにcoreaudiod sandbox、署名、HAL loadingをclean machineで回帰試験する
@@ -204,8 +201,8 @@ Mac App StoreではApp Sandboxが必須で、アプリは自己完結し、共�
 1. **Phase 1（完了）**: device公開、GUI列挙・選択保存、status、ローカルad-hoc署名、install/uninstall検証
 2. **Phase 2前整理（実装済み）**: 正式ID、固有Factory UUID、ダミーData Source非公開、物理Picker、署名検証
 3. **Phase 2**: Driver→App ring、AUHAL physical render、再接続、underrun処理
-4. **Phase 3**: physical mic capture、mix、App→Driver ring、tapによるconference除外
-5. **Phase 4**: ASRC/drift、gain/mute/meter、hot-plug/sleep、AEC/feedback safety、長時間安定性
+4. **Phase 3**: physical mic capture、mix、App→Driver ring
+5. **Phase 4**: 選択アプリinclusive tap、ASRC/drift、gain/mute/meter、hot-plug/sleep、AEC/feedback safety、長時間安定性
 6. **Release readiness**: Developer ID署名、pkg、notarization、clean machine互換性試験
 
 ## 12. 公式資料

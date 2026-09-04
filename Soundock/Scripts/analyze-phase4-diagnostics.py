@@ -8,15 +8,16 @@ import math
 import sys
 from pathlib import Path
 
-RINGS = ("system", "mixed", "fanout", "tap")
+RINGS = ("mixed", "tap")
 COUNTERS = ("write_index", "read_index", "underrun", "overrun", "discarded")
 REQUIRED_COLUMNS = {"schema_version", "session_id", "monotonic_ns"} | {
     f"{ring}_{field}"
     for ring in RINGS
     for field in ("valid", "generation", "capacity", "fill") + COUNTERS
 } | {
-    "control_state", "output_state", "input_state", "tap_state",
-    "system_enabled", "microphone_enabled", "conference_tap_enabled",
+    "control_state", "input_state", "tap_state",
+    "selected_app_count", "selected_running_app_count", "microphone_included",
+    "inclusive_tap_enabled",
     "mixed_consumer_active", "reconnect_count", "last_disconnect_reason",
     "silence_started_monotonic_ns", "last_recovery_monotonic_ns",
 }
@@ -52,23 +53,16 @@ def slope_per_second(times, values):
 
 
 def is_active(row, ring):
-    output_state = row.get("output_state", "")
     input_state = row.get("input_state", "")
     tap_state = row.get("tap_state", "")
-    if not output_state and not input_state and not tap_state:
+    if not input_state and not tap_state:
         return True
-    if ring == "system":
-        return output_state == "running" and row.get("system_enabled") == "1"
     if ring == "mixed":
         return (input_state == "running" and row.get("mixed_consumer_active") == "1"
-                and (row.get("system_enabled") == "1" or row.get("microphone_enabled") == "1"))
-    if ring == "fanout":
-        return (output_state == "running" and input_state == "running"
-                and row.get("system_enabled") == "1"
-                and row.get("conference_tap_enabled") != "1")
+                and row.get("microphone_included") == "1")
     return (tap_state == "Running" and input_state == "running"
-            and row.get("conference_tap_enabled") == "1"
-            and row.get("system_enabled") == "1")
+            and row.get("inclusive_tap_enabled") == "1"
+            and row.get("selected_running_app_count") != "0")
 
 
 def should_split(previous, current, ring):
@@ -182,7 +176,7 @@ def summarize_segment(rows, ring, warmup_seconds):
 
 
 def analyze(rows, warmup_seconds=60):
-    result = {"schema_version": 1, "warmup_seconds": warmup_seconds, "rings": {}}
+    result = {"schema_version": 3, "warmup_seconds": warmup_seconds, "rings": {}}
     for ring in RINGS:
         result["rings"][ring] = [
             summary for segment in split_segments(rows, ring)
@@ -208,7 +202,7 @@ def main():
         if missing:
             raise SystemExit("diagnostic CSV is missing columns: " + ", ".join(missing))
         rows = list(reader)
-    if not rows or any(row.get("schema_version") != "1" for row in rows):
+    if not rows or any(row.get("schema_version") != "3" for row in rows):
         raise SystemExit("unsupported or empty diagnostic CSV")
     payload = json.dumps(analyze(rows, args.warmup_seconds), indent=2, sort_keys=True)
     if args.output:

@@ -53,6 +53,9 @@ static void TestAtomicSourceControl(void)
     SoundockMixerControlSetSources(control, false, true);
     configuration = SoundockMixerControlGetConfiguration(control);
     CHECK(!configuration.system_enabled && configuration.microphone_enabled);
+    SoundockMixerControlSetSources(control, true, false);
+    configuration = SoundockMixerControlGetConfiguration(control);
+    CHECK(configuration.system_enabled && !configuration.microphone_enabled);
     SoundockMixerControlSetSources(control, false, false);
     configuration = SoundockMixerControlGetConfiguration(control);
     CHECK(!configuration.system_enabled && !configuration.microphone_enabled);

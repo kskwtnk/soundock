@@ -12,7 +12,6 @@
 		A10000000000000000000003 /* RouterViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* RouterViewModel.swift */; };
 		A10000000000000000000004 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* ContentView.swift */; };
 		A10000000000000000000005 /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2D7477EC157823CF00412279 /* CoreAudio.framework */; };
-		A10000000000000000000006 /* AudioOutputRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* AudioOutputRouter.swift */; };
 		A10000000000000000000007 /* SoundockRingBuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* SoundockRingBuffer.c */; };
 		A10000000000000000000008 /* SoundockAppRingClient.c in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001A /* SoundockAppRingClient.c */; };
 		A10000000000000000000009 /* SoundockRingBuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* SoundockRingBuffer.c */; };
@@ -38,7 +37,6 @@
 		A10000000000000000000013 /* RouterViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouterViewModel.swift; sourceTree = "<group>"; };
 		A10000000000000000000014 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A10000000000000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		A10000000000000000000016 /* AudioOutputRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioOutputRouter.swift; sourceTree = "<group>"; };
 		A10000000000000000000017 /* SoundockApp-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "SoundockApp-Bridging-Header.h"; sourceTree = "<group>"; };
 		A10000000000000000000018 /* SoundockRingBuffer.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SoundockRingBuffer.c; sourceTree = "<group>"; };
 		A10000000000000000000019 /* SoundockRingBuffer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SoundockRingBuffer.h; sourceTree = "<group>"; };
@@ -159,7 +157,6 @@
 				A10000000000000000000012 /* AudioDevice.swift */,
 				A10000000000000000000013 /* RouterViewModel.swift */,
 				A10000000000000000000014 /* ContentView.swift */,
-				A10000000000000000000016 /* AudioOutputRouter.swift */,
 				A10000000000000000000072 /* AudioInputRouter.swift */,
 				A10000000000000000000078 /* SoundockSystemTap.m */,
 				A10000000000000000000079 /* SoundockSystemTap.h */,
@@ -292,7 +289,6 @@
 				A10000000000000000000002 /* AudioDevice.swift in Sources */,
 				A10000000000000000000003 /* RouterViewModel.swift in Sources */,
 				A10000000000000000000004 /* ContentView.swift in Sources */,
-				A10000000000000000000006 /* AudioOutputRouter.swift in Sources */,
 				A1000000000000000000000D /* AudioInputRouter.swift in Sources */,
 				A10000000000000000000007 /* SoundockRingBuffer.c in Sources */,
 				A10000000000000000000008 /* SoundockAppRingClient.c in Sources */,

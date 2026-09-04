@@ -10,11 +10,12 @@ SPEC.loader.exec_module(MODULE)
 
 class Phase4DiagnosticsTests(unittest.TestCase):
     def row(self, second, generation=1, fill=100, write=0, read=0):
-        row = {"schema_version": "1", "session_id": "session", "monotonic_ns": str(second * 1_000_000_000)}
+        row = {"schema_version": "3", "session_id": "session", "monotonic_ns": str(second * 1_000_000_000)}
         row.update({
-            "output_state": "running", "input_state": "running", "tap_state": "Running",
-            "system_enabled": "1", "microphone_enabled": "1",
-            "conference_tap_enabled": "1", "mixed_consumer_active": "1",
+            "input_state": "running", "tap_state": "Running",
+            "selected_app_count": "2", "selected_running_app_count": "2",
+            "microphone_included": "1", "inclusive_tap_enabled": "1",
+            "mixed_consumer_active": "1",
         })
         for ring in MODULE.RINGS:
             row.update({
@@ -42,7 +43,7 @@ class Phase4DiagnosticsTests(unittest.TestCase):
 
     def test_generation_and_gap_split_segments(self):
         rows = [self.row(0), self.row(1), self.row(2, generation=2), self.row(10, generation=2)]
-        segments = MODULE.split_segments(rows, "system")
+        segments = MODULE.split_segments(rows, "mixed")
         self.assertEqual([len(segment) for segment in segments], [2, 1, 1])
 
     def test_inactive_samples_are_not_summarized(self):
@@ -53,17 +54,22 @@ class Phase4DiagnosticsTests(unittest.TestCase):
 
     def test_invalid_snapshot_splits_and_is_not_summarized(self):
         rows = [self.row(0), self.row(1)]
-        rows[0]["system_valid"] = "0"
-        self.assertEqual(MODULE.analyze(rows, 0)["rings"]["system"], [])
+        rows[0]["mixed_valid"] = "0"
+        self.assertEqual(MODULE.analyze(rows, 0)["rings"]["mixed"], [])
 
-    def test_fanout_is_inactive_while_conference_tap_is_enabled(self):
-        rows = [self.row(0), self.row(1)]
-        self.assertEqual(MODULE.analyze(rows, 0)["rings"]["fanout"], [])
+    def test_microphone_only_mode_keeps_mixed_input_active(self):
+        rows = [self.row(0, write=0, read=0), self.row(1, write=48_000, read=48_000)]
+        for row in rows:
+            row["selected_app_count"] = "0"
+            row["selected_running_app_count"] = "0"
+            row["inclusive_tap_enabled"] = "0"
+            row["tap_state"] = "Stopped"
+        self.assertEqual(len(MODULE.analyze(rows, 0)["rings"]["mixed"]), 1)
 
     def test_discard_splits_segment_and_is_removed_from_consumer_rate(self):
         rows = [self.row(0, write=0, read=0), self.row(1, write=48_000, read=48_000)]
-        rows[0]["conference_tap_enabled"] = "0"
-        rows[1]["conference_tap_enabled"] = "0"
+        rows[0]["inclusive_tap_enabled"] = "0"
+        rows[1]["inclusive_tap_enabled"] = "0"
         rows[1]["mixed_read_index"] = "52000"
         rows[1]["mixed_discarded"] = "4000"
         self.assertEqual(MODULE.split_segments(rows, "mixed"), [[rows[0]], [rows[1]]])

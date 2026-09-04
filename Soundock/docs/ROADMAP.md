@@ -1,33 +1,35 @@
 # Phase 2以降のロードマップ
 
-更新日: 2026-09-02
+更新日: 2026-09-04
 
 ## 現在地
 
-Phase 1とPhase 2前整理は完了しています。次の実機確認に合格しました。
+Phase 1とPhase 2前整理は完了しています。現行のSoundock Virtual Deviceは入力専用であり、
+Monitor output機能とoutput streamは公開していません。
 
-- `Soundock Virtual Device`がmacOSの入力・出力に1台として表示される
+仕様変更前に次の実機確認を行いましたが、出力経路の履歴です。
+
+- `Soundock Virtual Device`がmacOSの音声デバイス一覧に1台として表示される
 - サンプル由来の余分な`Data Source Item`が表示されない
 - GUIが`Driver detected`を表示する
 - GUIの物理デバイス候補からVirtual/Aggregate deviceが除外される
 - 選択状態が保存される
 - driverのインストール・アンインストールが正常に完了する
 
-仮想入力は無音です。仮想出力はDriver→共有ring→App→AUHALの経路を実装し、MacBook Air Speakersで
-左右・速度、10分連続再生、ring fill、XRUN、app再起動時のgeneration更新と古い音声の非再生を確認しました。
-Built-in出力、3.5 mm EarPodsへの切替、Studio Display Speakersでの再生は合格です。独立したUSB audio
-deviceの抜き差し、実測latency、Developer ID、Intel/他macOSは未検証です。
+仮想入力は物理マイクの包含をチェックボックスで切り替え、選択アプリinclusive tapの実装を追加済みです（選択アプリ経路の実機検証は未実施）。
+入力専用driverの実機での表示、マイクオン/オフ、0/1/複数選択、未選択音声の非混入、終了・再起動は未検証です。
+Developer ID、Intel/他macOSは未検証です。
 
 ## 依存関係
 
 ```text
-Phase 2: system outputを物理出力へ転送
+仕様変更前のPhase 2: system outputを物理出力へ転送（廃止）
    |
    v
 Phase 3: mic取得・mix・virtual inputへ供給
    |
    v
-Phase 4: drift/SRC・運用耐性・音声安全性
+Phase 4: 選択アプリinclusive tap・drift/SRC・運用耐性・音声安全性
    |
    v
 Release readiness: 署名・pkg・notarization・互換性試験
@@ -35,7 +37,7 @@ Release readiness: 署名・pkg・notarization・互換性試験
 
 各Phaseは、その合格条件と直前Phaseの回帰試験を満たしてから閉じます。
 
-## Phase 2 — システム音声のモニター出力
+## 仕様変更前のPhase 2 — システム音声のモニター出力（廃止）
 
 詳細な実装単位は[PHASE2_PLAN.md](PHASE2_PLAN.md)を正本とします。
 
@@ -55,7 +57,7 @@ Release readiness: 署名・pkg・notarization・互換性試験
 - app停止・再起動、物理出力の抜き差しでcoreaudiodを巻き込まない
 - realtime pathにallocation、lock、ログ、同期IPCがない
 
-Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを実装しません。
+この経路は現行仕様では廃止しています。Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを実装しませんでした。
 
 ## Phase 3 — マイクとシステム音声の仮想入力化（完了）
 
@@ -71,7 +73,7 @@ Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを�
 - App→Driver共有SPSCリングバッファ
 - Driverの`ReadInput`からZoom/Meet等へmixed audioを供給
 - microphone permission導線と拒否・取消時の状態表示
-- macOS 14.2以降でCore Audio tapを使う会議アプリ除外方式の試作と採否判断
+- （旧）macOS 14.2以降でCore Audio tapを使う会議アプリ除外方式の試作。2026-09-04の仕様変更で廃止
 
 合格条件:
 
@@ -86,8 +88,9 @@ Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを�
 
 Phase 3完了時点は機能MVPです。独立クロック間の長時間安定性はPhase 4で扱います。
 
-2026-09-03に主経路の4 source組み合わせ、app再起動、権限取消・復帰、入力機器抜き差し、
-約198秒の双方向録音、およびmacOS 14.2+の会議アプリ除外tapを実機確認し、上記条件を満たしました。
+2026-09-03に実施した旧仕様の4 source組み合わせ、app再起動、権限取消・復帰、入力機器抜き差し、
+約198秒の双方向録音、および会議アプリ除外tapの結果は履歴として保持します。2026-09-04の仕様変更後の
+選択アプリ0/1/複数件、未選択音声の非混入、終了・再起動は未検証です。
 
 ## Phase 4 — 長時間安定性と製品品質
 
@@ -96,13 +99,15 @@ Phase 3完了時点は機能MVPです。独立クロック間の長時間安定�
 
 成果物:
 
-- 物理入力・物理出力・仮想デバイス間の非同期SRC
+- 選択bundle IDを保存し、process objectだけを対象にするinclusive process tap
+- 0件・未起動時のマイクまたは無音経路と、選択解除・終了・再起動時の安全なtap再構成
+- 物理入力・process tap・仮想デバイス間の非同期SRC
 - リング充填量とhost/sample time観測によるクロックドリフト補正
 - buffer size、latency、safety offset変更への追従
-- 入出力デバイスの抜き差し、default変更、Bluetooth route changeへの再接続
+- 入力デバイスの抜き差し、default変更、Bluetooth route changeへの再接続
 - sleep/wake、app crash、driver再接続、OS音声再構成への耐性
-- 音量、mute、meter、monitoring、limiter、fade
-- speaker利用時の警告、feedback検知、エコー防止方針
+- 音量、mute、meter、limiter、fade
+- feedback検知、エコー防止方針
 - XRUN、ring fill、実効sample rate、再接続回数の診断
 - realtime規約とring bufferの自動テスト、長時間soak test
 - Phase 3で実施した3分試験を超える10分以上のsoakとclock drift評価
@@ -116,8 +121,8 @@ Phase 3完了時点は機能MVPです。独立クロック間の長時間安定�
 5. 対応macOSごとの回帰試験結果と既知制約が文書化される
 6. realtime callbackのコードレビューと負荷試験に合格する
 
-初期品質目標は、Built-in/USBでring fillのp95が容量の25〜75%以内、推奨bufferでmonitor経路の
-実測latency 50 ms未満とします。Bluetooth/AirPlayはこのlatency目標の対象外とし、測定値と制約を別に記録します。
+初期品質目標は、Built-in/USBでring fillのp95が容量の25〜75%以内とします。Bluetooth/AirPlayは
+この目標の対象外とし、測定値と制約を別に記録します。
 機器固有条件で目標を変更する場合は、理由と測定結果を残します。
 
 ## Release readiness — 配布可能化

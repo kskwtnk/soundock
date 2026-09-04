@@ -2,6 +2,10 @@
 
 更新日: 2026-09-03
 
+> 注記（2026-09-04）: 7章の会議アプリ除外tap結果は旧仕様の履歴です。現行仕様の合否判定や
+> 実機検証済みの根拠には使用せず、選択アプリinclusive方式はPhase 4手順で再検証します。
+> system output、物理出力、Monitor outputに関する本文の手順・結果も仕様変更前の履歴です。
+
 ## 目的と安全上の前提
 
 Phase 3の主経路で、物理マイクとsystem音が`Soundock Virtual Device`の入力へ届き、
@@ -165,7 +169,7 @@ mono→stereo同値展開、NaN/Inf除去、clamp、64/128/256/512/1024 frameは
 - 録音停止後はconsumer不在となり、mixed fill 16,384へ戻ることを確認
 - 3分はPhase 3の機能・短時間安定性gate。10分以上のsoakとclock drift評価はPhase 4へ移管
 
-## 7. 会議アプリ除外tap（macOS 14.2以降）
+## 7. 会議アプリ除外tap（旧仕様・廃止）
 
 この試験では、会議アプリの相手側音声をvirtual inputへ戻さず、別アプリのsystem音と物理マイクだけを
 共有できることを確認します。実際の通話相手は不要です。会議アプリのspeaker test音など、識別できる音を

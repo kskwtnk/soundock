@@ -1,16 +1,16 @@
 # Soundock MVP
 
-macOSに2入力・2出力、48 kHz、Float32 PCMの`Soundock Virtual Device`を公開する
-AudioServerPlugInと、物理マイク・物理出力を選択して保存するSwiftUIアプリです。
+macOSに2チャンネル入力専用、48 kHz、Float32 PCMの`Soundock Virtual Device`を公開する
+AudioServerPlugInと、物理マイクを選択して保存するSwiftUIアプリです。
 
-これは**Phase 3完了時点の機能MVP**です。Driver `WriteMix`から共有ring、XPC/Mach control helper、
-AppのAUHALを経由して選択物理出力へ転送します。ローカルbuild、host test、MacBook Air Speakersでの
-10分連続再生と再接続を確認済みです。USB等の着脱可能な物理出力、他macOS/Intel、Developer ID配布は
-未検証です。3.5 mm EarPodsへの切替とStudio Display Speakersでの再生は確認済みです。
-App→Driver共有ring、Driver `ReadInput`、48 kHz mono/stereo物理micのAUHAL取得を実装済みです。
-system/micの基本ミックス、NaN/Inf除去、clampを実装し、4つのsource組み合わせをGUIで切替できます。
-仮想入力への実音声供給、権限・切断状態遷移、macOS 14.2+の会議アプリ除外tapを実機確認済みです。
-10分以上の入力soak、独立clock drift補正、他macOS/Intel、Developer ID配布はPhase 4以降の対象です。
+これは**Phase 4の選択アプリ取り込み実装**です。AppのAUHALで物理マイクを取得し、XPC/Mach control
+helperと共有ringを経由して仮想入力へ供給します。物理マイクの包含はチェックボックスで切り替え、
+GUIで選択した0件以上のアプリだけをmacOS 14.2+のinclusive process tapから加えます。未選択アプリ、
+通知音、Meet/Zoom自身の音声など、選択対象外の音声は仮想入力へ渡しません。アプリの終了・再起動や
+PID変更はbundle IDを基準に非realtime側でtapを再構成し、停止・解除時は古い音声を無音化します。
+仮想出力とMonitor output機能は公開せず、macOSの出力先候補にSoundockを表示しません。
+app/driverのDebug build、主要host test、ad-hoc署名検証は確認済みですが、入力専用デバイスの実機表示と
+選択アプリ経路の音声分離は未検証です。他macOS/Intel、Developer ID配布も未検証です。
 
 詳細は[設計書](docs/DESIGN.md)、[実装状況](docs/IMPLEMENTATION_STATUS.md)、
 [ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、
@@ -26,8 +26,22 @@ system/micの基本ミックス、NaN/Inf除去、clampを実装し、4つのsou
   - `Soundock` — SwiftUI GUIアプリ
   - `SoundockDriver` — AudioServerPlugIn `.driver`
 - `SoundockDriver.c` — Apple公式NullAudioサンプルを改名・48 kHz固定化したPhase 1ドライバ
-- `SoundockApp/` — Core Audioデバイス列挙、選択保存、ドライバ状態表示
+- `SoundockApp/` — Core Audio入力デバイス列挙、選択保存、ドライバ状態表示
 - `Scripts/` — ビルドおよび、明示実行専用のインストール補助
+
+## 仮想入力へ取り込む音声
+
+アプリの「Include physical microphone」チェックボックスと「Apps to include in virtual input」で入力ソースを選択します。
+
+- マイクオン・アプリ0件: 物理マイクのみ
+- マイクオフ・アプリ1件以上: 選択アプリの音声のみ
+- マイクオン・アプリ1件以上: 選択アプリの音声 + 物理マイク
+- マイクオフ・アプリ0件: 無音
+
+選択状態はbundle ID、マイクの包含状態はUserDefaultsへ保存されます。選択アプリが終了している間は、
+マイクが有効ならマイクのみへ安全に切り替え、無効なら無音を維持します。
+再起動後にそのbundle IDのprocess tapを再構成します。process tapはmacOS 14.2以降で利用でき、
+それ以前のmacOSでは選択アプリ音声を取得せず、マイクのチェック状態に従ってマイクまたは無音を維持します。
 
 Appleサンプル由来コードのライセンスは`LICENSE.txt`を参照してください。
 
@@ -81,12 +95,12 @@ sudo ./Scripts/install-driver.sh --apply \
 `sudo killall coreaudiod`で再読込できる場合がありますが、
 実行中の音声アプリを中断するため、このリポジトリでは自動実行しません。
 
-再起動後にAudio MIDI設定またはサウンド設定で`Soundock Virtual Device`を確認し、
+再起動後にAudio MIDI設定またはサウンド設定の入力デバイス一覧で`Soundock Virtual Device`を確認し、
 GUIアプリを起動して`Driver detected`になることを確認します。
 
 識別子はアプリ`com.kskwtnk.soundock`、ドライバ`com.kskwtnk.soundock.driver`、
 仮想デバイスUID`com.kskwtnk.soundock.device`です。GUIの通常PickerはVirtualおよび
-Aggregate transportを除外し、物理・Bluetooth・AirPlay等の実出力候補だけを表示します。
+Aggregate transportを除外し、物理・Bluetooth・AirPlay等の実入力候補だけを表示します。
 
 ### アンインストール
 

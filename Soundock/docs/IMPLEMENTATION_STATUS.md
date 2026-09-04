@@ -1,6 +1,15 @@
 # 実装状況
 
-## Phase 1 — 完了
+## 現行仕様（2026-09-04）
+
+- `Soundock Virtual Device`は2チャンネルのinput streamだけを公開し、output streamを公開しない
+- Monitor output、物理出力の選択・AUHAL再生経路、system/fan-outの現行UI表示を削除
+- 物理micの包含をチェックボックスで切り替え、選択したbundle IDのinclusive process tap音声だけをmixed inputへ加える
+- Phase 3のcontrol protocol version 2、generation、SPSC ring、zero-fill、停止順序は維持
+- 入力専用driverの実機での出力先一覧からの消失、マイクオン/オフ、選択アプリ0/1/複数件、未選択音声の非混入、
+  アプリ終了・再起動は未検証
+
+## Phase 1 — 完了（仕様変更前の履歴）
 
 - SwiftUIアプリとAudioServerPlugInを別ターゲットとして同一Xcodeプロジェクトに収録
 - Core Audio HALから入力・出力デバイスを列挙
@@ -14,7 +23,7 @@
 ad-hoc署名、HALへのインストール、Audio MIDI設定とサウンド設定への表示、GUI検出、
 選択保存、アンインストール後の消失を確認しました。
 
-## Phase 2前整理 — 完了
+## Phase 2前整理 — 完了（仕様変更前の履歴）
 
 - bundle IDとUIDを`com.kskwtnk.soundock`名前空間へ統一
 - CFPlugIn Factory UUIDをSoundock固有値へ変更（AudioServerPlugIn type UUIDはApple定義値を維持）
@@ -34,7 +43,7 @@ BlackHole等のVirtual deviceやAggregate deviceが出ないこと、driver検�
 
 インストール操作は引き続き自動化せず、ユーザーが明示的に実行します。
 
-## Phase 2 — Built-in出力のMVP実機検証完了
+## 仕様変更前のPhase 2 — Built-in出力のMVP実機検証完了（履歴）
 
 - Driver→App共有リングバッファの固定幅C ABIと純C SPSC操作を実装
 - producer/consumer indexを128 byte境界で分離し、C11 atomicのrelease/acquireで公開
@@ -89,6 +98,9 @@ coreaudiod、system LaunchDaemon、共有mapping、実音声を含むBuilt-in出
 Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](ROADMAP.md)を参照してください。
 
 ## Phase 3 — 完了
+
+以下のPhase 3記録は仕様変更前の実装・検証履歴です。system/micの個別toggle、mute、会議アプリ除外tapの
+記述は現行UI・入力経路の合否判定には使用しません。現行仕様は末尾のPhase 4記録を正とします。
 
 詳細な実装順、非対象範囲、合格条件は[Phase 3実装計画](PHASE3_PLAN.md)に固定しました。
 Phase 2の主要経路と着手ゲートは確認済みです。共有ring ABI、generation切替、callback停止順序を
@@ -147,24 +159,16 @@ QuickTimeを開いたままappを終了するとvirtual inputが無音になり�
 system音のfan-outは物理出力callbackが動作している間だけ供給されます。独立クロック間の長時間drift補正は
 Phase 4の対象です。
 
-- macOS 14.2+では、選択した実行中の会議アプリとSoundock自身を除外するプロセス除外型のCore Audio tapを
-  private aggregate deviceへ接続し、専用SPSC ringからsystem sourceへ供給する試作経路を実装
-- tap callbackは事前確保bufferとatomic gateだけを使い、停止時はcallbackを閉じてdrainした後に
-  aggregate deviceとprocess tapを破棄する。会議アプリ本体の終了・再起動時は非realtime側で再構成する
-- app/driverのDebug build、ad-hoc署名、tap専用ringのbacklog/wrap/reset host testは成功済み
-- 実機でSystem Audio Recording権限の許可、取消、再許可を確認。別アプリのsystem音と物理micは
-  virtual inputへ届き、選択した会議アプリの音声だけが除外されることを録音で確認
-- tapは録音中にoverrunが増え続けず、明白な周期noise、停止、crash、再帰loopなし。会議アプリの
-  終了・再起動後も安全に再構成し、権限取消時もcoreaudiodや録音アプリを巻き込まないことを確認
-- 開始後に別bundle IDのhelperがHALへ接続する場合の自動追従、tap経路の遅延測定、10分以上のsoakは未実装・未検証
+- Phase 3時点の会議アプリ除外tap試作は、2026-09-04の仕様変更で廃止。以下の実機結果は履歴であり、
+  現行の選択アプリinclusive方式へ適用しない
 
-## Phase 4 — 計測契約を固定、製品機能は未実装
+## Phase 4 — 選択アプリ入力と計測契約を実装、実機分離は未検証
 
 [Phase 4実装計画](PHASE4_PLAN.md)と[Phase 4計測・実機検証手順](PHASE4_VALIDATION.md)を追加し、
 Phase 3 ABI・generation・停止順序・realtime規約を維持したまま、計測、drift判断、補正、再接続、
 音声品質、長時間試験へ進む依存順を固定しました。
 
-Phase 4.2の診断基盤として、input/output/tap callbackが固定回数のlock-free atomic操作だけで
+Phase 4.2の診断基盤として、input/tap callbackが固定回数のlock-free atomic操作だけで
 host/sample time、frame数、callback回数を更新し、非realtime側の1秒timerが既存ring統計、
 device timing、engine状態とともにCSVへ保存する実装を追加しました。診断はユーザーが明示的に
 開始した場合だけ動作し、音声sampleを保存しません。CSVからgeneration別のfill傾向、実効frame rate、
@@ -172,7 +176,17 @@ ppm、予測XRUN時点を再計算する標準ライブラリだけの解析ス�
 画面表示用に取得したring snapshotをCSVでも再利用し、診断ON時にcallback gateとの競合を増やさない構成です。
 snapshotのvalidity、source有効状態、mixed consumer動作、再接続回数、切断理由、無音化・復帰時刻も記録します。
 
+現行入力仕様として、マイクの包含をチェックボックスで切り替え、UserDefaultsへ保存した複数の選択bundle IDを
+`initStereoMixdownOfProcesses:`のinclusive process tapへ非realtime側で解決して渡します。0件または
+選択アプリ未起動時はtapを作らず、マイクのチェック状態に応じてマイクまたは無音とします。選択解除・終了・
+再起動時はtap停止、callback drain、ring generation更新後に再構成します。全system音の取得やRT内アプリ判定は
+実装していません。
+
+host testとapp/driver Debug build、ad-hoc署名検証は成功しています。選択アプリ0/1/複数件の音声分離、
+未選択音声の非混入、System Audio Recording権限を含む現行tap経路と、output stream非公開の実機検証は未実施です。
+
 realtime observerと解析器のホストテスト、Soundock app targetのDebug buildは成功しています。
+以下の実機CSV記録はoutput streamとMonitor outputが存在した仕様変更前のbuildによる参考履歴です。
 2026-09-04にBuilt-in microphone/speakersで約17秒の診断CSVを実機生成し、48 kHz / 512-frameの
 device timing、input/output callback counter、timestamp validityが保存されることを確認しました。
 virtual input consumer不在は`mixed_consumer_active=0`として通常稼働区間から除外され、満杯のmixed ringと
@@ -197,6 +211,6 @@ ASRCを実装せず、本人利用で再現した場合に補正を検討しま�
 引き続き未実装:
 
 - 非同期サンプルレート変換とクロックドリフト制御
-- 音量、ミュート、メーター、モニタリング、再接続、抜き差し、スリープ復帰
+- 音量、ミュート、メーター、再接続、抜き差し、スリープ復帰
 - AEC/feedback安全策、遅延・XRUN・長時間ドリフトの自動テスト
 - reconnect診断の実機状態遷移と復帰時間の検証

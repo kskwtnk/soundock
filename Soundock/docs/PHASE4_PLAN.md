@@ -4,7 +4,7 @@
 
 ## 目的
 
-Phase 3で固定した双方向音声経路を維持しながら、まず開発者本人が日常の会議で使い始められる
+Phase 3で固定した制御・リング基盤を維持しながら、入力専用デバイスでまず開発者本人が日常の会議で使い始められる
 品質へ進めます。その後、社内の少人数へ共有し、利用実績と問題報告を蓄積してからOSS公開を
 判断します。正式な商用リリースを前提とした全環境・長時間の網羅検証は、個人利用開始を妨げる
 必須条件にしません。
@@ -13,11 +13,21 @@ Phase 3で固定した双方向音声経路を維持しながら、まず開発�
 結果から選びます。通常利用で再現しないリスクに対する機能を先回りで実装せず、問題が観測された
 経路だけを修正します。
 
+## 現行の入力仕様（2026-09-04変更）
+
+Phase 3で試作した会議アプリ除外方式は廃止し、後方互換性を持たせず選択アプリ方式へ切り替えます。
+物理マイクはチェックボックスで入力への包含を切り替え、取り込むアプリは0件以上をbundle IDで保存します。macOS 14.2以降では
+選択中のprocess objectだけを`initStereoMixdownOfProcesses:`へ渡すinclusive process tapを使います。
+全system音をtapで取得してRT内に判定する方式は採用しません。選択アプリが0件または未起動の場合は
+tapを停止し、マイクのチェック状態に応じてマイクまたは無音とします。選択解除・終了・再起動ではtap ringを
+無効化して古い音声を再生しません。マイクのチェック解除時はatomic mixer controlで次のcallbackからマイクを無音化します。
+Soundock Virtual Deviceはinput streamだけを公開し、仮想出力とMonitor output経路は持ちません。
+
 ## 想定する公開段階
 
 ### A. 本人利用（最優先）
 
-- Built-inまたは普段使う1構成で、system音とmicを同時に10分以上使用できる
+- Built-inまたは普段使う1構成で、選択アプリ音声とmicを同時に10分以上virtual inputへ供給できる
 - 停止・crash・明白な音切れ・feedback・再帰loopがない
 - 診断CSVを必要時だけ取得でき、問題発生時に状態を持ち帰れる
 - app再起動または機器の再選択で安全に復帰できる
@@ -49,7 +59,8 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 - mappingはcallbackを閉じ、active callbackをdrainし、公開参照を外してからunmapする
 - Driver `ReadInput`の先行zero-fillと、切断・不一致時の安全な無音化を維持する
 - callbackではallocation、lock、ログ、同期IPC、HAL操作、converter生成破棄を行わない
-- Phase 3の4 source組み合わせ、権限取消・復帰、会議アプリ除外tapを回帰対象とする
+- Phase 3のmic経路、権限取消・復帰、generation、停止順序、zero-fillを回帰対象とする
+- 選択アプリ0/1/複数件、選択解除、選択アプリの起動・終了・再起動を回帰対象とする
 - ASanはmacOS 26.6.2 / Xcode 26.1.1でmain到達前に停止するため、利用可能な合格証跡に含めない
 
 ## 依存順
@@ -75,8 +86,8 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 
 - [Phase 4検証手順](PHASE4_VALIDATION.md)に前提、操作、観測項目、合否、記録形式を固定する
 - ringごとにgeneration、fill、write/read index、underrun、overrun、discardedを1秒間隔で記録する
-- engine/tap状態、選択device UID、nominal sample rate、buffer size、latency、safety offsetも同じ時系列へ載せる
-- input/output/tap callbackのhost time、sample time、frame数、callback回数をatomic snapshotとして観測する
+- input engine/tap状態、選択device UID、nominal sample rate、buffer size、latency、safety offsetも同じ時系列へ載せる
+- input/tap callbackのhost time、sample time、frame数、callback回数をatomic snapshotとして観測する
 - generation変更とcounter resetをdriftとして誤集計しない規則を固定する
 - 10分試験は計測出力を保存・解析できる4.2完了後にだけ実施する
 
@@ -93,7 +104,7 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 - fillのmin/max/平均/p95、counter差分、write/read実効frame rate、線形傾向、rate差のppm、
   現在の傾きが続いた場合の予測XRUN時点をsession/generation単位で集計する
 - reconnect回数と無音化から復帰までの時間を記録する
-- tap経路は主経路と別ringとして識別する
+- 選択アプリinclusive tap経路とmixed input経路を別ringとして識別する
 
 合格条件:
 
@@ -113,25 +124,53 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 - Built-in構成の10分収集は確認済み
 - 診断ON/OFF比較、reconnect回数・理由・復帰時間は未検証
 
+### 4.2a 選択アプリinclusive入力
+
+- GUIのチェックボックスで0件以上のbundle IDを選択し、選択状態をUserDefaultsへ保存する
+- マイクオン/オフとアプリ0/1/複数件の組み合わせだけをmixed ringへ供給する
+- 未選択アプリ、通知音、Meet/Zoom自身の音声が入力へ混ざらない構成をprocess tapで作る
+- process tapの開始・停止・再構成、process object解決、HAL操作は非realtime側だけで行う
+- 選択アプリのPID変更、終了、再起動をbundle IDから検知し、安全にtapを再構成する
+
+合格条件:
+
+1. inclusive tapへ選択bundle IDに対応するprocess objectだけが渡され、global/exclusion tapを使わない
+2. 0件でもエラーにならず、マイクオンなら物理マイクが継続し、オフなら無音になる
+3. 選択解除・終了時にtap ringの古い音声がmixed ringへ再生されない
+4. callbackにallocation、lock、ログ、同期IPC、HAL操作、converter生成破棄がない
+
+実装状況（2026-09-04）:
+
+- C tap層を複数bundle IDの`initStereoMixdownOfProcesses:`へ変更
+- UIを単一の会議アプリ除外pickerから複数チェックボックスへ変更
+- bundle IDを保存し、起動・終了・再起動によるPID変化を1秒timerで非RT再構成
+- 0件・未起動時はtapを作らず、マイクのチェック状態に応じてマイクまたは無音で入力を継続
+- tap停止後にring generationを更新し、古い音声を破棄
+- app/driverのDebug build、主要host test、ad-hoc署名検証は成功。選択アプリを含むSystem Audio
+  Recording権限・実機音声分離は未検証
+
 ### 4.3 本人利用開始前の10分確認
 
-- 普段使うBuilt-in入出力構成でsystem音とmicを同時に10分以上使用する
-- 主経路のsystem、mic、mixed ringについてfill傾向とproducer/consumer実効rate差を測る
+- 普段使うBuilt-in入力構成で、選択アプリ音声（必要な場合）とmicを同時に10分以上使用する
+- mixed ringとtap ringについてfill傾向とproducer/consumer実効rate差を測る
 - 固定4096-frameへのbacklog trimとconsumer不在時のdiscardを通常稼働中のclock差から分離する
 - 停止・crash、明白な音切れ、feedback、再帰loopがないことを確認する
-- tap、USB、latencyは本人がその構成を使う直前、または問題調査で必要になった時に測る
+- 選択アプリtap、USB、latencyは本人がその構成を使う直前、または問題調査で必要になった時に測る
 
 判定は「音が途切れなかった」だけで行いません。fillの傾き、XRUN、discarded、実効rate差を残し、
 短時間の揺れと継続的な発散を区別します。10分で明確な発散がなく本人利用にも問題がなければ、
 補正を先送りして利用を開始します。補正不要とは断定しません。
 
-実測結果（2026-09-04）:
+仕様変更前の実測結果（2026-09-04、除外tap方式）:
+
+以下は廃止した除外方式の結果であり、現行の選択アプリinclusive方式の実機検証結果ではありません。
+現行方式では同じ10分試験を再実施する必要があります。
 
 - Built-in mic/speakers、48 kHz、512 frames、system/mic ON、generation 14固定
 - CSV全体706.8秒、標準60秒warm-up後646.3秒（約10分46秒）、5秒超のsample欠落なし
 - system fill 2,560〜3,584 frames、傾向+40.4 frames/min、producer/consumer差+16.5 ppm
 - mixed fill 1,024〜2,048 frames、傾向-40.2 frames/min、producer/consumer差-16.5 ppm
-- warm-up後のsystem/mixed/fan-outでunderrun、overrun、discardedの区間内増分0
+- warm-up後のmixed/tap ringでunderrun、overrun、discardedの区間内増分0
 - Soundock、QuickTime、controlの停止・crashなし
 - 12分20秒の録音を聴感確認し、明白な音切れ、feedback、再帰loopなし
 
@@ -164,7 +203,7 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 - 必要になったsystem/mic gain、mute、meter、短いfade、limiterを追加する
 - control値はatomic snapshotでcallbackへ渡し、急変をsample単位またはblock内で平滑化する
 - meterはcallback側でboundedな数値集計だけを行い、表示更新は非RT側で行う
-- mic monitoringは既定OFFを維持する
+- 仮想出力とmic monitoringは今回の構成に含めない
 - 利用実績のないBluetooth/AirPlay、任意sample rate、2ch超micは先取りしない
 
 ### 4.7 OSS公開準備
@@ -177,7 +216,7 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 
 ## 今必要な作業
 
-- 普段使うBuilt-in構成でsystem音とmicを同時に10分確認する
+- 普段使うBuilt-in構成で、マイクオン/オフと選択アプリ音声（またはアプリ0件のマイク/無音）を10分確認する
 - 収集中のfill、XRUN、discarded、実効rate差を解析する
 - 結果と既知の制約を記録し、本人利用を開始する
 - 本人利用で再現した重大問題だけを優先して修正する
@@ -186,7 +225,7 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 
 - ASRC/drift補正（10分または実利用で継続的な発散を確認した場合だけ）
 - USB、Bluetooth/AirPlay、任意sample rate、2ch超mic
-- sleep/wake、default route変更、tap helper process追従
+- sleep/wake、default route変更、未選択helper process追従
 - gain/meter/fade/limiterのうち本人利用で困っていない操作
 - AEC、feedback detector、8時間soak
 

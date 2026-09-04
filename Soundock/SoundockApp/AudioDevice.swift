@@ -6,10 +6,8 @@ struct AudioDevice: Identifiable, Hashable {
     let uid: String
     let name: String
     let inputChannels: Int
-    let outputChannels: Int
 
     var inputLabel: String { "\(name) — \(inputChannels) ch" }
-    var outputLabel: String { "\(name) — \(outputChannels) ch" }
 }
 
 struct AudioDeviceTiming {
@@ -72,17 +70,6 @@ struct AudioDeviceService {
         )
     }
 
-    func supportsMVPOutput(_ device: AudioDevice) throws -> Bool {
-        // AUHAL accepts the app's stereo client format and maps it to the first
-        // two channels of a wider physical output device by default.
-        guard device.outputChannels >= 2 else { return false }
-        guard let id = try deviceID(forUID: device.uid) else { return false }
-        if abs(try nominalSampleRate(for: id) - 48_000.0) < 0.5 {
-            return true
-        }
-        return try canSetNominalSampleRate(48_000.0, for: id)
-    }
-
     func supportsMVPInput(_ device: AudioDevice) throws -> Bool {
         guard device.inputChannels == 1 || device.inputChannels == 2 else { return false }
         guard let id = try deviceID(forUID: device.uid) else { return false }
@@ -110,36 +97,6 @@ struct AudioDeviceService {
                 id, &address, 0, nil, UInt32(MemoryLayout<Double>.size), &sampleRate
             ),
             "Setting microphone nominal sample rate"
-        )
-        return id
-    }
-
-    /// Prepares a selected output on the control thread before AUHAL starts.
-    /// Soundock's MVP stream is fixed at 48 kHz, so a device that supports
-    /// 48 kHz is switched from its current nominal rate when necessary.
-    func prepareMVPOutput(_ device: AudioDevice) throws -> AudioDeviceID? {
-        guard try supportsMVPOutput(device),
-              let id = try deviceID(forUID: device.uid) else { return nil }
-        guard abs(try nominalSampleRate(for: id) - 48_000.0) >= 0.5 else {
-            return id
-        }
-
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyNominalSampleRate,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var sampleRate = 48_000.0
-        try check(
-            AudioObjectSetPropertyData(
-                id,
-                &address,
-                0,
-                nil,
-                UInt32(MemoryLayout<Double>.size),
-                &sampleRate
-            ),
-            "Setting nominal sample rate"
         )
         return id
     }
@@ -175,8 +132,7 @@ struct AudioDeviceService {
                 id: id,
                 uid: uid,
                 name: try stringProperty(id, kAudioObjectPropertyName),
-                inputChannels: try channelCount(id, scope: kAudioObjectPropertyScopeInput),
-                outputChannels: try channelCount(id, scope: kAudioObjectPropertyScopeOutput)
+                inputChannels: try channelCount(id, scope: kAudioObjectPropertyScopeInput)
             )
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
