@@ -21,15 +21,9 @@ final class RouterViewModel: ObservableObject {
     }
 
     @Published private(set) var inputDevices: [AudioDevice] = []
-    @Published private(set) var outputDevices: [AudioDevice] = []
     @Published private(set) var driverInstalled = false
-    @Published private(set) var outputRouterState: AudioOutputRouterState = .stopped
     @Published private(set) var inputRouterState: AudioInputRouterState = .stopped
     @Published private(set) var microphonePermissionState: MicrophonePermissionState = .notDetermined
-    @Published private(set) var outputUnderrunFrames: UInt64 = 0
-    @Published private(set) var outputOverrunFrames: UInt64 = 0
-    @Published private(set) var outputRingFillFrames: UInt64 = 0
-    @Published private(set) var outputRingGeneration: UInt64 = 0
     @Published private(set) var mixedUnderrunFrames: UInt64 = 0
     @Published private(set) var mixedOverrunFrames: UInt64 = 0
     @Published private(set) var mixedRingFillFrames: UInt64 = 0
@@ -37,9 +31,6 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var mixedWriteFrameIndex: UInt64 = 0
     @Published private(set) var mixedReadFrameIndex: UInt64 = 0
     @Published private(set) var mixedDiscardedFrames: UInt64 = 0
-    @Published private(set) var systemFanoutUnderrunFrames: UInt64 = 0
-    @Published private(set) var systemFanoutOverrunFrames: UInt64 = 0
-    @Published private(set) var systemFanoutFillFrames: UInt64 = 0
     @Published private(set) var availableApps: [CapturableApp] = []
     @Published private(set) var tapStateText = "Stopped"
     @Published private(set) var tapRingFillFrames: UInt64 = 0
@@ -55,36 +46,36 @@ final class RouterViewModel: ObservableObject {
             if !isRefreshingDevices { configureInputRouter() }
         }
     }
-    @Published var selectedOutputUID: String {
-        didSet {
-            defaults.set(selectedOutputUID, forKey: Keys.outputUID)
-            if !isRefreshingDevices { configureOutputRouter() }
-        }
-    }
     @Published var selectedAppBundleIDs: Set<String> {
         didSet {
             defaults.set(selectedAppBundleIDs.sorted(), forKey: Keys.selectedAppBundleIDs)
             configureInputRouter(force: true)
         }
     }
+    @Published var microphoneEnabled: Bool {
+        didSet {
+            defaults.set(microphoneEnabled, forKey: Keys.microphoneEnabled)
+            updateMixerSources(
+                systemEnabled: activeInclusiveTap,
+                microphoneEnabled: microphoneEnabled
+            )
+        }
+    }
 
     private enum Keys {
         static let inputUID = "selectedPhysicalInputUID"
-        static let outputUID = "selectedPhysicalOutputUID"
         static let selectedAppBundleIDs = "selectedAppBundleIDs"
+        static let microphoneEnabled = "microphoneEnabled"
     }
 
     private let defaults: UserDefaults
     private let service = AudioDeviceService()
-    private let outputRouter = AudioOutputRouter()
     private let inputRouter = AudioInputRouter()
     private let ringClient: OpaquePointer?
     private let tapRing: OpaquePointer?
     private let systemTap: OpaquePointer?
     private let diagnosticsRecorder = SoundockDiagnosticsRecorder()
     private var deviceListListener: AudioObjectPropertyListenerBlock?
-    private var outputPropertyListener: AudioObjectPropertyListenerBlock?
-    private var monitoredOutputDeviceID = AudioDeviceID(kAudioObjectUnknown)
     private var inputPropertyListener: AudioObjectPropertyListenerBlock?
     private var monitoredInputDeviceID = AudioDeviceID(kAudioObjectUnknown)
     private var microphonePermissionRequestInFlight = false
@@ -92,7 +83,6 @@ final class RouterViewModel: ObservableObject {
     private var isRefreshingDevices = false
     private var runningProcessIDsByBundleID: [String: Set<pid_t>] = [:]
     private var activeInputUID = ""
-    private var activeOutputUID = ""
     private var activeSelectedAppBundleIDs = Set<String>()
     private var activeSelectedProcessIDs = Set<pid_t>()
     private var activeInclusiveTap = false
@@ -112,12 +102,12 @@ final class RouterViewModel: ObservableObject {
         tapRing = createdTapRing
         systemTap = SoundockSystemTapCreate(createdTapRing, 4096)
         selectedInputUID = defaults.string(forKey: Keys.inputUID) ?? ""
-        selectedOutputUID = defaults.string(forKey: Keys.outputUID) ?? ""
         selectedAppBundleIDs = Set(
             (defaults.array(forKey: Keys.selectedAppBundleIDs) as? [String] ?? [])
                 .filter { !$0.isEmpty }
         )
-        updateMixerSources(systemEnabled: false)
+        microphoneEnabled = defaults.object(forKey: Keys.microphoneEnabled) as? Bool ?? true
+        updateMixerSources(systemEnabled: false, microphoneEnabled: microphoneEnabled)
         if let ringClient {
             _ = SoundockAppRingClientStart(ringClient)
         }
@@ -155,34 +145,6 @@ final class RouterViewModel: ObservableObject {
                 )
             }
         }
-        if let outputPropertyListener,
-           monitoredOutputDeviceID != AudioDeviceID(kAudioObjectUnknown) {
-            var addresses = [
-                AudioObjectPropertyAddress(
-                    mSelector: kAudioDevicePropertyDeviceIsAlive,
-                    mScope: kAudioObjectPropertyScopeGlobal,
-                    mElement: kAudioObjectPropertyElementMain
-                ),
-                AudioObjectPropertyAddress(
-                    mSelector: kAudioDevicePropertyNominalSampleRate,
-                    mScope: kAudioObjectPropertyScopeGlobal,
-                    mElement: kAudioObjectPropertyElementMain
-                ),
-                AudioObjectPropertyAddress(
-                    mSelector: kAudioDevicePropertyStreamConfiguration,
-                    mScope: kAudioObjectPropertyScopeOutput,
-                    mElement: kAudioObjectPropertyElementMain
-                )
-            ]
-            for index in addresses.indices {
-                AudioObjectRemovePropertyListenerBlock(
-                    monitoredOutputDeviceID,
-                    &addresses[index],
-                    .main,
-                    outputPropertyListener
-                )
-            }
-        }
         if let deviceListListener {
             var address = AudioObjectPropertyAddress(
                 mSelector: kAudioHardwarePropertyDevices,
@@ -196,7 +158,6 @@ final class RouterViewModel: ObservableObject {
                 deviceListListener
             )
         }
-        outputRouter.stop()
         inputRouter.stop()
         SoundockSystemTapDestroy(systemTap)
         SoundockTapRingDestroy(tapRing)
@@ -227,26 +188,6 @@ final class RouterViewModel: ObservableObject {
         } else {
             errorMessage = "Registering the audio device listener failed (Core Audio status \(status))."
         }
-    }
-
-    private static var outputPropertyAddresses: [AudioObjectPropertyAddress] {
-        [
-            AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyDeviceIsAlive,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            ),
-            AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyNominalSampleRate,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            ),
-            AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyStreamConfiguration,
-                mScope: kAudioObjectPropertyScopeOutput,
-                mElement: kAudioObjectPropertyElementMain
-            )
-        ]
     }
 
     private static var inputPropertyAddresses: [AudioObjectPropertyAddress] {
@@ -312,78 +253,20 @@ final class RouterViewModel: ObservableObject {
         inputPropertyListener = listener
     }
 
-    private func removeOutputPropertyListener() {
-        guard let outputPropertyListener,
-              monitoredOutputDeviceID != AudioDeviceID(kAudioObjectUnknown) else { return }
-        var addresses = Self.outputPropertyAddresses
-        for index in addresses.indices {
-            AudioObjectRemovePropertyListenerBlock(
-                monitoredOutputDeviceID,
-                &addresses[index],
-                .main,
-                outputPropertyListener
-            )
-        }
-        self.outputPropertyListener = nil
-        monitoredOutputDeviceID = AudioDeviceID(kAudioObjectUnknown)
-    }
-
-    private func installOutputPropertyListener(deviceID: AudioDeviceID) {
-        removeOutputPropertyListener()
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            Task { @MainActor in
-                self?.refresh(forceOutputReconfigure: true)
-            }
-        }
-        var addresses = Self.outputPropertyAddresses
-        var installedCount = 0
-        for index in addresses.indices {
-            let status = AudioObjectAddPropertyListenerBlock(
-                deviceID,
-                &addresses[index],
-                .main,
-                listener
-            )
-            guard status == noErr else {
-                for installedIndex in 0..<installedCount {
-                    AudioObjectRemovePropertyListenerBlock(
-                        deviceID,
-                        &addresses[installedIndex],
-                        .main,
-                        listener
-                    )
-                }
-                return
-            }
-            installedCount += 1
-        }
-        monitoredOutputDeviceID = deviceID
-        outputPropertyListener = listener
-    }
-
-    func refresh(
-        forceInputReconfigure: Bool = false,
-        forceOutputReconfigure: Bool = false
-    ) {
+    func refresh(forceInputReconfigure: Bool = false) {
         do {
             let previousInputs = inputDevices
-            let previousOutputs = outputDevices
             let previousDriverInstalled = driverInstalled
             let previousSelectedProcessIDs = selectedRunningProcessIDs()
             let all = try service.devices()
             refreshAvailableApps()
             let selectedProcessIDsChanged = previousSelectedProcessIDs != selectedRunningProcessIDs()
             inputDevices = all.filter { $0.inputChannels > 0 }
-            outputDevices = all.filter { $0.outputChannels > 0 }
             driverInstalled = service.virtualDeviceIsInstalled()
             errorMessage = nil
             isRefreshingDevices = true
             selectFallbacksIfNeeded()
             isRefreshingDevices = false
-            if forceOutputReconfigure || previousOutputs != outputDevices ||
-                previousDriverInstalled != driverInstalled || activeOutputUID != selectedOutputUID {
-                configureOutputRouter(force: forceOutputReconfigure)
-            }
             if forceInputReconfigure || selectedProcessIDsChanged || previousInputs != inputDevices ||
                 previousDriverInstalled != driverInstalled || activeInputUID != selectedInputUID {
                 configureInputRouter(force: forceInputReconfigure)
@@ -395,30 +278,14 @@ final class RouterViewModel: ObservableObject {
     }
 
     func refreshRouterStatus() {
-        var systemStats = SoundockAppRingStats()
         var mixedStats = SoundockAppRingStats()
-        var fanoutStats = SoundockAppRingStats()
         var tapStats = SoundockAppRingStats()
         let currentPermission = Self.microphonePermission()
         if currentPermission != microphonePermissionState {
             microphonePermissionState = currentPermission
             configureInputRouter()
         }
-        // Preserve a preflight error until the next explicit reconfiguration.
-        // AudioOutputRouter remains stopped when the selected device is rejected
-        // before an AUHAL instance is started.
-        switch outputRouterState {
-        case .unavailable, .failed:
-            break
-        default:
-            outputRouterState = outputRouter.state
-        }
         if let ringClient {
-            systemStats = SoundockAppRingClientGetStats(ringClient)
-            outputUnderrunFrames = systemStats.underrun_frames
-            outputOverrunFrames = systemStats.overrun_frames
-            outputRingFillFrames = systemStats.fill_frames
-            outputRingGeneration = systemStats.generation
             mixedStats = SoundockAppRingClientGetMixedStats(ringClient)
             mixedUnderrunFrames = mixedStats.underrun_frames
             mixedOverrunFrames = mixedStats.overrun_frames
@@ -432,10 +299,6 @@ final class RouterViewModel: ObservableObject {
                 mixedStats.read_frame_index > previousMixedReadIndex
             previousMixedGeneration = mixedStats.generation
             previousMixedReadIndex = mixedStats.read_frame_index
-            fanoutStats = SoundockAppRingClientGetSystemFanoutStats(ringClient)
-            systemFanoutUnderrunFrames = fanoutStats.underrun_frames
-            systemFanoutOverrunFrames = fanoutStats.overrun_frames
-            systemFanoutFillFrames = fanoutStats.fill_frames
             if let tapRing {
                 tapStats = SoundockTapRingGetStats(tapRing)
                 tapRingFillFrames = tapStats.fill_frames
@@ -453,17 +316,10 @@ final class RouterViewModel: ObservableObject {
                 configureInputRouter()
             }
         } else {
-            outputUnderrunFrames = 0
-            outputOverrunFrames = 0
-            outputRingFillFrames = 0
-            outputRingGeneration = 0
             mixedUnderrunFrames = 0
             mixedOverrunFrames = 0
             mixedRingFillFrames = 0
             mixedRingGeneration = 0
-            systemFanoutUnderrunFrames = 0
-            systemFanoutOverrunFrames = 0
-            systemFanoutFillFrames = 0
             controlConnectionState = "Failed"
             mixedConsumerActive = false
             previousMixedGeneration = 0
@@ -486,9 +342,7 @@ final class RouterViewModel: ObservableObject {
         }
         updateDiagnosticsConnectionState()
         appendDiagnosticSample(
-            system: systemStats,
             mixed: mixedStats,
-            fanout: fanoutStats,
             tap: tapStats
         )
     }
@@ -515,35 +369,29 @@ final class RouterViewModel: ObservableObject {
     }
 
     private func appendDiagnosticSample(
-        system: SoundockAppRingStats,
         mixed: SoundockAppRingStats,
-        fanout: SoundockAppRingStats,
         tap: SoundockAppRingStats
     ) {
         guard diagnosticsRecorder.isRecording else { return }
 
-        let outputClock = outputRouter.realtimeSnapshot()
         let inputClock = inputRouter.realtimeSnapshot()
         var tapClockValue = SoundockRealtimeSnapshot()
         let tapClock = SoundockSystemTapGetRealtimeSnapshot(systemTap, &tapClockValue)
             ? tapClockValue : nil
         let inputTiming = diagnosticTiming(uid: selectedInputUID, scope: kAudioObjectPropertyScopeInput)
-        let outputTiming = diagnosticTiming(uid: selectedOutputUID, scope: kAudioObjectPropertyScopeOutput)
 
         var fields = [
-            "2",
+            "3",
             diagnosticsRecorder.sessionID,
             ISO8601DateFormatter().string(from: Date()),
             String(DispatchTime.now().uptimeNanoseconds),
             controlConnectionState,
-            String(describing: outputRouterState),
             String(describing: inputRouterState),
             tapStateText,
             selectedInputUID,
-            selectedOutputUID,
             String(selectedAppBundleIDs.count),
             String(selectedRunningAppCount()),
-            "1",
+            microphoneEnabled ? "1" : "0",
             activeInclusiveTap ? "1" : "0",
             mixedConsumerActive ? "1" : "0",
             String(diagnosticsReconnectCount),
@@ -552,12 +400,8 @@ final class RouterViewModel: ObservableObject {
             String(diagnosticsLastRecoveryNs)
         ]
         fields += timingFields(inputTiming)
-        fields += timingFields(outputTiming)
-        fields += ringFields(system, capacity: 16_384, valid: system.generation != 0)
         fields += ringFields(mixed, capacity: 16_384, valid: mixed.generation != 0)
-        fields += ringFields(fanout, capacity: 16_384, valid: fanout.generation != 0)
         fields += ringFields(tap, capacity: 16_384, valid: tapStateText == "Running")
-        fields += realtimeFields(outputClock)
         fields += realtimeFields(inputClock)
         fields += realtimeFields(tapClock)
 
@@ -615,7 +459,7 @@ final class RouterViewModel: ObservableObject {
         guard diagnosticsRecorder.isRecording else { return }
         let tapHealthy = selectedRunningAppCount() == 0 || activeInclusiveTap
         let healthy = controlConnectionState == "Connected" &&
-            outputRouterState == .running && inputRouterState == .running && tapHealthy
+            inputRouterState == .running && tapHealthy
         let now = DispatchTime.now().uptimeNanoseconds
         if let previous = diagnosticsLastHealthy, previous != healthy {
             if healthy {
@@ -624,12 +468,12 @@ final class RouterViewModel: ObservableObject {
             } else {
                 diagnosticsSilenceStartedNs = now
                 diagnosticsLastDisconnectReason =
-                    "control=\(controlConnectionState);output=\(outputRouterState);input=\(inputRouterState)"
+                    "control=\(controlConnectionState);input=\(inputRouterState)"
             }
         } else if diagnosticsLastHealthy == nil && !healthy {
             diagnosticsSilenceStartedNs = now
             diagnosticsLastDisconnectReason =
-                "control=\(controlConnectionState);output=\(outputRouterState);input=\(inputRouterState)"
+                "control=\(controlConnectionState);input=\(inputRouterState)"
         }
         diagnosticsLastHealthy = healthy
     }
@@ -702,41 +546,6 @@ final class RouterViewModel: ObservableObject {
         selectedAppBundleIDs = updated
     }
 
-    private func configureOutputRouter(force: Bool = false) {
-        if !force, activeOutputUID == selectedOutputUID, outputRouter.state == .running {
-            outputRouterState = .running
-            return
-        }
-        removeOutputPropertyListener()
-        outputRouter.stop()
-        activeOutputUID = ""
-        outputRouterState = .stopped
-
-        guard driverInstalled, !selectedOutputUID.isEmpty, let ringClient else {
-            return
-        }
-        do {
-            guard let device = outputDevices.first(where: { $0.uid == selectedOutputUID }),
-                  let deviceID = try service.prepareMVPOutput(device) else {
-                outputRouterState = .unavailable(
-                    "The selected output must provide at least two channels and support 48 kHz."
-                )
-                return
-            }
-            try outputRouter.start(
-                deviceID: deviceID,
-                reader: SoundockAppRingClientReadFrames,
-                readerContext: UnsafeMutableRawPointer(ringClient)
-            )
-            installOutputPropertyListener(deviceID: deviceID)
-            activeOutputUID = selectedOutputUID
-            outputRouterState = outputRouter.state
-        } catch {
-            outputRouterState = .failed(error.localizedDescription)
-            errorMessage = error.localizedDescription
-        }
-    }
-
     private func configureInputRouter(force: Bool = false) {
         let selectedBundleIDs = selectedAppBundleIDs
         let selectedProcessIDs = selectedRunningProcessIDs()
@@ -753,7 +562,7 @@ final class RouterViewModel: ObservableObject {
         // Disable the optional tap source before stopping the AUHAL. If a
         // final callback is already in flight, it can only contribute the
         // required microphone source during this transition.
-        updateMixerSources(systemEnabled: false)
+        updateMixerSources(systemEnabled: false, microphoneEnabled: false)
         inputRouter.stop()
         SoundockSystemTapStop(systemTap)
         tapStateText = "Stopped"
@@ -832,7 +641,10 @@ final class RouterViewModel: ObservableObject {
                         errorMessage = "Selected-app audio requires macOS 14.2 or later; microphone-only input continues."
                     }
                 }
-                updateMixerSources(systemEnabled: inclusiveTapIsRunning)
+                updateMixerSources(
+                    systemEnabled: inclusiveTapIsRunning,
+                    microphoneEnabled: microphoneEnabled
+                )
                 try inputRouter.start(
                     deviceUID: selectedInputUID,
                     writer: SoundockAppRingClientWriteFrames,
@@ -849,15 +661,18 @@ final class RouterViewModel: ObservableObject {
                 inputRouterState = inputRouter.state
             } catch {
                 SoundockSystemTapStop(systemTap)
-                updateMixerSources(systemEnabled: false)
+                updateMixerSources(systemEnabled: false, microphoneEnabled: false)
                 inputRouterState = inputRouter.state
                 errorMessage = error.localizedDescription
             }
         }
     }
 
-    private func updateMixerSources(systemEnabled: Bool) {
-        inputRouter.setSources(systemEnabled: systemEnabled)
+    private func updateMixerSources(systemEnabled: Bool, microphoneEnabled: Bool) {
+        inputRouter.setSources(
+            systemEnabled: systemEnabled,
+            microphoneEnabled: microphoneEnabled
+        )
     }
 
     @available(macOS 14.2, *)
@@ -894,9 +709,6 @@ final class RouterViewModel: ObservableObject {
     private func selectFallbacksIfNeeded() {
         if !inputDevices.contains(where: { $0.uid == selectedInputUID }) {
             selectedInputUID = inputDevices.first?.uid ?? ""
-        }
-        if !outputDevices.contains(where: { $0.uid == selectedOutputUID }) {
-            selectedOutputUID = outputDevices.first?.uid ?? ""
         }
     }
 }

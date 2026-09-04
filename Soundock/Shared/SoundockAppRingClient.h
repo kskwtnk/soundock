@@ -32,16 +32,16 @@ bool SoundockAppRingClientStart(SoundockAppRingClient *client);
 void SoundockAppRingClientStop(SoundockAppRingClient *client);
 void SoundockAppRingClientDestroy(SoundockAppRingClient *client);
 
-// C-compatible AUHAL source callback. The destination tail is left untouched
-// on underrun; AudioOutputRouter clears its scratch buffer before calling.
+// Retained for the Phase 3 Driver→App ring ABI. The current input-only app
+// does not install a physical-output callback that calls this function.
 uint32_t SoundockAppRingClientReadFrames(
     void *context,
     float *destination,
     uint32_t frame_count
 );
 
-// Reads the App-local fan-out ring used by the mixer. The physical-output
-// callback remains the sole consumer of the Driver→App shared SPSC ring.
+// Retained for the Phase 3 fan-out ABI. The current input-only app supplies
+// the mixer from the selected-process tap ring instead.
 uint32_t SoundockAppRingClientReadSystemForMix(
     void *context,
     float *destination,
