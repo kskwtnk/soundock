@@ -110,9 +110,9 @@ macOS出力をSoundockへ設定し、QuickTimeでSoundock入力を12分20秒録�
 - system/mixed/fan-outのwarm-up後underrun、overrun、discarded区間内増分0
 - sessionとgenerationは全区間で固定され、Soundock、QuickTime、controlの停止・crashなし
 - 試験後、macOS出力をMacBook Air Speakersへ復元し、System Settingsで確認
+- 12分20秒の録音を聴感確認し、明白な音切れ、feedback、再帰loopなし
 
-計測面は本人利用開始条件に合格しました。録音内容の聴感、明白な音切れ、feedback、再帰loopは
-未確認です。±16.5 ppmとsystem/mixedの反対方向のfill傾向はclock差の兆候ですが、単一の10分試験だけで
+本人利用開始条件に合格しました。±16.5 ppmとsystem/mixedの反対方向のfill傾向はclock差の兆候ですが、単一の10分試験だけで
 補正方式を決めず、本人利用での再現を観測します。この結果だけでdrift補正不要とは判断しません。
 
 ## reconnect系の検証単位

@@ -132,9 +132,10 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 - system fill 2,560〜3,584 frames、傾向+40.4 frames/min、producer/consumer差+16.5 ppm
 - mixed fill 1,024〜2,048 frames、傾向-40.2 frames/min、producer/consumer差-16.5 ppm
 - warm-up後のsystem/mixed/fan-outでunderrun、overrun、discardedの区間内増分0
-- Soundock、QuickTime、controlの停止・crashなし。録音の聴感確認は未実施
+- Soundock、QuickTime、controlの停止・crashなし
+- 12分20秒の録音を聴感確認し、明白な音切れ、feedback、再帰loopなし
 
-計測面の本人利用開始ゲートは合格です。±16.5 ppmと反対方向のfill傾向は継続観測対象ですが、
+本人利用開始ゲートは合格です。±16.5 ppmと反対方向のfill傾向は継続観測対象ですが、
 単一の10分試験だけでASRCを実装する決定材料にはしません。本人利用中に同じ傾向、XRUN、音切れが
 再現した場合に4.4へ進みます。
 

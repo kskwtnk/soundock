@@ -190,7 +190,8 @@ CSV全体706.8秒、標準60秒warm-up後646.3秒の連続区間を保存し、5
 system fillは2,560〜3,584 frames、mixed fillは1,024〜2,048 framesで、rate差はそれぞれ+16.5 ppm、
 -16.5 ppmでした。warm-up後のsystem/mixed/fan-outでXRUN/discard区間内増分は0、session/generationは固定され、
 Soundock、QuickTime、controlの停止・crashはありませんでした。計測面の本人利用開始ゲートは合格です。
-録音の聴感確認は未実施です。±16.5 ppmと反対方向のfill傾向は継続観測対象ですが、単一の10分試験だけで
+12分20秒の録音を聴感確認し、明白な音切れ、feedback、再帰loopがないことを確認したため、本人利用開始ゲートは合格です。
+±16.5 ppmと反対方向のfill傾向は継続観測対象ですが、単一の10分試験だけで
 ASRCを実装せず、本人利用で再現した場合に補正を検討します。診断ON/OFF比較、製品品質の再接続は未検証です。
 
 引き続き未実装:
