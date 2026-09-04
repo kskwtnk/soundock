@@ -67,8 +67,8 @@
 - fill傾向、write/read実効rate差、discarded増分を数値として取得できる
 - 明白な周期noise、音切れ、feedback、再帰loopがない
 
-この試験への合格だけでdrift補正不要とは判断しません。8時間への外挿と、可能ならより長い実測を使って
-4.4の補正対象を決めます。
+この試験への合格だけでdrift補正不要とは判断しません。本人利用で同じfill傾向、XRUN、音切れが
+再現するかを観測し、必要になった経路だけを4.4の補正対象にします。
 
 ## 診断収集の短時間smoke結果
 
@@ -95,6 +95,25 @@ system音を連続供給したfan-outのrate、10分以上の欠落なし収集�
 約27秒・54秒の値はcallback量子化と開始・停止境界の影響が大きいため、drift量や補正要否の判定には使用しません。
 上記の短時間値はsmoke確認のため解析器へ`--warmup-seconds 0`を指定して算出しました。10分以上の判定では
 標準の60秒warm-upを適用します。
+
+## 本人利用開始前の10分結果
+
+2026-09-04にBuilt-in microphone/speakers、48 kHz、512 frames、generation 14で実施しました。
+macOS出力をSoundockへ設定し、QuickTimeでSoundock入力を12分20秒録音しました。system/micはON、
+会議アプリ除外tapはOFFです。開始時に10秒の48 kHz stereo既知音源を低音量で再生しました。
+
+- CSV: `soundock-diagnostics-20260904-122725-b869e492.csv`
+- 全体706.8秒、headerを含む669行、668 sample
+- 60秒warm-up後646.3秒、611 sample。sample gapは1.033〜1.125秒で5秒超の欠落なし
+- system fill: min 2,560、max 3,584、p95 3,584、傾向+40.4 frames/min、rate差+16.5 ppm
+- mixed fill: min 1,024、max 2,048、p95 2,048、傾向-40.2 frames/min、rate差-16.5 ppm
+- system/mixed/fan-outのwarm-up後underrun、overrun、discarded区間内増分0
+- sessionとgenerationは全区間で固定され、Soundock、QuickTime、controlの停止・crashなし
+- 試験後、macOS出力をMacBook Air Speakersへ復元し、System Settingsで確認
+
+計測面は本人利用開始条件に合格しました。録音内容の聴感、明白な音切れ、feedback、再帰loopは
+未確認です。±16.5 ppmとsystem/mixedの反対方向のfill傾向はclock差の兆候ですが、単一の10分試験だけで
+補正方式を決めず、本人利用での再現を観測します。この結果だけでdrift補正不要とは判断しません。
 
 ## reconnect系の検証単位
 

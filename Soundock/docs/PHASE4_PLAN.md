@@ -110,7 +110,8 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 - generation/gap/counter resetで区間を分け、warm-up後のfill統計、rate、ppm、予測XRUN時点をJSON集計
 - observerと解析器のhost test、app targetのDebug buildは成功
 - 短時間の実機CSVとconsumer有無の分類は確認済み
-- 10分収集、診断ON/OFF比較、reconnect回数・理由・復帰時間は未検証
+- Built-in構成の10分収集は確認済み
+- 診断ON/OFF比較、reconnect回数・理由・復帰時間は未検証
 
 ### 4.3 本人利用開始前の10分確認
 
@@ -123,6 +124,19 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 判定は「音が途切れなかった」だけで行いません。fillの傾き、XRUN、discarded、実効rate差を残し、
 短時間の揺れと継続的な発散を区別します。10分で明確な発散がなく本人利用にも問題がなければ、
 補正を先送りして利用を開始します。補正不要とは断定しません。
+
+実測結果（2026-09-04）:
+
+- Built-in mic/speakers、48 kHz、512 frames、system/mic ON、generation 14固定
+- CSV全体706.8秒、標準60秒warm-up後646.3秒（約10分46秒）、5秒超のsample欠落なし
+- system fill 2,560〜3,584 frames、傾向+40.4 frames/min、producer/consumer差+16.5 ppm
+- mixed fill 1,024〜2,048 frames、傾向-40.2 frames/min、producer/consumer差-16.5 ppm
+- warm-up後のsystem/mixed/fan-outでunderrun、overrun、discardedの区間内増分0
+- Soundock、QuickTime、controlの停止・crashなし。録音の聴感確認は未実施
+
+計測面の本人利用開始ゲートは合格です。±16.5 ppmと反対方向のfill傾向は継続観測対象ですが、
+単一の10分試験だけでASRCを実装する決定材料にはしません。本人利用中に同じ傾向、XRUN、音切れが
+再現した場合に4.4へ進みます。
 
 ### 4.4 drift補正 / ASRC
 

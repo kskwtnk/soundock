@@ -183,9 +183,15 @@ callback量子化の影響が大きいためdrift判定には使用しません�
 QuickTime録音中に10秒の48 kHz stereo既知音源を再生しました。約54秒の有効区間でmixed fillは
 3,584〜4,096 frames、区間内XRUN/discard増分0、短時間rate差は約-197 ppmでした。これらの短時間値は
 `--warmup-seconds 0`で算出し、drift判断には使用しません。試験後はmacOS出力を
-MacBook Air Speakersへ復元済みです。system音を連続供給したfan-out rate、10分以上の欠落なし収集、
-診断ON/OFF時のXRUN比較は未検証です。したがって、
-10分以上の入力soak、clock drift評価、ASRC、製品品質の再接続を実装・検証済みとは扱いません。
+MacBook Air Speakersへ復元済みです。
+
+同日にBuilt-in microphone/speakers、48 kHz、512 frames、generation 14で本人利用開始前の診断を実施しました。
+CSV全体706.8秒、標準60秒warm-up後646.3秒の連続区間を保存し、5秒超のsample欠落はありませんでした。
+system fillは2,560〜3,584 frames、mixed fillは1,024〜2,048 framesで、rate差はそれぞれ+16.5 ppm、
+-16.5 ppmでした。warm-up後のsystem/mixed/fan-outでXRUN/discard区間内増分は0、session/generationは固定され、
+Soundock、QuickTime、controlの停止・crashはありませんでした。計測面の本人利用開始ゲートは合格です。
+録音の聴感確認は未実施です。±16.5 ppmと反対方向のfill傾向は継続観測対象ですが、単一の10分試験だけで
+ASRCを実装せず、本人利用で再現した場合に補正を検討します。診断ON/OFF比較、製品品質の再接続は未検証です。
 
 引き続き未実装:
 
