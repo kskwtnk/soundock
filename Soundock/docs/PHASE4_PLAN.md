@@ -1,13 +1,47 @@
 # Phase 4 実装計画
 
-更新日: 2026-09-03
+更新日: 2026-09-04
 
 ## 目的
 
-Phase 3で固定した双方向音声経路を維持しながら、独立した物理入力・物理出力・仮想デバイスの
-クロック差を測定し、長時間利用、切断、sleep/wakeでも音声停止や古い音声の再生を起こさない
-製品品質へ進めます。補正方式は先に決めず、ring fill、frame index、XRUN、host/sample timeを
-同じ時系列で測定した結果から選びます。
+Phase 3で固定した双方向音声経路を維持しながら、まず開発者本人が日常の会議で使い始められる
+品質へ進めます。その後、社内の少人数へ共有し、利用実績と問題報告を蓄積してからOSS公開を
+判断します。正式な商用リリースを前提とした全環境・長時間の網羅検証は、個人利用開始を妨げる
+必須条件にしません。
+
+補正方式は先に決めず、ring fill、frame index、XRUN、host/sample timeを同じ時系列で測定した
+結果から選びます。通常利用で再現しないリスクに対する機能を先回りで実装せず、問題が観測された
+経路だけを修正します。
+
+## 想定する公開段階
+
+### A. 本人利用（最優先）
+
+- Built-inまたは普段使う1構成で、system音とmicを同時に10分以上使用できる
+- 停止・crash・明白な音切れ・feedback・再帰loopがない
+- 診断CSVを必要時だけ取得でき、問題発生時に状態を持ち帰れる
+- app再起動または機器の再選択で安全に復帰できる
+
+この条件を満たしたら、未検証項目を明記したうえで日常利用を開始します。8時間試験、USB、
+sleep/wake、全macOS対応は本人利用の開始条件ではありません。
+
+### B. 社内の少人数への共有
+
+- 本人利用で複数回の会議または合計1時間以上の利用実績がある
+- 利用するMac・機器で導入、入力選択、問題時の復旧手順が短く説明されている
+- crash、音声停止、相手へ意図しない音を送る問題が残っていない
+- 診断ファイルの内容と共有時のプライバシー注意が説明されている
+
+人数を限定し、未検証環境では試用版として扱います。全員の機器構成を事前に網羅しません。
+
+### C. OSS公開
+
+- ライセンス、ビルド、手動導入・削除、既知の制約、診断方法が公開可能な状態である
+- 社内試用で見つかった重大問題が解消されている
+- 対応済み環境と未検証環境を区別して記載する
+
+Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS公開の絶対条件ではなく、
+必要性と協力可能な試験環境に応じて個別に進めます。
 
 ## 着手ゲートと固定事項
 
@@ -23,16 +57,17 @@ Phase 3で固定した双方向音声経路を維持しながら、独立した�
 ```text
 4.1 計測契約とsoak手順
   -> 4.2 非RT診断収集
-  -> 4.3 Built-in/USBでdrift実測
-  -> 4.4 必要な経路だけdrift補正/ASRC
-  -> 4.5 reconnect・hot-plug・sleep/wake
-  -> 4.6 gain・mute・meter・fade・limiter
-  -> 4.7 feedback安全策とtap helper追従
-  -> 4.8 8時間soakとPhase 3回帰
+  -> 4.3 普段使うBuilt-in構成で10分確認
+  -> 本人利用を開始
+  -> 4.4 観測された場合だけdrift補正/ASRC
+  -> 4.5 本人利用で必要なreconnectと音声操作
+  -> 社内少人数へ共有
+  -> 4.6 利用報告に基づく品質改善
+  -> 4.7 OSS公開準備
 ```
 
-各単位は前段の観測値または再現手順を入力とします。配布作業と他OS/Intel互換性は音声経路の
-変更へ混ぜず、Release readinessで扱います。
+各単位は前段の観測値または再現手順を入力とします。本人利用開始後も診断可能な状態を維持し、
+実利用で問題が出た場合は再現条件を次の実装単位へ戻します。
 
 ## 実装単位
 
@@ -62,11 +97,11 @@ Phase 3で固定した双方向音声経路を維持しながら、独立した�
 
 合格条件:
 
-1. 10分以上のsampleを欠落時刻込みで保存し、同じ入力から再計算できる
+1. 短時間sampleを欠落時刻込みで保存し、同じ入力から再計算できる。10分保存は4.3で確認する
 2. generation切替を跨いでもindex差分がoverflowせず、sessionが分割される
 3. 収集ON/OFFでhost testと通常callbackのXRUN結果が変わらない
 
-実装状況（2026-09-03）:
+実装状況（2026-09-04）:
 
 - callbackのhost/sample time、frame数、回数をlock-free atomic snapshotへ記録
 - 既存ring統計、device timing、engine状態とともに明示開始時だけ1 HzのCSVへ保存
@@ -74,18 +109,20 @@ Phase 3で固定した双方向音声経路を維持しながら、独立した�
 - UI用ring snapshotを再利用し、診断ONによるcallback gate競合を追加しない
 - generation/gap/counter resetで区間を分け、warm-up後のfill統計、rate、ppm、予測XRUN時点をJSON集計
 - observerと解析器のhost test、app targetのDebug buildは成功
-- 実機CSV、10分収集、診断ON/OFF比較、reconnect回数・理由・復帰時間は未検証
+- 短時間の実機CSVとconsumer有無の分類は確認済み
+- 10分収集、診断ON/OFF比較、reconnect回数・理由・復帰時間は未検証
 
-### 4.3 driftとlatencyの実測
+### 4.3 本人利用開始前の10分確認
 
-- Built-in入出力を必須、独立USB audio deviceを利用可能な場合の必須追加条件とする
-- system、mic、mixed、tapの各ringについてfill傾向とproducer/consumer実効rate差を測る
+- 普段使うBuilt-in入出力構成でsystem音とmicを同時に10分以上使用する
+- 主経路のsystem、mic、mixed ringについてfill傾向とproducer/consumer実効rate差を測る
 - 固定4096-frameへのbacklog trimとconsumer不在時のdiscardを通常稼働中のclock差から分離する
-- tap開始からvirtual input到達までの遅延を識別可能な信号で測る
-- 10分以上の入力soak後、ASRC設計判断に必要なら1時間以上へ延長する
+- 停止・crash、明白な音切れ、feedback、再帰loopがないことを確認する
+- tap、USB、latencyは本人がその構成を使う直前、または問題調査で必要になった時に測る
 
 判定は「音が途切れなかった」だけで行いません。fillの傾き、XRUN、discarded、実効rate差を残し、
-8時間へ外挿した発散量と実測値を分けて記録します。
+短時間の揺れと継続的な発散を区別します。10分で明確な発散がなく本人利用にも問題がなければ、
+補正を先送りして利用を開始します。補正不要とは断定しません。
 
 ### 4.4 drift補正 / ASRC
 
@@ -97,60 +134,55 @@ Phase 3で固定した双方向音声経路を維持しながら、独立した�
 
 方式は4.3の結果を受け、AudioConverterまたは高品質polyphase ASRCから選択します。
 
-### 4.5 reconnect、hot-plug、sleep/wake
+### 4.5 本人利用で必要なreconnectと音声操作
 
 - 切断時の即時無音化と、利用可能になった後の再構成・fade-inを別状態として扱う
 - default route変更で保存済み明示選択を勝手に上書きしない
 - device UID再解決、generation更新、古いring破棄、再試行backoff、再接続回数を検証する
-- Built-inと独立USBの抜き差し、sleep/wake、app/helper再起動を個別に試す
+- まずapp/helper再起動と、本人が普段使う機器の抜き差しを対象にする
+- USB、sleep/wake、default route変更は実際に使う構成または問題報告があった場合に追加する
+- system/mic muteと基本gainを優先し、meter、fade、limiterは操作上必要になった順に追加する
 
-### 4.6 音量と音声品質
+### 4.6 利用報告に基づく品質改善
 
-- system/mic gain、mute、meter、短いfade、limiterを順に追加する
+- 本人・社内試用で再現した問題を、影響と頻度の高い順に修正する
+- 必要になったsystem/mic gain、mute、meter、短いfade、limiterを追加する
 - control値はatomic snapshotでcallbackへ渡し、急変をsample単位またはblock内で平滑化する
 - meterはcallback側でboundedな数値集計だけを行い、表示更新は非RT側で行う
 - mic monitoringは既定OFFを維持する
+- 利用実績のないBluetooth/AirPlay、任意sample rate、2ch超micは先取りしない
 
-### 4.7 feedback安全策とtap helper追従
+### 4.7 OSS公開準備
 
-- speaker利用時の警告を先に提供し、AECだけをエコー防止保証にしない
-- feedback detectorと緊急mic muteは誤検知・復帰条件を測定してから有効化する
-- VoiceProcessingIO/AECは正しいfar-end referenceを与えられる場合だけ評価する
-- 別bundle IDのhelper追従はtapの除外集合再構成として主経路から分離する
-
-### 4.8 完了検証
-
-- Built-inと独立USBで8時間連続試験を行う
-- warm-up後XRUN 0、停止・crashなし、fill p95が容量25〜75%を初期基準とする
-- 推奨bufferでBuilt-in/USB monitor latency 50 ms未満を初期基準とする
-- Phase 3の4 source、権限、generation、会議アプリ除外tapを回帰する
-- realtime callbackのコードレビューと負荷試験を行う
-
-USB機器が用意できない場合、Built-in結果だけでPhase 4完了とはしません。未検証条件として残します。
+- README、導入・削除、既知の制約、診断共有時の注意、ライセンス表示を整える
+- 再現可能なhost testと普段使う構成の実機結果を公開する
+- 未検証のOS、Mac、機器を明示し、対応済みと推定しない
+- feedback対策、AEC、tap helper追従、長時間・他環境試験はissueまたは後続計画として分離できる
+- 8時間soakは常時利用や商用品質を主張する段階で必要性を再評価する
 
 ## 今必要な作業
 
-- 4.1の計測契約と検証手順の固定
-- 4.2の非RT診断収集と解析
-- Built-in/USBでのdrift、fill、XRUN、latency実測
-- 実測で必要性を確認した経路のdrift補正
-- reconnect、hot-plug、sleep/wakeの安全な無音化と復帰
-- gain/mute/fade/limiter、feedback安全策、8時間soak
+- 普段使うBuilt-in構成でsystem音とmicを同時に10分確認する
+- 収集中のfill、XRUN、discarded、実効rate差を解析する
+- 結果と既知の制約を記録し、本人利用を開始する
+- 本人利用で再現した重大問題だけを優先して修正する
 
 ## 後回し可能な作業
 
-- Bluetooth/AirPlay対応可否と制約の確定
-- 任意sample rateと2ch超micのchannel選択
-- tap開始後に増えた別bundle ID helper processの追従
-- AEC採否（far-end referenceを正しく構成できる場合に限る）
+- ASRC/drift補正（10分または実利用で継続的な発散を確認した場合だけ）
+- USB、Bluetooth/AirPlay、任意sample rate、2ch超mic
+- sleep/wake、default route変更、tap helper process追従
+- gain/meter/fade/limiterのうち本人利用で困っていない操作
+- AEC、feedback detector、8時間soak
 
-これらはPhase 4完了条件への影響を測定で明示しますが、Built-in/USBの主経路より先に実装しません。
+これらは未検証または未実装として残しますが、本人利用開始を妨げません。社内共有前には、共有相手が
+実際に使う構成に関係する項目だけを再評価します。
 
 ## 今回の対象外
 
-- Developer ID署名、pkg、notarization、Gatekeeper、clean machine配布試験
-- Intel Macと他macOSの互換性試験
+- 商用配布を前提としたDeveloper ID署名、pkg、notarization、Gatekeeper、clean machine配布試験
+- 利用予定のないIntel Macと他macOSの網羅的な互換性試験
 - Mac App Store向けの別製品構成
 - driver/control protocol/ring ABIの互換性移行
 
-配布と環境互換性はRelease readinessの独立した変更・検証単位です。
+OSS公開時も、これらを完了済みと見せず既知の制約として明記します。
