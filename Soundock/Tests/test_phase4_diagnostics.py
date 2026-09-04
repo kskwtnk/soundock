@@ -10,11 +10,12 @@ SPEC.loader.exec_module(MODULE)
 
 class Phase4DiagnosticsTests(unittest.TestCase):
     def row(self, second, generation=1, fill=100, write=0, read=0):
-        row = {"schema_version": "1", "session_id": "session", "monotonic_ns": str(second * 1_000_000_000)}
+        row = {"schema_version": "2", "session_id": "session", "monotonic_ns": str(second * 1_000_000_000)}
         row.update({
             "output_state": "running", "input_state": "running", "tap_state": "Running",
-            "system_enabled": "1", "microphone_enabled": "1",
-            "conference_tap_enabled": "1", "mixed_consumer_active": "1",
+            "selected_app_count": "2", "selected_running_app_count": "2",
+            "microphone_included": "1", "inclusive_tap_enabled": "1",
+            "mixed_consumer_active": "1",
         })
         for ring in MODULE.RINGS:
             row.update({
@@ -56,14 +57,23 @@ class Phase4DiagnosticsTests(unittest.TestCase):
         rows[0]["system_valid"] = "0"
         self.assertEqual(MODULE.analyze(rows, 0)["rings"]["system"], [])
 
-    def test_fanout_is_inactive_while_conference_tap_is_enabled(self):
+    def test_fanout_is_not_an_input_path(self):
         rows = [self.row(0), self.row(1)]
         self.assertEqual(MODULE.analyze(rows, 0)["rings"]["fanout"], [])
 
+    def test_microphone_only_mode_keeps_mixed_input_active(self):
+        rows = [self.row(0, write=0, read=0), self.row(1, write=48_000, read=48_000)]
+        for row in rows:
+            row["selected_app_count"] = "0"
+            row["selected_running_app_count"] = "0"
+            row["inclusive_tap_enabled"] = "0"
+            row["tap_state"] = "Stopped"
+        self.assertEqual(len(MODULE.analyze(rows, 0)["rings"]["mixed"]), 1)
+
     def test_discard_splits_segment_and_is_removed_from_consumer_rate(self):
         rows = [self.row(0, write=0, read=0), self.row(1, write=48_000, read=48_000)]
-        rows[0]["conference_tap_enabled"] = "0"
-        rows[1]["conference_tap_enabled"] = "0"
+        rows[0]["inclusive_tap_enabled"] = "0"
+        rows[1]["inclusive_tap_enabled"] = "0"
         rows[1]["mixed_read_index"] = "52000"
         rows[1]["mixed_discarded"] = "4000"
         self.assertEqual(MODULE.split_segments(rows, "mixed"), [[rows[0]], [rows[1]]])

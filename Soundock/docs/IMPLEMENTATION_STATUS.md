@@ -90,6 +90,9 @@ Phase 3以降を含む全体の依存順と完了条件は[ロードマップ](R
 
 ## Phase 3 — 完了
 
+以下のPhase 3記録は仕様変更前の実装・検証履歴です。system/micの個別toggle、mute、会議アプリ除外tapの
+記述は現行UI・入力経路の合否判定には使用しません。現行仕様は末尾のPhase 4記録を正とします。
+
 詳細な実装順、非対象範囲、合格条件は[Phase 3実装計画](PHASE3_PLAN.md)に固定しました。
 Phase 2の主要経路と着手ゲートは確認済みです。共有ring ABI、generation切替、callback停止順序を
 Phase 3でも維持する方針を固定しました。
@@ -147,18 +150,10 @@ QuickTimeを開いたままappを終了するとvirtual inputが無音になり�
 system音のfan-outは物理出力callbackが動作している間だけ供給されます。独立クロック間の長時間drift補正は
 Phase 4の対象です。
 
-- macOS 14.2+では、選択した実行中の会議アプリとSoundock自身を除外するプロセス除外型のCore Audio tapを
-  private aggregate deviceへ接続し、専用SPSC ringからsystem sourceへ供給する試作経路を実装
-- tap callbackは事前確保bufferとatomic gateだけを使い、停止時はcallbackを閉じてdrainした後に
-  aggregate deviceとprocess tapを破棄する。会議アプリ本体の終了・再起動時は非realtime側で再構成する
-- app/driverのDebug build、ad-hoc署名、tap専用ringのbacklog/wrap/reset host testは成功済み
-- 実機でSystem Audio Recording権限の許可、取消、再許可を確認。別アプリのsystem音と物理micは
-  virtual inputへ届き、選択した会議アプリの音声だけが除外されることを録音で確認
-- tapは録音中にoverrunが増え続けず、明白な周期noise、停止、crash、再帰loopなし。会議アプリの
-  終了・再起動後も安全に再構成し、権限取消時もcoreaudiodや録音アプリを巻き込まないことを確認
-- 開始後に別bundle IDのhelperがHALへ接続する場合の自動追従、tap経路の遅延測定、10分以上のsoakは未実装・未検証
+- Phase 3時点の会議アプリ除外tap試作は、2026-09-04の仕様変更で廃止。以下の実機結果は履歴であり、
+  現行の選択アプリinclusive方式へ適用しない
 
-## Phase 4 — 計測契約を固定、製品機能は未実装
+## Phase 4 — 選択アプリ入力と計測契約を実装、実機分離は未検証
 
 [Phase 4実装計画](PHASE4_PLAN.md)と[Phase 4計測・実機検証手順](PHASE4_VALIDATION.md)を追加し、
 Phase 3 ABI・generation・停止順序・realtime規約を維持したまま、計測、drift判断、補正、再接続、
@@ -171,6 +166,14 @@ device timing、engine状態とともにCSVへ保存する実装を追加しま�
 ppm、予測XRUN時点を再計算する標準ライブラリだけの解析スクリプトとホストテストも追加しました。
 画面表示用に取得したring snapshotをCSVでも再利用し、診断ON時にcallback gateとの競合を増やさない構成です。
 snapshotのvalidity、source有効状態、mixed consumer動作、再接続回数、切断理由、無音化・復帰時刻も記録します。
+
+現行入力仕様として、物理マイクを常に含め、UserDefaultsへ保存した複数の選択bundle IDを
+`initStereoMixdownOfProcesses:`のinclusive process tapへ非realtime側で解決して渡します。0件または
+選択アプリ未起動時はtapを作らずマイクのみとし、選択解除・終了・再起動時はtap停止、callback drain、
+ring generation更新後に再構成します。全system音の取得やRT内アプリ判定は実装していません。
+
+host testとapp/driver Debug build、ad-hoc署名検証は成功しています。選択アプリ0/1/複数件の音声分離、
+未選択音声の非混入、System Audio Recording権限を含む現行tap経路の実機検証は未実施です。
 
 realtime observerと解析器のホストテスト、Soundock app targetのDebug buildは成功しています。
 2026-09-04にBuilt-in microphone/speakersで約17秒の診断CSVを実機生成し、48 kHz / 512-frameの

@@ -16,7 +16,8 @@ REQUIRED_COLUMNS = {"schema_version", "session_id", "monotonic_ns"} | {
     for field in ("valid", "generation", "capacity", "fill") + COUNTERS
 } | {
     "control_state", "output_state", "input_state", "tap_state",
-    "system_enabled", "microphone_enabled", "conference_tap_enabled",
+    "selected_app_count", "selected_running_app_count", "microphone_included",
+    "inclusive_tap_enabled",
     "mixed_consumer_active", "reconnect_count", "last_disconnect_reason",
     "silence_started_monotonic_ns", "last_recovery_monotonic_ns",
 }
@@ -58,17 +59,15 @@ def is_active(row, ring):
     if not output_state and not input_state and not tap_state:
         return True
     if ring == "system":
-        return output_state == "running" and row.get("system_enabled") == "1"
+        return output_state == "running"
     if ring == "mixed":
         return (input_state == "running" and row.get("mixed_consumer_active") == "1"
-                and (row.get("system_enabled") == "1" or row.get("microphone_enabled") == "1"))
+                and row.get("microphone_included") == "1")
     if ring == "fanout":
-        return (output_state == "running" and input_state == "running"
-                and row.get("system_enabled") == "1"
-                and row.get("conference_tap_enabled") != "1")
+        return False
     return (tap_state == "Running" and input_state == "running"
-            and row.get("conference_tap_enabled") == "1"
-            and row.get("system_enabled") == "1")
+            and row.get("inclusive_tap_enabled") == "1"
+            and row.get("selected_running_app_count") != "0")
 
 
 def should_split(previous, current, ring):
@@ -182,7 +181,7 @@ def summarize_segment(rows, ring, warmup_seconds):
 
 
 def analyze(rows, warmup_seconds=60):
-    result = {"schema_version": 1, "warmup_seconds": warmup_seconds, "rings": {}}
+    result = {"schema_version": 2, "warmup_seconds": warmup_seconds, "rings": {}}
     for ring in RINGS:
         result["rings"][ring] = [
             summary for segment in split_segments(rows, ring)
@@ -208,7 +207,7 @@ def main():
         if missing:
             raise SystemExit("diagnostic CSV is missing columns: " + ", ".join(missing))
         rows = list(reader)
-    if not rows or any(row.get("schema_version") != "1" for row in rows):
+    if not rows or any(row.get("schema_version") != "2" for row in rows):
         raise SystemExit("unsupported or empty diagnostic CSV")
     payload = json.dumps(analyze(rows, args.warmup_seconds), indent=2, sort_keys=True)
     if args.output:

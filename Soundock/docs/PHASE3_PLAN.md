@@ -2,6 +2,9 @@
 
 更新日: 2026-09-02
 
+> 注記（2026-09-04）: 本文書の3.6に記載した会議アプリ除外tap試作は仕様変更により廃止しました。
+> 現行仕様はPhase 4計画に従い、選択bundle IDのinclusive process tapを使用します。
+
 ## 目的
 
 選択した物理マイクを取得し、共有対象のシステム音声と48 kHz / 2 ch / interleaved Float32で
@@ -101,7 +104,7 @@ Phase 2の固定仕様は[Phase 2実装計画](PHASE2_PLAN.md)を参照してく
 - UI更新はatomic snapshotをtimerで読み、callbackからSwiftUI、`os_log`、UserDefaultsへ触れない
 - micのみ、systemのみ、両方、muteの切替を提供する
 
-### 3.6 会議アプリ除外tapの試作
+### 3.6 会議アプリtapの旧試作（廃止）
 
 - macOS 14.2以降だけで`AudioHardwareCreateProcessTap`を使う実験経路を分離する
 - `NSAudioCaptureUsageDescription`とSystem Audio Recording権限の許可、拒否、取消を確認する

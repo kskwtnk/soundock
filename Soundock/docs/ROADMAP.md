@@ -1,6 +1,6 @@
 # Phase 2以降のロードマップ
 
-更新日: 2026-09-02
+更新日: 2026-09-04
 
 ## 現在地
 
@@ -13,7 +13,8 @@ Phase 1とPhase 2前整理は完了しています。次の実機確認に合格
 - 選択状態が保存される
 - driverのインストール・アンインストールが正常に完了する
 
-仮想入力は無音です。仮想出力はDriver→共有ring→App→AUHALの経路を実装し、MacBook Air Speakersで
+仮想入力は物理マイクを常に含み、選択アプリinclusive tapの実装を追加済みです（選択アプリ経路の実機検証は未実施）。
+仮想出力はDriver→共有ring→App→AUHALの経路を実装し、MacBook Air Speakersで
 左右・速度、10分連続再生、ring fill、XRUN、app再起動時のgeneration更新と古い音声の非再生を確認しました。
 Built-in出力、3.5 mm EarPodsへの切替、Studio Display Speakersでの再生は合格です。独立したUSB audio
 deviceの抜き差し、実測latency、Developer ID、Intel/他macOSは未検証です。
@@ -27,7 +28,7 @@ Phase 2: system outputを物理出力へ転送
 Phase 3: mic取得・mix・virtual inputへ供給
    |
    v
-Phase 4: drift/SRC・運用耐性・音声安全性
+Phase 4: 選択アプリinclusive tap・drift/SRC・運用耐性・音声安全性
    |
    v
 Release readiness: 署名・pkg・notarization・互換性試験
@@ -71,7 +72,7 @@ Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを�
 - App→Driver共有SPSCリングバッファ
 - Driverの`ReadInput`からZoom/Meet等へmixed audioを供給
 - microphone permission導線と拒否・取消時の状態表示
-- macOS 14.2以降でCore Audio tapを使う会議アプリ除外方式の試作と採否判断
+- （旧）macOS 14.2以降でCore Audio tapを使う会議アプリ除外方式の試作。2026-09-04の仕様変更で廃止
 
 合格条件:
 
@@ -86,8 +87,9 @@ Phase 2ではmic capture、mix、virtual inputへの音声供給、汎用SRCを�
 
 Phase 3完了時点は機能MVPです。独立クロック間の長時間安定性はPhase 4で扱います。
 
-2026-09-03に主経路の4 source組み合わせ、app再起動、権限取消・復帰、入力機器抜き差し、
-約198秒の双方向録音、およびmacOS 14.2+の会議アプリ除外tapを実機確認し、上記条件を満たしました。
+2026-09-03に実施した旧仕様の4 source組み合わせ、app再起動、権限取消・復帰、入力機器抜き差し、
+約198秒の双方向録音、および会議アプリ除外tapの結果は履歴として保持します。2026-09-04の仕様変更後の
+選択アプリ0/1/複数件、未選択音声の非混入、終了・再起動は未検証です。
 
 ## Phase 4 — 長時間安定性と製品品質
 
@@ -96,6 +98,8 @@ Phase 3完了時点は機能MVPです。独立クロック間の長時間安定�
 
 成果物:
 
+- 選択bundle IDを保存し、process objectだけを対象にするinclusive process tap
+- 0件・未起動時のマイクのみ経路と、選択解除・終了・再起動時の安全なtap再構成
 - 物理入力・物理出力・仮想デバイス間の非同期SRC
 - リング充填量とhost/sample time観測によるクロックドリフト補正
 - buffer size、latency、safety offset変更への追従

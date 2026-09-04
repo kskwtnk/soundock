@@ -86,17 +86,17 @@ void SoundockRealtimeObserverRecord(
         return;
     }
     (void)atomic_fetch_add_explicit(&observer->sequence, 1u, memory_order_seq_cst);
-    atomic_store_explicit(&observer->host_time, host_time, memory_order_relaxed);
+    atomic_store_explicit(&observer->host_time, host_time, memory_order_seq_cst);
     atomic_store_explicit(
-        &observer->sample_time_bits, SoundockDoubleBits(sample_time), memory_order_relaxed);
+        &observer->sample_time_bits, SoundockDoubleBits(sample_time), memory_order_seq_cst);
     atomic_store_explicit(
-        &observer->callback_frames, callback_frames, memory_order_relaxed);
+        &observer->callback_frames, callback_frames, memory_order_seq_cst);
     atomic_store_explicit(
-        &observer->timestamp_flags, timestamp_flags, memory_order_relaxed);
+        &observer->timestamp_flags, timestamp_flags, memory_order_seq_cst);
     (void)atomic_fetch_add_explicit(
-        &observer->callback_count, 1u, memory_order_relaxed);
+        &observer->callback_count, 1u, memory_order_seq_cst);
     (void)atomic_fetch_add_explicit(
-        &observer->frame_count, callback_frames, memory_order_relaxed);
+        &observer->frame_count, callback_frames, memory_order_seq_cst);
     (void)atomic_fetch_add_explicit(&observer->sequence, 1u, memory_order_seq_cst);
 }
 
@@ -119,17 +119,17 @@ bool SoundockRealtimeObserverGetSnapshot(
         }
         SoundockRealtimeSnapshot candidate = {
             .callback_count = atomic_load_explicit(
-                &observer->callback_count, memory_order_relaxed),
+                &observer->callback_count, memory_order_seq_cst),
             .frame_count = atomic_load_explicit(
-                &observer->frame_count, memory_order_relaxed),
+                &observer->frame_count, memory_order_seq_cst),
             .host_time = atomic_load_explicit(
-                &observer->host_time, memory_order_relaxed),
+                &observer->host_time, memory_order_seq_cst),
             .sample_time = SoundockBitsDouble(atomic_load_explicit(
-                &observer->sample_time_bits, memory_order_relaxed)),
+                &observer->sample_time_bits, memory_order_seq_cst)),
             .callback_frames = atomic_load_explicit(
-                &observer->callback_frames, memory_order_relaxed),
+                &observer->callback_frames, memory_order_seq_cst),
             .timestamp_flags = atomic_load_explicit(
-                &observer->timestamp_flags, memory_order_relaxed)
+                &observer->timestamp_flags, memory_order_seq_cst)
         };
         const uint64_t after = atomic_load_explicit(
             &observer->sequence, memory_order_seq_cst);

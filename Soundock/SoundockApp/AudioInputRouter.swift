@@ -99,8 +99,10 @@ final class AudioInputRouter {
             ? snapshot : nil
     }
 
-    func setSources(systemEnabled: Bool, microphoneEnabled: Bool) {
-        SoundockMixerControlSetSources(mixerControl, systemEnabled, microphoneEnabled)
+    func setSources(systemEnabled: Bool) {
+        // Microphone is a required source for every virtual-input mode. Only
+        // the selected-app tap is optional.
+        SoundockMixerControlSetSources(mixerControl, systemEnabled, true)
     }
 
     func start(

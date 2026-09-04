@@ -1,6 +1,6 @@
 # Soundock 実現方式設計書
 
-更新日: 2026-09-01
+更新日: 2026-09-04
 
 ## 1. 結論
 
@@ -11,12 +11,15 @@ provisioning、ユーザー承認が追加で必要になり、今回の純粋�
 
 ```text
 macOS / apps
-    │ system output (48 kHz stereo Float32)
+    │ selected process objects (macOS 14.2+)
+    ▼
+inclusive process tap ── tap ring ──┐
+                                    ├─ mix ── input ring ──▶ SoundockDriver.driver ──▶ Meet / Zoom
+physical microphone ── AUHAL ──────┘
+
+macOS system output (48 kHz stereo Float32)
     ▼
 SoundockDriver.driver  ── output ring ──▶ Router Engine ──▶ physical output
-    ▲                                              ▲
-    │ virtual input                                │ physical microphone
-    └────────────── input ring ◀──── mix / SRC ────┘
                     shared memory
 
 Control plane: GUI / Driver ── XPC/Mach ── system control helper
@@ -31,14 +34,15 @@ Phase 1では`.driver`公開とGUI選択保存までを実装し、リングバ�
 | Core Audio HAL | デバイス列挙、AUHAL I/O、既定デバイス、タイムスタンプの基盤 | 採用 |
 | AudioServerPlugIn `.driver` | coreaudiod内で仮想AudioObject/Streamを公開 | 採用。Appleの仮想デバイス向け公式サンプルと一致 |
 | AudioDriverKit / DriverKit | 物理機器ドライバをuser-space Driver Extensionで実装 | 不採用。純粋仮想デバイスには非推奨かつentitlement/承認が過剰 |
-| Core Audio tap | プロセス群の出力を権限付きで取得しaggregate inputとして使う | macOS 14.2+のPhase 3補助 |
+| Core Audio tap | ユーザーが選択したプロセス群の出力だけを権限付きで取得しaggregate inputとして使う | macOS 14.2+のPhase 4入力経路 |
 | AVAudioEngine | DSPグラフ、ミックス、試作 | 補助採用。製品I/Oはデバイス指定とクロック制御が明確なAUHALを推奨 |
 | Audio Unit / AUHAL | 指定物理デバイスのキャプチャ・レンダー | Phase 2以降の主I/O |
 | XPC/Mach | 設定、状態、共有メモリハンドル交換 | Phase 2以降。音声サンプルをメッセージ単位では送らない |
 
 Core Audio tapは`AudioHardwareCreateProcessTap`でプロセス出力を取得し、aggregate deviceの入力として利用するAPIで、
-`NSAudioCaptureUsageDescription`と初回のSystem Audio Recording許可が必要である。単独では要求する双方向仮想デバイスに
-ならないが、Zoom/Meetなど特定プロセスを共有ミックスから除外する補助経路として有効である。
+`NSAudioCaptureUsageDescription`と初回のSystem Audio Recording許可が必要である。Soundockは
+`initStereoMixdownOfProcesses:`へ選択bundle IDに対応するprocess objectだけを渡し、選択外のsystem音を取得しない。
+0件の場合はtapを作らず、物理マイクだけをvirtual inputへ供給する。
 
 ## 3. コンポーネント責務
 
@@ -52,6 +56,9 @@ Core Audio tapは`AudioHardwareCreateProcessTap`でプロセス出力を取得�
 - microphone権限はAUHAL構築前の非realtime側で確認・要求し、拒否・取消時は入力ringを無音化する
 - 48 kHzの多ch物理出力にはstereoを先頭2chへmappingする
 - 48 kHz対応の物理出力は、AUHAL開始前にnominal sample rateを48 kHzへ合わせる
+- GUIで取り込むアプリを複数チェックし、bundle IDを保存する
+- 選択bundle IDに対応するprocess objectを非realtime側で解決し、inclusive tapを開始・停止・再構成する
+- tap停止・アプリ終了・PID変更時にring generationを更新し、古い音声を再生しない
 - SRC、ゲイン、ミュート、ミックス、メーター、再接続を担当
 - GUI/MainActorとリアルタイム処理を分離
 
@@ -140,8 +147,8 @@ callbackは事前確保メモリ、atomic、bounded copy/mix、既存converter�
 
 - 物理入力・出力Pickerから仮想デバイスを除外し、再帰ループを構成不能にする
 - mic monitorは既定OFF。ヘッドホン利用を推奨し、speaker選択時は警告
-- macOS 14.2+ではCore Audio tapのexclusive process構成で会議アプリ出力を共有ミックスから除外する
-- 会議プロセスを判別できない場合は、共有対象アプリ選択モードを既定にする
+- macOS 14.2+ではCore Audio tapのinclusive process構成で、選択アプリ出力だけをvirtual inputへ追加する
+- Meet/Zoomを含む未選択プロセスの音声はtapの対象外とし、全system音をRT内で判定しない
 - VoiceProcessingIO/AECはfar-end referenceを正しく与えられる場合のみ補助利用し、AECだけを保証にしない
 - limiterとfeedback detectorを設け、急激な相関/増幅時にmic pathをmute
 - app/driver切断時は無音化し、古いring内容を再生しない
@@ -181,7 +188,7 @@ Mac App StoreではApp Sandboxが必須で、アプリは自己完結し、共�
 ## 9. macOS差異
 
 - AudioServerPlugIn: 現行Appleサンプルの対応表記はmacOS 12.0+。Phase 1アプリのdeployment targetは13.0
-- Core Audio tap: macOS 14.2+。それ以前にはprocess除外型captureを提供しない
+- Core Audio tap: macOS 14.2+。それ以前は選択アプリ音声を取得せず、物理マイクのみを維持する
 - macOS 26 SDKにはSwiftの`AudioHardware*`型もあるが、互換範囲を保つためMVPはC AudioObject APIを使用
 - Bluetooth/AirPlayは大きいlatency、可変format、route changeを伴い、Phase 4で個別検証が必要
 - OSアップデートごとにcoreaudiod sandbox、署名、HAL loadingをclean machineで回帰試験する
@@ -204,8 +211,8 @@ Mac App StoreではApp Sandboxが必須で、アプリは自己完結し、共�
 1. **Phase 1（完了）**: device公開、GUI列挙・選択保存、status、ローカルad-hoc署名、install/uninstall検証
 2. **Phase 2前整理（実装済み）**: 正式ID、固有Factory UUID、ダミーData Source非公開、物理Picker、署名検証
 3. **Phase 2**: Driver→App ring、AUHAL physical render、再接続、underrun処理
-4. **Phase 3**: physical mic capture、mix、App→Driver ring、tapによるconference除外
-5. **Phase 4**: ASRC/drift、gain/mute/meter、hot-plug/sleep、AEC/feedback safety、長時間安定性
+4. **Phase 3**: physical mic capture、mix、App→Driver ring
+5. **Phase 4**: 選択アプリinclusive tap、ASRC/drift、gain/mute/meter、hot-plug/sleep、AEC/feedback safety、長時間安定性
 6. **Release readiness**: Developer ID署名、pkg、notarization、clean machine互換性試験
 
 ## 12. 公式資料

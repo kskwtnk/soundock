@@ -4,6 +4,7 @@ struct ContentView: View {
     @EnvironmentObject private var model: RouterViewModel
 
     var body: some View {
+        let sidePanelHeight: CGFloat = 420
         VStack(alignment: .leading, spacing: 22) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
@@ -52,36 +53,47 @@ struct ContentView: View {
                 .padding(10)
             }
 
-            GroupBox("Virtual input sources") {
-                VStack(spacing: 10) {
-                    HStack(spacing: 24) {
-                        Toggle("System audio", isOn: $model.systemAudioEnabled)
-                        Toggle("Microphone", isOn: $model.microphoneEnabled)
-                        Spacer()
-                        Text(sourceCombinationText)
-                            .font(.caption.weight(.medium))
+            HStack(alignment: .top, spacing: 22) {
+                GroupBox("Apps to include in virtual input") {
+                VStack(alignment: .leading, spacing: 10) {
+                    if model.availableApps.isEmpty {
+                        Text("No other running applications found.")
                             .foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Toggle("Exclude meeting app", isOn: $model.conferenceTapEnabled)
-                            .disabled(!tapIsAvailable)
-                        Picker("Meeting app", selection: $model.selectedConferenceBundleID) {
-                            Text("Select a running app").tag("")
-                            ForEach(model.tapApps) { app in
-                                Text(app.name).tag(app.bundleID)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 7) {
+                                ForEach(model.availableApps) { app in
+                                    Toggle(isOn: Binding(
+                                        get: { model.selectedAppBundleIDs.contains(app.bundleID) },
+                                        set: { model.setAppSelection(app.bundleID, selected: $0) }
+                                    )) {
+                                        HStack {
+                                            Text(app.name)
+                                            Text(app.isRunning ? "Running" : "Not running")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
                             }
                         }
-                        .disabled(!model.conferenceTapEnabled)
-                        Spacer()
-                        Text(model.tapStateText)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
+                        // Keep enough room for roughly ten app rows even when
+                        // only one app is currently running.
+                        .frame(minHeight: 250, maxHeight: 270)
                     }
+                    Text("Selected: \(model.selectedAppBundleIDs.count) · Microphone is always included.")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("Selected-app tap: \(model.tapStateText)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 .padding(10)
-            }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(height: sidePanelHeight, alignment: .topLeading)
 
-            GroupBox("Current implementation") {
+                GroupBox("Current implementation") {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Device selection is persisted in UserDefaults.", systemImage: "checkmark.circle")
                     Label("The driver publishes 2-channel input and output streams.", systemImage: "checkmark.circle")
@@ -102,7 +114,7 @@ struct ContentView: View {
                     Text("System fan-out: Ring fill \(model.systemFanoutFillFrames) · Underrun: \(model.systemFanoutUnderrunFrames) · Overrun: \(model.systemFanoutOverrunFrames) frames")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Text("Conference tap: \(model.tapStateText) · Ring fill: \(model.tapRingFillFrames) · Overrun: \(model.tapRingOverrunFrames) frames")
+                    Text("Selected-app tap: \(model.tapStateText) · Ring fill: \(model.tapRingFillFrames) · Overrun: \(model.tapRingOverrunFrames) frames")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Divider()
@@ -127,6 +139,9 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(height: sidePanelHeight, alignment: .topLeading)
             }
 
             if let error = model.errorMessage {
@@ -151,11 +166,6 @@ struct ContentView: View {
         }
     }
 
-    private var tapIsAvailable: Bool {
-        if #available(macOS 14.2, *) { return true }
-        return false
-    }
-
     private var outputStatusText: String {
         switch model.outputRouterState {
         case .stopped: return "Physical output routing is stopped."
@@ -178,7 +188,14 @@ struct ContentView: View {
         case .connecting: return "Waiting for the driver control connection."
         case .disconnected: return "Driver control is disconnected. Virtual input remains silent."
         case .starting: return "Physical microphone capture is starting."
-        case .running: return "Physical microphone is supplying the virtual input."
+        case .running:
+            if model.selectedAppBundleIDs.isEmpty {
+                return "Physical microphone is supplying the virtual input."
+            }
+            if model.tapStateText == "Running" {
+                return "Physical microphone and selected app audio supply the virtual input."
+            }
+            return "Physical microphone is supplying the virtual input; selected-app audio is waiting."
         case let .unavailable(reason): return "Physical microphone unavailable: \(reason)"
         case let .unsupportedFormat(reason): return "Physical microphone unsupported: \(reason)"
         case let .failed(reason): return "Physical microphone capture failed: \(reason)"
@@ -187,15 +204,6 @@ struct ContentView: View {
 
     private var inputStatusIcon: String {
         model.inputRouterState == .running ? "mic.circle.fill" : "mic.circle"
-    }
-
-    private var sourceCombinationText: String {
-        switch (model.systemAudioEnabled, model.microphoneEnabled) {
-        case (true, true): return "System + microphone"
-        case (true, false): return "System only"
-        case (false, true): return "Microphone only"
-        case (false, false): return "Muted"
-        }
     }
 
     private var driverStatus: some View {
