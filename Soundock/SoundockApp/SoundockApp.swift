@@ -8,7 +8,7 @@ struct SoundockApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(model)
-                .frame(minWidth: 620, minHeight: 430)
+                .frame(minWidth: 620, minHeight: 680)
         }
         .windowResizability(.contentSize)
     }

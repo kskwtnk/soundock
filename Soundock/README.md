@@ -16,7 +16,9 @@ system/micの基本ミックス、NaN/Inf除去、clampを実装し、4つのsou
 [ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、
 [Phase 2実機検証手順](docs/PHASE2_VALIDATION.md)、
 [Phase 3実装計画](docs/PHASE3_PLAN.md)、
-[Phase 3実機検証手順](docs/PHASE3_VALIDATION.md)を参照してください。
+[Phase 3実機検証手順](docs/PHASE3_VALIDATION.md)、
+[Phase 4実装計画](docs/PHASE4_PLAN.md)、
+[Phase 4計測・実機検証手順](docs/PHASE4_VALIDATION.md)を参照してください。
 
 ## 構成
 
@@ -43,6 +45,19 @@ Mach/XPC control serviceのprocess間mappingは、管理者権限を使わない
 ```sh
 ./Scripts/test-control-service.sh
 ```
+
+### Phase 4開発診断
+
+アプリの`Start diagnostics`を明示的に押した場合だけ、音声を含まないring/callback統計を1秒ごとに
+`~/Library/Application Support/Soundock/Diagnostics/`のCSVへ保存します。停止後、次のコマンドで
+generation別のfill傾向、実効frame rate、ppm、予測XRUN時点をJSONへ集計できます。
+
+```sh
+rtk ./Scripts/analyze-phase4-diagnostics.py \
+  "$HOME/Library/Application Support/Soundock/Diagnostics/<file>.csv"
+```
+
+これはPhase 4の開発・実機検証用です。既定では停止しており、音声sampleは保存しません。
 
 生成物:
 

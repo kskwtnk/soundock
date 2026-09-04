@@ -63,6 +63,7 @@ private struct AudioInputCaptureState {
     var mixerControl: OpaquePointer?
     var inputChannels: UInt32
     var scratchFrameCapacity: UInt32
+    var observer: OpaquePointer?
 }
 
 final class AudioInputRouter {
@@ -75,6 +76,7 @@ final class AudioInputRouter {
 
     private let configuration: Configuration
     private let mixerControl: OpaquePointer?
+    private let realtimeObserver: OpaquePointer?
     private var audioUnit: AudioUnit?
     private var captureState: UnsafeMutablePointer<AudioInputCaptureState>?
     private var isInitialized = false
@@ -82,11 +84,19 @@ final class AudioInputRouter {
     init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
         mixerControl = SoundockMixerControlCreate()
+        realtimeObserver = SoundockRealtimeObserverCreate()
     }
 
     deinit {
         stop()
         SoundockMixerControlDestroy(mixerControl)
+        SoundockRealtimeObserverDestroy(realtimeObserver)
+    }
+
+    func realtimeSnapshot() -> SoundockRealtimeSnapshot? {
+        var snapshot = SoundockRealtimeSnapshot()
+        return SoundockRealtimeObserverGetSnapshot(realtimeObserver, &snapshot)
+            ? snapshot : nil
     }
 
     func setSources(systemEnabled: Bool, microphoneEnabled: Bool) {
@@ -102,6 +112,7 @@ final class AudioInputRouter {
         deviceService: AudioDeviceService = AudioDeviceService()
     ) throws {
         stop()
+        SoundockRealtimeObserverReset(realtimeObserver)
         state = .starting
 
         guard mixerControl != nil else {
@@ -273,7 +284,8 @@ final class AudioInputRouter {
             mixedScratch: mixedScratch,
             mixerControl: mixerControl,
             inputChannels: inputChannels,
-            scratchFrameCapacity: configuration.maxCallbackFrames
+            scratchFrameCapacity: configuration.maxCallbackFrames,
+            observer: realtimeObserver
         ))
         captureState = state
 
@@ -314,6 +326,14 @@ private func soundockInputCaptureCallback(
     _ = inBusNumber
     _ = ioData
     let state = inRefCon.assumingMemoryBound(to: AudioInputCaptureState.self).pointee
+    let timestamp = inTimeStamp.pointee
+    let hostTime = timestamp.mFlags.contains(.hostTimeValid)
+        ? timestamp.mHostTime : 0
+    let sampleTime = timestamp.mFlags.contains(.sampleTimeValid)
+        ? timestamp.mSampleTime : 0
+    SoundockRealtimeObserverRecord(
+        state.observer, hostTime, sampleTime, inNumberFrames, timestamp.mFlags.rawValue
+    )
     guard inNumberFrames <= state.scratchFrameCapacity,
           let unit = state.audioUnit,
           let input = state.inputScratch,

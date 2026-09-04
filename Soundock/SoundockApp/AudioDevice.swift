@@ -12,6 +12,13 @@ struct AudioDevice: Identifiable, Hashable {
     var outputLabel: String { "\(name) — \(outputChannels) ch" }
 }
 
+struct AudioDeviceTiming {
+    let sampleRate: Double
+    let bufferFrames: UInt32
+    let latencyFrames: UInt32
+    let safetyOffsetFrames: UInt32
+}
+
 enum AudioDeviceError: LocalizedError {
     case coreAudio(OSStatus, String)
     case malformedProperty(String)
@@ -48,6 +55,21 @@ struct AudioDeviceService {
             "Reading nominal sample rate"
         )
         return value
+    }
+
+    func diagnosticTiming(
+        for deviceID: AudioDeviceID,
+        scope: AudioObjectPropertyScope
+    ) throws -> AudioDeviceTiming {
+        AudioDeviceTiming(
+            sampleRate: try nominalSampleRate(for: deviceID),
+            bufferFrames: try uint32Property(
+                deviceID, kAudioDevicePropertyBufferFrameSize, scope: kAudioObjectPropertyScopeGlobal),
+            latencyFrames: try uint32Property(
+                deviceID, kAudioDevicePropertyLatency, scope: scope),
+            safetyOffsetFrames: try uint32Property(
+                deviceID, kAudioDevicePropertySafetyOffset, scope: scope)
+        )
     }
 
     func supportsMVPOutput(_ device: AudioDevice) throws -> Bool {
@@ -245,10 +267,14 @@ struct AudioDeviceService {
         }
     }
 
-    private func uint32Property(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> UInt32 {
+    private func uint32Property(
+        _ id: AudioObjectID,
+        _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
+    ) throws -> UInt32 {
         var address = AudioObjectPropertyAddress(
             mSelector: selector,
-            mScope: kAudioObjectPropertyScopeGlobal,
+            mScope: scope,
             mElement: kAudioObjectPropertyElementMain
         )
         var byteCount = UInt32(MemoryLayout<UInt32>.size)

@@ -158,8 +158,45 @@ Phase 4の対象です。
   終了・再起動後も安全に再構成し、権限取消時もcoreaudiodや録音アプリを巻き込まないことを確認
 - 開始後に別bundle IDのhelperがHALへ接続する場合の自動追従、tap経路の遅延測定、10分以上のsoakは未実装・未検証
 
-## Phase 4 — 未実装
+## Phase 4 — 計測契約を固定、製品機能は未実装
+
+[Phase 4実装計画](PHASE4_PLAN.md)と[Phase 4計測・実機検証手順](PHASE4_VALIDATION.md)を追加し、
+Phase 3 ABI・generation・停止順序・realtime規約を維持したまま、計測、drift判断、補正、再接続、
+音声品質、長時間試験へ進む依存順を固定しました。
+
+Phase 4.2の診断基盤として、input/output/tap callbackが固定回数のlock-free atomic操作だけで
+host/sample time、frame数、callback回数を更新し、非realtime側の1秒timerが既存ring統計、
+device timing、engine状態とともにCSVへ保存する実装を追加しました。診断はユーザーが明示的に
+開始した場合だけ動作し、音声sampleを保存しません。CSVからgeneration別のfill傾向、実効frame rate、
+ppm、予測XRUN時点を再計算する標準ライブラリだけの解析スクリプトとホストテストも追加しました。
+画面表示用に取得したring snapshotをCSVでも再利用し、診断ON時にcallback gateとの競合を増やさない構成です。
+snapshotのvalidity、source有効状態、mixed consumer動作、再接続回数、切断理由、無音化・復帰時刻も記録します。
+
+realtime observerと解析器のホストテスト、Soundock app targetのDebug buildは成功しています。
+2026-09-04にBuilt-in microphone/speakersで約17秒の診断CSVを実機生成し、48 kHz / 512-frameの
+device timing、input/output callback counter、timestamp validityが保存されることを確認しました。
+virtual input consumer不在は`mixed_consumer_active=0`として通常稼働区間から除外され、満杯のmixed ringと
+増加するdropをclock driftへ誤分類しませんでした。続いてQuickTimeの入力meter待機をconsumerとして
+約27秒収集し、mixed fill 3,584〜4,096 frames、区間内overrun/underrun/discarded増分0を確認しました。
+短時間集計ではproducer/consumer差約389 ppm、fill傾向約196 frames/minを取得できましたが、開始・停止境界と
+callback量子化の影響が大きいためdrift判定には使用しません。さらにmacOS出力をSoundockへ設定し、
+QuickTime録音中に10秒の48 kHz stereo既知音源を再生しました。約54秒の有効区間でmixed fillは
+3,584〜4,096 frames、区間内XRUN/discard増分0、短時間rate差は約-197 ppmでした。これらの短時間値は
+`--warmup-seconds 0`で算出し、drift判断には使用しません。試験後はmacOS出力を
+MacBook Air Speakersへ復元済みです。
+
+同日にBuilt-in microphone/speakers、48 kHz、512 frames、generation 14で本人利用開始前の診断を実施しました。
+CSV全体706.8秒、標準60秒warm-up後646.3秒の連続区間を保存し、5秒超のsample欠落はありませんでした。
+system fillは2,560〜3,584 frames、mixed fillは1,024〜2,048 framesで、rate差はそれぞれ+16.5 ppm、
+-16.5 ppmでした。warm-up後のsystem/mixed/fan-outでXRUN/discard区間内増分は0、session/generationは固定され、
+Soundock、QuickTime、controlの停止・crashはありませんでした。計測面の本人利用開始ゲートは合格です。
+12分20秒の録音を聴感確認し、明白な音切れ、feedback、再帰loopがないことを確認したため、本人利用開始ゲートは合格です。
+±16.5 ppmと反対方向のfill傾向は継続観測対象ですが、単一の10分試験だけで
+ASRCを実装せず、本人利用で再現した場合に補正を検討します。診断ON/OFF比較、製品品質の再接続は未検証です。
+
+引き続き未実装:
 
 - 非同期サンプルレート変換とクロックドリフト制御
 - 音量、ミュート、メーター、モニタリング、再接続、抜き差し、スリープ復帰
 - AEC/feedback安全策、遅延・XRUN・長時間ドリフトの自動テスト
+- reconnect診断の実機状態遷移と復帰時間の検証

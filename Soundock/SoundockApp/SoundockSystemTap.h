@@ -2,6 +2,7 @@
 #define SOUNDOCK_SYSTEM_TAP_H
 
 #include "../Shared/SoundockTapRing.h"
+#include "../Shared/SoundockRealtimeDiagnostics.h"
 
 #include <CoreAudio/CoreAudio.h>
 #include <stdbool.h>
@@ -35,6 +36,10 @@ bool SoundockSystemTapStartExcludingBundleID(
 void SoundockSystemTapStop(SoundockSystemTap *tap);
 SoundockSystemTapState SoundockSystemTapGetState(const SoundockSystemTap *tap);
 OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap);
+bool SoundockSystemTapGetRealtimeSnapshot(
+    const SoundockSystemTap *tap,
+    SoundockRealtimeSnapshot *snapshot
+);
 
 #ifdef __cplusplus
 }

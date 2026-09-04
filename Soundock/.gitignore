@@ -9,6 +9,8 @@
 xcuserdata/
 .build/
 DerivedData/
+__pycache__/
+*.pyc
 
 **/*.xcodeproj/project.xcworkspace/*
 !**/*.xcodeproj/project.xcworkspace/xcshareddata

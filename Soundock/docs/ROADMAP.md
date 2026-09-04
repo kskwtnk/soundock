@@ -91,6 +91,9 @@ Phase 3完了時点は機能MVPです。独立クロック間の長時間安定�
 
 ## Phase 4 — 長時間安定性と製品品質
 
+詳細な依存順、非対象範囲、計測契約は[PHASE4_PLAN.md](PHASE4_PLAN.md)を正本とし、
+実機試験は[PHASE4_VALIDATION.md](PHASE4_VALIDATION.md)に従います。
+
 成果物:
 
 - 物理入力・物理出力・仮想デバイス間の非同期SRC
