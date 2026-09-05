@@ -1,13 +1,22 @@
 # 実装状況
 
-## 現行仕様（2026-09-04）
+## 現行仕様（2026-09-05）
 
 - `Soundock Virtual Device`は2チャンネルのinput streamだけを公開し、output streamを公開しない
 - Monitor output、物理出力の選択・AUHAL再生経路、system/fan-outの現行UI表示を削除
-- 物理micの包含をチェックボックスで切り替え、選択したbundle IDのinclusive process tap音声だけをmixed inputへ加える
-- Phase 3のcontrol protocol version 2、generation、SPSC ring、zero-fill、停止順序は維持
-- 入力専用driverの実機での出力先一覧からの消失、マイクオン/オフ、選択アプリ0/1/複数件、未選択音声の非混入、
-  アプリ終了・再起動は未検証
+- macOS 14.2+ではglobal process tapでシステム音声を取り込み、アプリ別の対象・除外・代替設定は提供しない
+- Core Audio process objectのinput device listとactive input I/Oを照合し、`Soundock Virtual Device`を実際に
+  使用中のプロセスだけをglobal tapから自動除外する。Safari Web AppやChromium/Electron helperをbundle IDで
+  扱い分けない
+- マイクは`None`を含む選択式。`None`はsystemのみ、物理マイク選択時はsystem + micをmixed inputへ加える
+- tapまたは除外対象の再構成前にcallbackを停止・drainし、tap ringをresetする。App→Driver ringもcontrol helperの
+  generation resetでrevokeしてから新mappingを配布するため、旧generationの音声を継続しない
+- Phase 3のcontrol protocol version 2、SPSC ring、zero-fill、停止順序は維持（generation reset commandを追加）
+- system audio captureにはmacOS 14.2以降とSystem Audio Recording権限が必要
+- app/driverのDebug build、host test、ad-hoc署名検証は成功。Xcode 26.1.1 / macOS 26.1 / Apple Siliconの
+  手動導入環境でSystem Audio Recording権限、SafariのYouTube・YouTube Music→Meet、ChatGPT Liveの
+  virtual-input consumer自動除外と物理mic変更後の復帰をsmoke確認。長時間、consumer開始・終了時の無音切替、
+  他OS/Intel、Developer ID配布は未検証
 
 ## Phase 1 — 完了（仕様変更前の履歴）
 
@@ -160,9 +169,9 @@ system音のfan-outは物理出力callbackが動作している間だけ供給�
 Phase 4の対象です。
 
 - Phase 3時点の会議アプリ除外tap試作は、2026-09-04の仕様変更で廃止。以下の実機結果は履歴であり、
-  現行の選択アプリinclusive方式へ適用しない
+  現行のglobal system-audio方式へ適用しない
 
-## Phase 4 — 選択アプリ入力と計測契約を実装、実機分離は未検証
+## Phase 4 — グローバルシステム音声入力と計測契約を実装、実機検証は未実施
 
 [Phase 4実装計画](PHASE4_PLAN.md)と[Phase 4計測・実機検証手順](PHASE4_VALIDATION.md)を追加し、
 Phase 3 ABI・generation・停止順序・realtime規約を維持したまま、計測、drift判断、補正、再接続、
@@ -176,14 +185,27 @@ ppm、予測XRUN時点を再計算する標準ライブラリだけの解析ス�
 画面表示用に取得したring snapshotをCSVでも再利用し、診断ON時にcallback gateとの競合を増やさない構成です。
 snapshotのvalidity、source有効状態、mixed consumer動作、再接続回数、切断理由、無音化・復帰時刻も記録します。
 
-現行入力仕様として、マイクの包含をチェックボックスで切り替え、UserDefaultsへ保存した複数の選択bundle IDを
-`initStereoMixdownOfProcesses:`のinclusive process tapへ非realtime側で解決して渡します。0件または
-選択アプリ未起動時はtapを作らず、マイクのチェック状態に応じてマイクまたは無音とします。選択解除・終了・
-再起動時はtap停止、callback drain、ring generation更新後に再構成します。全system音の取得やRT内アプリ判定は
-実装していません。
+現行入力仕様として、macOS 14.2以降では`initStereoGlobalTapButExcludeProcesses:`で通常のシステム再生音を
+取得します。Core Audio process objectの`kAudioProcessPropertyIsRunningInput`とinput device listから
+`Soundock Virtual Device`を実使用するprocess objectだけを検出して除外するため、Safari Web Appや
+Chromium/Electron helperをアプリ設定で扱い分けません。マイクは`None`を含む選択式で、`None`ではtap callbackだけ、
+物理mic選択時はtap ringとmicをmixしてApp→Driver ringへ書きます。consumerの開始・終了や選択変更時はcallbackを
+停止・drainし、tap ring resetとcontrol helperのgeneration reset/revokeを完了してから新mappingを開始します。
 
-host testとapp/driver Debug build、ad-hoc署名検証は成功しています。選択アプリ0/1/複数件の音声分離、
-未選択音声の非混入、System Audio Recording権限を含む現行tap経路と、output stream非公開の実機検証は未実施です。
+この経路にはmacOS 14.2以降と`NSAudioCaptureUsageDescription`に基づくSystem Audio Recording権限が必要です。
+権限がない、またはOSが対象外の場合はsystem音を供給せず、物理micが選択され許可済みならmicのみ、それ以外は無音です。
+
+host testとapp/driver Debug build、ad-hoc署名検証は成功しています。Safari Web Appを含むglobal system音、
+System Audio Recording権限、virtual-input consumer自動除外のsmoke実機検証は次のとおりです。
+
+- Xcode 26.1.1 / macOS 26.1 / Apple Siliconで、Debug driver/helperをユーザーが手動導入・再起動後に確認
+- `None`選択時、SafariのYouTubeおよびYouTube Music（話し声を含む）がMeetの`Soundock Virtual Device`入力へ届く
+- ChatGPT LiveがSoundockを入力に使用中は、ChatGPTの再生音がQuickTime録音およびMeetへ入らない
+- ChatGPT Liveの入力を別の物理micへ変更すると、同じ再生音がQuickTime録音およびMeetへ届く
+
+これはCore Audio process object単位の自動除外が働くことを示すsmoke結果です。除外対象processの出力は
+feedback防止のため同時に取り込まれません。長時間、consumer開始・終了の切替中に旧音声が出ないこと、
+output stream非公開の実機確認、他OS/Intel、Developer ID配布は未実施です。
 
 realtime observerと解析器のホストテスト、Soundock app targetのDebug buildは成功しています。
 以下の実機CSV記録はoutput streamとMonitor outputが存在した仕様変更前のbuildによる参考履歴です。

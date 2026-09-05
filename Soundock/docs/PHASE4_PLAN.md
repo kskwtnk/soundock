@@ -13,21 +13,21 @@ Phase 3で固定した制御・リング基盤を維持しながら、入力専�
 結果から選びます。通常利用で再現しないリスクに対する機能を先回りで実装せず、問題が観測された
 経路だけを修正します。
 
-## 現行の入力仕様（2026-09-04変更）
+## 現行の入力仕様（2026-09-05変更）
 
-Phase 3で試作した会議アプリ除外方式は廃止し、後方互換性を持たせず選択アプリ方式へ切り替えます。
-物理マイクはチェックボックスで入力への包含を切り替え、取り込むアプリは0件以上をbundle IDで保存します。macOS 14.2以降では
-選択中のprocess objectだけを`initStereoMixdownOfProcesses:`へ渡すinclusive process tapを使います。
-全system音をtapで取得してRT内に判定する方式は採用しません。選択アプリが0件または未起動の場合は
-tapを停止し、マイクのチェック状態に応じてマイクまたは無音とします。選択解除・終了・再起動ではtap ringを
-無効化して古い音声を再生しません。マイクのチェック解除時はatomic mixer controlで次のcallbackからマイクを無音化します。
+Soundockはglobal process tapでシステム全体の再生音を取得します。アプリごとの対象・除外・代替設定は持ちません。
+macOS 14.2以降では`initStereoGlobalTapButExcludeProcesses:`へ、Core Audio process objectが
+`Soundock Virtual Device`を入力として実際に使用中であることを確認できたprocessだけを渡します。
+物理マイクは`None`を含む選択式です。`None`ではtap callbackだけがinput ringへ書き、選択時はtap ringと
+micをmixします。除外対象またはマイク選択の変化ではtap callbackをdrainし、tap ringとApp→Driver ringを
+new generationへ切り替えて古い音声を再生しません。System audio captureにはmacOS 14.2以降とSystem Audio Recording権限が必要です。
 Soundock Virtual Deviceはinput streamだけを公開し、仮想出力とMonitor output経路は持ちません。
 
 ## 想定する公開段階
 
 ### A. 本人利用（最優先）
 
-- Built-inまたは普段使う1構成で、選択アプリ音声とmicを同時に10分以上virtual inputへ供給できる
+- Built-inまたは普段使う1構成で、global system audioと必要なmicを同時に10分以上virtual inputへ供給できる
 - 停止・crash・明白な音切れ・feedback・再帰loopがない
 - 診断CSVを必要時だけ取得でき、問題発生時に状態を持ち帰れる
 - app再起動または機器の再選択で安全に復帰できる
@@ -60,7 +60,7 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 - Driver `ReadInput`の先行zero-fillと、切断・不一致時の安全な無音化を維持する
 - callbackではallocation、lock、ログ、同期IPC、HAL操作、converter生成破棄を行わない
 - Phase 3のmic経路、権限取消・復帰、generation、停止順序、zero-fillを回帰対象とする
-- 選択アプリ0/1/複数件、選択解除、選択アプリの起動・終了・再起動を回帰対象とする
+- `None`/物理mic選択、virtual input consumerの開始・終了、System Audio Recording権限の変化を回帰対象とする
 - ASanはmacOS 26.6.2 / Xcode 26.1.1でmain到達前に停止するため、利用可能な合格証跡に含めない
 
 ## 依存順
@@ -104,7 +104,7 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 - fillのmin/max/平均/p95、counter差分、write/read実効frame rate、線形傾向、rate差のppm、
   現在の傾きが続いた場合の予測XRUN時点をsession/generation単位で集計する
 - reconnect回数と無音化から復帰までの時間を記録する
-- 選択アプリinclusive tap経路とmixed input経路を別ringとして識別する
+- global tap経路とmixed input経路を別ringとして識別する
 
 合格条件:
 
@@ -124,38 +124,39 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 - Built-in構成の10分収集は確認済み
 - 診断ON/OFF比較、reconnect回数・理由・復帰時間は未検証
 
-### 4.2a 選択アプリinclusive入力
+### 4.2a グローバルシステム音声入力
 
-- GUIのチェックボックスで0件以上のbundle IDを選択し、選択状態をUserDefaultsへ保存する
-- マイクオン/オフとアプリ0/1/複数件の組み合わせだけをmixed ringへ供給する
-- 未選択アプリ、通知音、Meet/Zoom自身の音声が入力へ混ざらない構成をprocess tapで作る
+- global tapがSafari Web Appを含むシステム再生音を入力へ加える
+- マイクは`None`または物理micを選び、system-onlyまたはsystem + micをmixed ringへ供給する
+- Core Audio process objectのactive inputとdevice listから、virtual inputを実使用するprocessだけを自動除外する
 - process tapの開始・停止・再構成、process object解決、HAL操作は非realtime側だけで行う
-- 選択アプリのPID変更、終了、再起動をbundle IDから検知し、安全にtapを再構成する
+- virtual input consumerの開始・終了でtap callbackをdrainし、両ringをnew generationへ再構成する
 
 合格条件:
 
-1. inclusive tapへ選択bundle IDに対応するprocess objectだけが渡され、global/exclusion tapを使わない
-2. 0件でもエラーにならず、マイクオンなら物理マイクが継続し、オフなら無音になる
-3. 選択解除・終了時にtap ringの古い音声がmixed ringへ再生されない
+1. global tapへ実使用中のvirtual-input consumer processだけが渡され、bundle ID例外を使わない
+2. `None`でsystem-only、物理mic選択でsystem + micを供給できる
+3. consumer開始・終了時にtap ringおよびmixed ringの古い音声が再生されない
 4. callbackにallocation、lock、ログ、同期IPC、HAL操作、converter生成破棄がない
 
-実装状況（2026-09-04）:
+実装状況（2026-09-05）:
 
-- C tap層を複数bundle IDの`initStereoMixdownOfProcesses:`へ変更
-- UIを単一の会議アプリ除外pickerから複数チェックボックスへ変更
-- bundle IDを保存し、起動・終了・再起動によるPID変化を1秒timerで非RT再構成
-- 0件・未起動時はtapを作らず、マイクのチェック状態に応じてマイクまたは無音で入力を継続
-- tap停止後にring generationを更新し、古い音声を破棄
-- app/driverのDebug build、主要host test、ad-hoc署名検証は成功。選択アプリを含むSystem Audio
-  Recording権限・実機音声分離は未検証
+- C tap層を`initStereoGlobalTapButExcludeProcesses:`へ変更
+- UIから対象・除外・代替アプリの選択を除去し、マイクを`None`を含む選択式へ変更
+- Core Audio process objectのactive input/device listを1秒timerで非RT監視し、virtual-input consumerの変化で再構成
+- tap停止後にtap ringをresetし、control helperへgeneration resetを要求してApp→Driver ringも新mappingへ切替
+- app/driverのDebug build、主要host test、ad-hoc署名検証は成功。System Audio Recording権限、global音声、
+  Safari Web App、consumer自動除外のsmoke実機検証をXcode 26.1.1 / macOS 26.1 / Apple Siliconで実施。
+  SafariのYouTube・YouTube Music→Meetを確認し、ChatGPT LiveがSoundockを入力に使用中は除外され、
+  別micへ変更後に再び取り込まれることを確認。長時間と切替中の旧音声不在は未検証
 
 ### 4.3 本人利用開始前の10分確認
 
-- 普段使うBuilt-in入力構成で、選択アプリ音声（必要な場合）とmicを同時に10分以上使用する
+- 普段使うBuilt-in入力構成で、global system audioと必要なmicを同時に10分以上使用する
 - mixed ringとtap ringについてfill傾向とproducer/consumer実効rate差を測る
 - 固定4096-frameへのbacklog trimとconsumer不在時のdiscardを通常稼働中のclock差から分離する
 - 停止・crash、明白な音切れ、feedback、再帰loopがないことを確認する
-- 選択アプリtap、USB、latencyは本人がその構成を使う直前、または問題調査で必要になった時に測る
+- global tap、USB、latencyは本人がその構成を使う直前、または問題調査で必要になった時に測る
 
 判定は「音が途切れなかった」だけで行いません。fillの傾き、XRUN、discarded、実効rate差を残し、
 短時間の揺れと継続的な発散を区別します。10分で明確な発散がなく本人利用にも問題がなければ、
@@ -163,7 +164,7 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 
 仕様変更前の実測結果（2026-09-04、除外tap方式）:
 
-以下は廃止した除外方式の結果であり、現行の選択アプリinclusive方式の実機検証結果ではありません。
+以下は廃止した除外方式の結果であり、現行のglobal system-audio方式の実機検証結果ではありません。
 現行方式では同じ10分試験を再実施する必要があります。
 
 - Built-in mic/speakers、48 kHz、512 frames、system/mic ON、generation 14固定
@@ -216,7 +217,7 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 
 ## 今必要な作業
 
-- 普段使うBuilt-in構成で、マイクオン/オフと選択アプリ音声（またはアプリ0件のマイク/無音）を10分確認する
+- 普段使うBuilt-in構成で、`None`/物理mic選択とglobal system audioを10分確認する
 - 収集中のfill、XRUN、discarded、実効rate差を解析する
 - 結果と既知の制約を記録し、本人利用を開始する
 - 本人利用で再現した重大問題だけを優先して修正する

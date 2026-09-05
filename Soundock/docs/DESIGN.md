@@ -1,6 +1,6 @@
 # Soundock 実現方式設計書
 
-更新日: 2026-09-04
+更新日: 2026-09-05
 
 ## 1. 結論
 
@@ -11,9 +11,9 @@ provisioning、ユーザー承認が追加で必要になり、今回の純粋�
 
 ```text
 macOS / apps
-    │ selected process objects (macOS 14.2+)
+    │ global process tap (macOS 14.2+)
     ▼
-inclusive process tap ── tap ring ──┐
+global tap (auto-excludes active virtual-input consumers) ── tap ring ──┐
                                     ├─ mix ── input ring ──▶ SoundockDriver.driver ──▶ Meet / Zoom
 physical microphone ── AUHAL ──────┘
 
@@ -29,15 +29,16 @@ Phase 1では`.driver`公開とGUI選択保存までを実装し、リングバ�
 | Core Audio HAL | 入力デバイス列挙、AUHAL I/O、タイムスタンプの基盤 | 採用 |
 | AudioServerPlugIn `.driver` | coreaudiod内で仮想AudioObject/Streamを公開 | 採用。Appleの仮想デバイス向け公式サンプルと一致 |
 | AudioDriverKit / DriverKit | 物理機器ドライバをuser-space Driver Extensionで実装 | 不採用。純粋仮想デバイスには非推奨かつentitlement/承認が過剰 |
-| Core Audio tap | ユーザーが選択したプロセス群の出力だけを権限付きで取得しaggregate inputとして使う | macOS 14.2+のPhase 4入力経路 |
+| Core Audio tap | システム全体の再生音を権限付きで取得しaggregate inputとして使う | macOS 14.2+のPhase 4入力経路 |
 | AVAudioEngine | DSPグラフ、ミックス、試作 | 補助採用。製品I/Oはデバイス指定とクロック制御が明確なAUHALを推奨 |
 | Audio Unit / AUHAL | 指定物理マイクのキャプチャ | Phase 2以降の主I/O |
 | XPC/Mach | 設定、状態、共有メモリハンドル交換 | Phase 2以降。音声サンプルをメッセージ単位では送らない |
 
 Core Audio tapは`AudioHardwareCreateProcessTap`でプロセス出力を取得し、aggregate deviceの入力として利用するAPIで、
 `NSAudioCaptureUsageDescription`と初回のSystem Audio Recording許可が必要である。Soundockは
-`initStereoMixdownOfProcesses:`へ選択bundle IDに対応するprocess objectだけを渡し、選択外のsystem音を取得しない。
-アプリとマイクは独立に選択でき、両方が無効な場合はvirtual inputへ無音を供給する。
+`initStereoGlobalTapButExcludeProcesses:`を使い、Core Audio process objectのinput device listとactive input I/Oを
+照合して`Soundock Virtual Device`を使用中のプロセスだけを除外する。アプリ名、bundle ID、helper processを
+設定対象にせず、Safari Web Appを含む通常のシステム再生音を取得する。マイクは`None`を含む選択式である。
 
 ## 3. コンポーネント責務
 
@@ -48,11 +49,11 @@ Core Audio tapは`AudioHardwareCreateProcessTap`でプロセス出力を取得�
 - ドライバ接続、状態、XRUN、実効サンプルレート、遅延を表示
 - AUHALで物理マイクをcapture
 - 物理マイクは48 kHz対応のmono/stereoだけをMVP対象とし、monoを左右へ複製して入力ringへ書く
-- microphoneの包含状態を非realtime側からatomic mixer controlへ反映し、無効時は入力ringへマイク音声を混ぜない
+- `None`を含む物理マイク選択を保存し、未選択時はtap callbackをApp→Driver ringの唯一のproducerにする
 - microphone権限はAUHAL構築前の非realtime側で確認・要求し、拒否・取消時は入力ringを無音化する
-- GUIで取り込むアプリを複数チェックし、bundle IDを保存する
-- 選択bundle IDに対応するprocess objectを非realtime側で解決し、inclusive tapを開始・停止・再構成する
-- tap停止・アプリ終了・PID変更時にring generationを更新し、古い音声を再生しない
+- global tapを非realtime側で開始・停止・再構成する。アプリ別の対象・除外・代替UIは持たない
+- virtual inputを実使用するprocess objectの変化を非realtime側で監視し、tapと共有ring generationを更新して
+  古い音声を再生しない
 - SRC、ゲイン、ソース切替、ミックス、メーター、再接続を担当
 - GUI/MainActorとリアルタイム処理を分離
 
@@ -82,10 +83,11 @@ generation、2つのshared-memory handleだけを扱い、音声sampleを含め�
 `AudioServerPlugIn_MachServices`へ列挙する。
 
 mapping revokeでは、まずatomic gateで新規callback参照を閉じ、active callbackが0になるまで非realtime側で待ち、
-公開pointerを消してからunmapする。app再接続とhelper再起動では新mappingとgenerationを配布し、旧ringを再生しない。
+公開pointerを消してからunmapする。app再接続、helper再起動、tap再構成ではnew generationのmappingを配布し、
+旧ringを再生しない。
 
-現行の入力専用構成では、AppのAUHAL入力callbackがtap ringの選択アプリ音声と物理micをmixして
-App→Driver ringへ書く。Phase 3で固定したDriver→App mappingはcontrol protocol version 2のABI維持のため
+現行の入力専用構成では、AppのAUHAL入力callbackがglobal tap ringと選択した物理micをmixして
+App→Driver ringへ書く。マイクが`None`ならtap callbackが単独でApp→Driver ringへ書く。Phase 3で固定したDriver→App mappingはcontrol protocol version 2のABI維持のため
 残すが、現在のHAL output callbackからは消費しない。
 
 共有領域は方向ごとに1本のSPSCリングを持つ。
@@ -135,15 +137,17 @@ callbackは事前確保メモリ、atomic、bounded copy/mix、既存converter�
 ## 7. ループ、ハウリング、エコー
 
 Soundockは仮想出力を公開しないため、macOSの既定出力をSoundockへ向けるモニター経路を構成しない。
-仮想入力へ混ぜるのは選択process tapと物理micだけである。
+仮想入力へ混ぜるのはglobal process tapと選択した物理micだけである。
 
 - 物理入力Pickerから仮想デバイスを除外する
-- macOS 14.2+ではCore Audio tapのinclusive process構成で、選択アプリ出力だけをvirtual inputへ追加する
-- Meet/Zoomを含む未選択プロセスの音声はtapの対象外とし、全system音をRT内で判定しない
+- macOS 14.2+ではCore Audio global tapから、virtual inputを実際に使用中のprocess objectだけを自動除外する
+- Meet/Zoomなどがvirtual inputを使用開始・停止した場合は非RT側でtapとshared ringをnew generationへ再構成する
+- tapの除外粒度はprocess単位である。virtual inputを使用中のprocessが同時に再生する音（例: ChatGPT Liveの声）は、
+  feedback防止を優先して取り込まない。入力を物理micへ戻した後はそのprocessの再生音を取り込める
 - AECとfeedback detectorは今回の対象外とし、通常の会議アプリ側のエコー対策を利用する
 - app/driver切断時は無音化し、古いring内容を再生しない
 
-macOS 14.2未満ではinclusive process tapを利用できないため、選択アプリ音声は取得せず物理micのみを供給する。
+macOS 14.2未満ではglobal process tapを利用できないため、システム音声は取得せず物理micのみを供給する。
 この場合も仮想出力を追加したり、全system音を代替経路で取得したりはしない。
 
 ## 8. 権限、署名、配布
@@ -178,7 +182,8 @@ Mac App StoreではApp Sandboxが必須で、アプリは自己完結し、共�
 ## 9. macOS差異
 
 - AudioServerPlugIn: 現行Appleサンプルの対応表記はmacOS 12.0+。Phase 1アプリのdeployment targetは13.0
-- Core Audio tap: macOS 14.2+。それ以前は選択アプリ音声を取得せず、マイクのチェック状態に応じて物理マイクまたは無音を維持する
+- Core Audio tap: macOS 14.2+かつSystem Audio Recording権限。満たさない場合はシステム音声を取得せず、
+  選択した物理マイクまたは無音を維持する
 - macOS 26 SDKにはSwiftの`AudioHardware*`型もあるが、互換範囲を保つためMVPはC AudioObject APIを使用
 - Bluetooth/AirPlayは大きいlatency、可変format、route changeを伴い、Phase 4で個別検証が必要
 - OSアップデートごとにcoreaudiod sandbox、署名、HAL loadingをclean machineで回帰試験する
@@ -202,7 +207,7 @@ Mac App StoreではApp Sandboxが必須で、アプリは自己完結し、共�
 2. **Phase 2前整理（実装済み）**: 正式ID、固有Factory UUID、ダミーData Source非公開、物理Picker、署名検証
 3. **Phase 2**: Driver→App ring、AUHAL physical render、再接続、underrun処理
 4. **Phase 3**: physical mic capture、mix、App→Driver ring
-5. **Phase 4**: 選択アプリinclusive tap、ASRC/drift、gain/mute/meter、hot-plug/sleep、AEC/feedback safety、長時間安定性
+5. **Phase 4**: global tapとvirtual-input consumer自動除外、ASRC/drift、gain/mute/meter、hot-plug/sleep、AEC/feedback safety、長時間安定性
 6. **Release readiness**: Developer ID署名、pkg、notarization、clean machine互換性試験
 
 ## 12. 公式資料

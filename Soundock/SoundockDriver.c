@@ -89,7 +89,7 @@ A minimal user-space driver.
 //		- provides a rate scalar of 1.0 via hard coding
 //	- a single input stream
 //		- supports 2 channels of 32 bit float LPCM samples
-//		- serves the mixed microphone and selected-app input
+//		- serves the mixed global-system-audio and optional microphone input
 //	- controls
 //		- master input volume
 //		- master input mute

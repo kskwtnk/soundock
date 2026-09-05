@@ -277,6 +277,25 @@ bool SoundockAppRingClientStart(SoundockAppRingClient *client)
     return true;
 }
 
+bool SoundockAppRingClientRequestGenerationReset(SoundockAppRingClient *client)
+{
+    if(client == NULL || client->connection == NULL)
+    {
+        return false;
+    }
+    atomic_store_explicit(
+        &client->state, kSoundockAppRingClientConnecting, memory_order_release);
+    dispatch_async(client->control_queue, ^{
+        xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
+        xpc_dictionary_set_string(
+            message, SOUNDOCK_CONTROL_KEY_COMMAND,
+            SOUNDOCK_CONTROL_COMMAND_RESET_GENERATION);
+        xpc_connection_send_message(client->connection, message);
+        xpc_release(message);
+    });
+    return true;
+}
+
 void SoundockAppRingClientStop(SoundockAppRingClient *client)
 {
     if(client == NULL)

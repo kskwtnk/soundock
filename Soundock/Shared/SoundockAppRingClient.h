@@ -29,6 +29,10 @@ typedef struct SoundockAppRingStats {
 
 SoundockAppRingClient *SoundockAppRingClientCreate(void);
 bool SoundockAppRingClientStart(SoundockAppRingClient *client);
+// Non-realtime request to revoke both endpoints and publish fresh rings. This
+// is used before a source/tap reconfiguration so stale mixed audio cannot be
+// read by the virtual-input driver after the route changes.
+bool SoundockAppRingClientRequestGenerationReset(SoundockAppRingClient *client);
 void SoundockAppRingClientStop(SoundockAppRingClient *client);
 void SoundockAppRingClientDestroy(SoundockAppRingClient *client);
 

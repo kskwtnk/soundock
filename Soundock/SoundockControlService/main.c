@@ -365,6 +365,25 @@ static void SoundockHandleMessage(xpc_connection_t peer, xpc_object_t event)
     }
 
     const char *command = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_COMMAND);
+    if(command != NULL &&
+       strcmp(command, SOUNDOCK_CONTROL_COMMAND_RESET_GENERATION) == 0)
+    {
+        if(peer != gState.app)
+        {
+            SoundockSendError(peer, "only the app may reset the audio generation");
+            return;
+        }
+        SoundockSendRevoke(gState.app);
+        SoundockSendRevoke(gState.driver);
+        if(!SoundockCreateRing())
+        {
+            SoundockSendError(peer, "unable to reset shared ring");
+            return;
+        }
+        SoundockSendConfiguration(gState.app);
+        SoundockSendConfiguration(gState.driver);
+        return;
+    }
     const char *role = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_ROLE);
     const uint64_t version = xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION);
     if(command == NULL || strcmp(command, SOUNDOCK_CONTROL_COMMAND_HELLO) != 0 ||

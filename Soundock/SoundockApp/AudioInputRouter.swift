@@ -106,6 +106,23 @@ final class AudioInputRouter {
         SoundockMixerControlSetSources(mixerControl, systemEnabled, microphoneEnabled)
     }
 
+    // With no physical microphone selected, the global system tap becomes the
+    // single producer for the virtual-input ring. Keep the same mixer control
+    // so system-only audio follows the normal source gain and safety rules.
+    func startSystemOnly() throws {
+        stop()
+        SoundockRealtimeObserverReset(realtimeObserver)
+        guard mixerControl != nil else {
+            state = .failed(AudioInputRouterError.mixerUnavailable.localizedDescription)
+            throw AudioInputRouterError.mixerUnavailable
+        }
+        state = .running
+    }
+
+    func systemOnlyMixerControl() -> OpaquePointer? {
+        mixerControl
+    }
+
     func start(
         deviceUID: String,
         writer: AudioInputFrameWriter,
