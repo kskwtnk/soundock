@@ -142,6 +142,8 @@ Soundockは仮想出力を公開しないため、macOSの既定出力をSoundoc
 - 物理入力Pickerから仮想デバイスを除外する
 - macOS 14.2+ではCore Audio global tapから、virtual inputを実際に使用中のprocess objectだけを自動除外する
 - Meet/Zoomなどがvirtual inputを使用開始・停止した場合は非RT側でtapとshared ringをnew generationへ再構成する
+- tapの除外粒度はprocess単位である。virtual inputを使用中のprocessが同時に再生する音（例: ChatGPT Liveの声）は、
+  feedback防止を優先して取り込まない。入力を物理micへ戻した後はそのprocessの再生音を取り込める
 - AECとfeedback detectorは今回の対象外とし、通常の会議アプリ側のエコー対策を利用する
 - app/driver切断時は無音化し、古いring内容を再生しない
 

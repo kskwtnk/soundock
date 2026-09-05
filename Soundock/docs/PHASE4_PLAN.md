@@ -146,7 +146,9 @@ Developer ID、pkg、notarization、Intel Mac、複数macOS、8時間soakはOSS�
 - Core Audio process objectのactive input/device listを1秒timerで非RT監視し、virtual-input consumerの変化で再構成
 - tap停止後にtap ringをresetし、control helperへgeneration resetを要求してApp→Driver ringも新mappingへ切替
 - app/driverのDebug build、主要host test、ad-hoc署名検証は成功。System Audio Recording権限、global音声、
-  Safari Web App、consumer自動除外の実機検証は未実施
+  Safari Web App、consumer自動除外のsmoke実機検証をXcode 26.1.1 / macOS 26.1 / Apple Siliconで実施。
+  SafariのYouTube・YouTube Music→Meetを確認し、ChatGPT LiveがSoundockを入力に使用中は除外され、
+  別micへ変更後に再び取り込まれることを確認。長時間と切替中の旧音声不在は未検証
 
 ### 4.3 本人利用開始前の10分確認
 

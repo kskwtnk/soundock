@@ -17,8 +17,9 @@ Monitor output機能とoutput streamは公開していません。
 - driverのインストール・アンインストールが正常に完了する
 
 仮想入力は`None`を含む物理マイク選択と、global system-audio tapを実装済みです。Core Audioから
-`Soundock Virtual Device`を入力として使用中のprocessを検出して自動除外します（global tap経路の実機検証は未実施）。
-入力専用driverの実機での表示、マイクオン/オフ、0/1/複数選択、未選択音声の非混入、終了・再起動は未検証です。
+`Soundock Virtual Device`を入力として使用中のprocessを検出して自動除外します。macOS 26.1 / Apple Siliconで
+SafariのYouTube・YouTube Music→Meetと、ChatGPT Liveの自動除外・別micへの変更後の復帰をsmoke確認しました。
+長時間、consumer開始・終了、入力専用driverの実機表示、終了・再起動は未検証です。
 Developer ID、Intel/他macOSは未検証です。
 
 ## 依存関係

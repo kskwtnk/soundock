@@ -14,6 +14,19 @@
 選択します。System audio captureにはSystem Audio Recording権限が必要です。過去の選択アプリ方式の結果は現行仕様の
 検証結果へ流用しません。
 
+## グローバル入力のsmoke結果（2026-09-05）
+
+Xcode 26.1.1 / macOS 26.1 / Apple Siliconで、Debug driver/helperをユーザーが手動導入し再起動後に実施しました。
+System Audio Recording権限を許可し、Meetの入力を`Soundock Virtual Device`、Soundockのマイクを`None`に設定しました。
+
+- SafariのYouTubeおよびYouTube Musicの話し声がMeetの相手側へ届いた
+- ChatGPT LiveがSoundockを入力として使用中は、ChatGPTの再生音がQuickTime録音とMeetの両方へ入らなかった
+- ChatGPT Liveの入力を物理micへ変更すると、その再生音がQuickTime録音とMeetの両方へ届いた
+
+この結果はglobal tapとprocess単位の自動除外のsmoke確認である。除外対象processの出力を同時に取り込まないことは
+feedback防止の意図どおりである。長時間再生、consumer開始・終了時のgeneration切替、切替中に旧ring音声が出ないこと、
+physical micとの長時間mixは未検証である。
+
 ## 安全上の前提
 
 - エージェントとアプリは`sudo`、`killall coreaudiod`、Mac再起動を実行しない

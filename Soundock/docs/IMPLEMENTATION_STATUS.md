@@ -13,8 +13,10 @@
   generation resetでrevokeしてから新mappingを配布するため、旧generationの音声を継続しない
 - Phase 3のcontrol protocol version 2、SPSC ring、zero-fill、停止順序は維持（generation reset commandを追加）
 - system audio captureにはmacOS 14.2以降とSystem Audio Recording権限が必要
-- app/driverのDebug build、host test、ad-hoc署名検証は成功。global tap、System Audio Recording権限、
-  自動除外、実機音声、入力専用driverの実機表示は未検証
+- app/driverのDebug build、host test、ad-hoc署名検証は成功。Xcode 26.1.1 / macOS 26.1 / Apple Siliconの
+  手動導入環境でSystem Audio Recording権限、SafariのYouTube・YouTube Music→Meet、ChatGPT Liveの
+  virtual-input consumer自動除外と物理mic変更後の復帰をsmoke確認。長時間、consumer開始・終了時の無音切替、
+  他OS/Intel、Developer ID配布は未検証
 
 ## Phase 1 — 完了（仕様変更前の履歴）
 
@@ -194,8 +196,16 @@ Chromium/Electron helperをアプリ設定で扱い分けません。マイク�
 権限がない、またはOSが対象外の場合はsystem音を供給せず、物理micが選択され許可済みならmicのみ、それ以外は無音です。
 
 host testとapp/driver Debug build、ad-hoc署名検証は成功しています。Safari Web Appを含むglobal system音、
-System Audio Recording権限、virtual-input consumer自動除外、consumer開始・終了時のgeneration切替、
-output stream非公開の実機検証は未実施です。
+System Audio Recording権限、virtual-input consumer自動除外のsmoke実機検証は次のとおりです。
+
+- Xcode 26.1.1 / macOS 26.1 / Apple Siliconで、Debug driver/helperをユーザーが手動導入・再起動後に確認
+- `None`選択時、SafariのYouTubeおよびYouTube Music（話し声を含む）がMeetの`Soundock Virtual Device`入力へ届く
+- ChatGPT LiveがSoundockを入力に使用中は、ChatGPTの再生音がQuickTime録音およびMeetへ入らない
+- ChatGPT Liveの入力を別の物理micへ変更すると、同じ再生音がQuickTime録音およびMeetへ届く
+
+これはCore Audio process object単位の自動除外が働くことを示すsmoke結果です。除外対象processの出力は
+feedback防止のため同時に取り込まれません。長時間、consumer開始・終了の切替中に旧音声が出ないこと、
+output stream非公開の実機確認、他OS/Intel、Developer ID配布は未実施です。
 
 realtime observerと解析器のホストテスト、Soundock app targetのDebug buildは成功しています。
 以下の実機CSV記録はoutput streamとMonitor outputが存在した仕様変更前のbuildによる参考履歴です。

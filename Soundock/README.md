@@ -11,8 +11,11 @@ global tapから自動除外してフィードバックループを防ぎます�
 tap ringとApp→Driver ringを新generationへ切り替えるため、切替前の音声は仮想入力へ継続しません。
 システム音声の取得にはmacOS 14.2以降と**System Audio Recording**権限が必要です。
 仮想出力とMonitor output機能は公開せず、macOSの出力先候補にSoundockを表示しません。
-app/driverのDebug build、主要host test、ad-hoc署名検証は確認済みですが、global tap、権限、
-自動除外、実機音声は未検証です。他macOS/Intel、Developer ID配布も未検証です。
+Xcode 26.1.1 / macOS 26.1 / Apple Siliconで、手動導入後にSystem Audio Recording権限を許可し、
+SafariのYouTube・YouTube Musicの音声がMeetへ届くことを確認しました。ChatGPT LiveがSoundockを入力に
+使用中は、ChatGPTプロセスの再生音がQuickTime録音・Meetへ入らず、入力を別マイクへ変更後は届くことも確認しました。
+これはprocess単位の自動除外が動作した証跡です。長時間、consumer開始・終了時の無音切替、他macOS/Intel、
+Developer ID配布は未検証です。
 
 詳細は[設計書](docs/DESIGN.md)、[実装状況](docs/IMPLEMENTATION_STATUS.md)、
 [ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、
@@ -41,6 +44,10 @@ app/driverのDebug build、主要host test、ad-hoc署名検証は確認済み�
 
 マイク選択はUserDefaultsへ保存されます。macOS 14.2未満またはSystem Audio Recording権限がない場合は
 システム音声を取得できません。マイクが選択され利用可能ならマイクのみを供給し、`None`なら無音を維持します。
+
+Core Audio tapの除外単位はprocessです。そのため、ChatGPT LiveのようにSoundockを入力として使用する
+processの出力音は、feedback防止のため同時には取り込みません。入力を物理マイクへ変更すれば、そのprocessの
+出力音は再びsystem audioとして取り込まれます。
 
 Appleサンプル由来コードのライセンスは`LICENSE.txt`を参照してください。
 
