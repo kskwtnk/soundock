@@ -23,9 +23,9 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Soundock needs microphone access to mix the selected physical microphone into the virtual input.</string>
+	<string>Soundock needs microphone access only when you select a physical microphone to mix into the virtual input.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Soundock may capture audio from the applications you select for the virtual input.</string>
+	<string>Soundock captures system audio for the virtual input and automatically excludes apps currently using Soundock Virtual Device.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

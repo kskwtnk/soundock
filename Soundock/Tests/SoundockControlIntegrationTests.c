@@ -17,6 +17,8 @@ int main(void)
     );
     dispatch_semaphore_t completed = dispatch_semaphore_create(0);
     __block int result = EXIT_FAILURE;
+    __block int phase = 0;
+    __block uint64_t initial_generation = 0u;
 
     xpc_connection_t connection = xpc_connection_create_mach_service(
         SOUNDOCK_CONTROL_SERVICE_NAME,
@@ -37,7 +39,14 @@ int main(void)
             event,
             SOUNDOCK_CONTROL_KEY_COMMAND
         );
-        if(command == NULL || strcmp(command, SOUNDOCK_CONTROL_COMMAND_CONFIGURE) != 0)
+        if(command != NULL && strcmp(command, SOUNDOCK_CONTROL_COMMAND_REVOKE) == 0 &&
+           phase == 1)
+        {
+            phase = 2;
+            return;
+        }
+        if(command == NULL || strcmp(command, SOUNDOCK_CONTROL_COMMAND_CONFIGURE) != 0 ||
+           (phase != 0 && phase != 2))
         {
             dispatch_semaphore_signal(completed);
             return;
@@ -76,12 +85,26 @@ int main(void)
             const SoundockRingHeader *system_header = system_address;
             const SoundockRingHeader *mixed_header = mixed_address;
             float frames[4] = { 0.25f, -0.25f, 0.5f, -0.5f };
-            if(system_header->metadata.capacity_frames == SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES &&
+            if(phase == 0 &&
+               system_header->metadata.capacity_frames == SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES &&
                mixed_header->metadata.capacity_frames == SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES &&
                SoundockRingWrite(
                    mixed_address, mixed_size, generation, frames, 2u).frames == 2u &&
                SoundockRingFillFrames(system_header) == 0u &&
                SoundockRingFillFrames(mixed_header) == 2u)
+            {
+                initial_generation = generation;
+                phase = 1;
+                xpc_object_t reset = xpc_dictionary_create(NULL, NULL, 0u);
+                xpc_dictionary_set_string(
+                    reset, SOUNDOCK_CONTROL_KEY_COMMAND,
+                    SOUNDOCK_CONTROL_COMMAND_RESET_GENERATION);
+                xpc_connection_send_message(connection, reset);
+                xpc_release(reset);
+            }
+            else if(phase == 2 && generation > initial_generation &&
+                    SoundockRingFillFrames(system_header) == 0u &&
+                    SoundockRingFillFrames(mixed_header) == 0u)
             {
                 result = EXIT_SUCCESS;
             }
@@ -94,7 +117,10 @@ int main(void)
         {
             (void)munmap(mixed_address, mixed_size);
         }
-        dispatch_semaphore_signal(completed);
+        if(result == EXIT_SUCCESS || phase == 0)
+        {
+            dispatch_semaphore_signal(completed);
+        }
     });
     xpc_connection_activate(connection);
 

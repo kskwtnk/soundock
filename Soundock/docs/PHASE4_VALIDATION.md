@@ -8,9 +8,11 @@
 記録できるようにします。この文書は4.1の測定契約です。4.2の診断収集が実装されるまでは、
 10分以上のsoakをユーザーへ要求しません。
 
-現行のvirtual inputは、マイクのチェック状態に従って物理マイクを含め、ユーザーがチェックしたbundle IDのprocess objectだけを
-inclusive process tapで追加します。選択アプリが0件、未起動、終了中の場合はsystem sourceを無音にし、
-マイクまたは無音を継続します。従来のglobal/exclusion tap方式の結果は現行仕様の検証結果へ流用しません。
+現行のvirtual inputは、macOS 14.2以降でglobal process tapからシステム再生音を取り込みます。ユーザーは
+対象・除外・代替アプリを選びません。Core Audio process objectのactive inputとdevice listを照合し、
+`Soundock Virtual Device`を実使用するprocessだけをtapから自動除外します。マイクは`None`または物理デバイスを
+選択します。System audio captureにはSystem Audio Recording権限が必要です。過去の選択アプリ方式の結果は現行仕様の
+検証結果へ流用しません。
 
 ## 安全上の前提
 
@@ -29,7 +31,7 @@ inclusive process tapで追加します。選択アプリが0件、未起動、�
 - 各ringのwrite/read frame index、underrun、overrun、discarded累積値
 - input/tap callbackの直近host time、sample time、frame数、callback累積回数
 - reconnect回数、最後の切断理由、無音化開始時刻、復帰時刻
-- 選択アプリ数、稼働中選択アプリ数、microphone包含状態、inclusive tap有効状態
+- virtual-input consumerの自動除外状態、microphone選択状態、global tap有効状態
 
 機器名やUIDに個人情報が含まれる場合があるため、外部共有前に確認します。音声sampleそのものは診断へ保存しません。
 
@@ -46,21 +48,21 @@ inclusive process tapで追加します。選択アプリが0件、未起動、�
 - consumer開始時の4096-frame backlog trimとconsumer不在中のdiscardはclock driftと別分類にする
 - 外挿値には「推定」、実際に経過した試験結果には「実測」と明記する
 
-## 選択アプリ方式の入力soak
+## グローバルシステム音声方式の入力soak
 
 前提:
 
 1. 4.2の診断収集が10分以上のsampleを保存・再解析できる
 2. host testと`build-local.sh`が成功している
 3. 必要なapp/driver/helperがユーザー操作で実機へ導入済みである
-4. ヘッドホン、選択アプリの識別可能な音、物理mic、virtual input録音手段が揃っている
+4. ヘッドホン、Safari Web Appを含む識別可能なシステム音、必要なら物理mic、virtual input録音手段が揃っている
 
 操作:
 
 1. 診断sessionを開始し、接続状態とgenerationを記録する
-2. マイクのチェックをオンまたはオフにし、取り込むアプリを0件、1件、または複数件に設定して、virtual input consumerの録音を開始する
-3. 選択アプリで既知の音源を再生し、未選択アプリ・通知音・Meet/Zoom自身の音声を別途発生させる
-4. マイクへ一定間隔で識別音を入力し、マイクのオン/オフと各選択数を十分な時間観測する
+2. マイクを`None`または物理デバイスへ設定して、virtual input consumerの録音を開始する
+3. Safari Web Appを含む通常のシステム再生音、通知音、別のアプリの音を発生させる
+4. マイク選択時は一定間隔で識別音を入力し、system-onlyとsystem + micを十分な時間観測する
 5. 10分以上継続し、各区間で選択状態、device、権限を記録する
 6. 録音を止める前に診断sessionを停止・保存する
 7. CSV等の原データと集計結果、録音時間、聴感所見を対応付ける
@@ -70,10 +72,10 @@ inclusive process tapで追加します。選択アプリが0件、未起動、�
 - Soundock、観測app、coreaudiodの停止またはcrashがない
 - 通常稼働区間でoverrun/underrunが増え続けない
 - fill傾向、write/read実効rate差、discarded増分を数値として取得できる
-- マイクオン・アプリ0件でマイクだけ、マイクオフ・アプリ1件でそのアプリだけ、複数件では全選択アプリだけ（およびオン時のマイク）が入力に含まれる
-- マイクオフ・アプリ0件では無音になる
-- 選択解除・アプリ終了では古いtap音声が再生されず、マイクのチェック状態に応じてマイクまたは無音が継続する
-- アプリ再起動後はbundle IDを基準に新しいprocess objectへ再構成される
+- `None`ではglobal system audioだけ、物理mic選択ではglobal system audio + micが入力に含まれる
+- Safari Web Appを含む通常のシステム再生音が入る
+- virtual input consumerの開始・終了では古いtap/mixed ring音声が再生されず、新generationだけで復帰する
+- consumer processのbundle ID・helper構成に依存せず、自動除外が再構成される
 - 明白な周期noise、音切れ、feedback、再帰loopがない
 
 この試験への合格だけでdrift補正不要とは判断しません。本人利用で同じfill傾向、XRUN、音切れが
@@ -108,7 +110,7 @@ inclusive process tapで追加します。選択アプリが0件、未起動、�
 
 ## 仕様変更前の本人利用開始前10分結果
 
-以下の結果は除外tap方式のため、現行の選択アプリinclusive方式の検証証跡ではありません。
+以下の結果は除外tap方式のため、現行のglobal system-audio方式の検証証跡ではありません。
 現行仕様での0/1/複数件、未選択音声の非混入、終了・再起動の確認を別途実施します。
 
 2026-09-04にBuilt-in microphone/speakers、48 kHz、512 frames、generation 14で実施しました。

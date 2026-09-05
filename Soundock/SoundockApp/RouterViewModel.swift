@@ -1,19 +1,12 @@
 import AVFoundation
-import AppKit
 import Combine
 import CoreAudio
 import Foundation
 
 @MainActor
 final class RouterViewModel: ObservableObject {
-    struct CapturableApp: Identifiable, Hashable {
-        let bundleID: String
-        let name: String
-        let pid: pid_t
-        let isRunning: Bool
-        var id: String { bundleID }
-    }
     enum MicrophonePermissionState: String {
+        case notRequired = "Not required"
         case notDetermined = "Not determined"
         case authorized = "Authorized"
         case denied = "Denied"
@@ -31,7 +24,6 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var mixedWriteFrameIndex: UInt64 = 0
     @Published private(set) var mixedReadFrameIndex: UInt64 = 0
     @Published private(set) var mixedDiscardedFrames: UInt64 = 0
-    @Published private(set) var availableApps: [CapturableApp] = []
     @Published private(set) var tapStateText = "Stopped"
     @Published private(set) var tapRingFillFrames: UInt64 = 0
     @Published private(set) var tapRingOverrunFrames: UInt64 = 0
@@ -46,26 +38,8 @@ final class RouterViewModel: ObservableObject {
             if !isRefreshingDevices { configureInputRouter() }
         }
     }
-    @Published var selectedAppBundleIDs: Set<String> {
-        didSet {
-            defaults.set(selectedAppBundleIDs.sorted(), forKey: Keys.selectedAppBundleIDs)
-            configureInputRouter(force: true)
-        }
-    }
-    @Published var microphoneEnabled: Bool {
-        didSet {
-            defaults.set(microphoneEnabled, forKey: Keys.microphoneEnabled)
-            updateMixerSources(
-                systemEnabled: activeInclusiveTap,
-                microphoneEnabled: microphoneEnabled
-            )
-        }
-    }
-
     private enum Keys {
         static let inputUID = "selectedPhysicalInputUID"
-        static let selectedAppBundleIDs = "selectedAppBundleIDs"
-        static let microphoneEnabled = "microphoneEnabled"
     }
 
     private let defaults: UserDefaults
@@ -81,11 +55,10 @@ final class RouterViewModel: ObservableObject {
     private var microphonePermissionRequestInFlight = false
     private var lastControlClientState = kSoundockAppRingClientStopped
     private var isRefreshingDevices = false
-    private var runningProcessIDsByBundleID: [String: Set<pid_t>] = [:]
     private var activeInputUID = ""
-    private var activeSelectedAppBundleIDs = Set<String>()
-    private var activeSelectedProcessIDs = Set<pid_t>()
-    private var activeInclusiveTap = false
+    private var activeVirtualInputConsumerSignature: UInt64 = 0
+    private var activeGlobalTap = false
+    private var generationResetPending = false
     private var previousMixedGeneration: UInt64 = 0
     private var previousMixedReadIndex: UInt64 = 0
     private var mixedConsumerActive = false
@@ -102,12 +75,7 @@ final class RouterViewModel: ObservableObject {
         tapRing = createdTapRing
         systemTap = SoundockSystemTapCreate(createdTapRing, 4096)
         selectedInputUID = defaults.string(forKey: Keys.inputUID) ?? ""
-        selectedAppBundleIDs = Set(
-            (defaults.array(forKey: Keys.selectedAppBundleIDs) as? [String] ?? [])
-                .filter { !$0.isEmpty }
-        )
-        microphoneEnabled = defaults.object(forKey: Keys.microphoneEnabled) as? Bool ?? true
-        updateMixerSources(systemEnabled: false, microphoneEnabled: microphoneEnabled)
+        updateMixerSources(systemEnabled: false, microphoneEnabled: false)
         if let ringClient {
             _ = SoundockAppRingClientStart(ringClient)
         }
@@ -257,17 +225,14 @@ final class RouterViewModel: ObservableObject {
         do {
             let previousInputs = inputDevices
             let previousDriverInstalled = driverInstalled
-            let previousSelectedProcessIDs = selectedRunningProcessIDs()
             let all = try service.devices()
-            refreshAvailableApps()
-            let selectedProcessIDsChanged = previousSelectedProcessIDs != selectedRunningProcessIDs()
             inputDevices = all.filter { $0.inputChannels > 0 }
             driverInstalled = service.virtualDeviceIsInstalled()
             errorMessage = nil
             isRefreshingDevices = true
             selectFallbacksIfNeeded()
             isRefreshingDevices = false
-            if forceInputReconfigure || selectedProcessIDsChanged || previousInputs != inputDevices ||
+            if forceInputReconfigure || previousInputs != inputDevices ||
                 previousDriverInstalled != driverInstalled || activeInputUID != selectedInputUID {
                 configureInputRouter(force: forceInputReconfigure)
             }
@@ -280,7 +245,9 @@ final class RouterViewModel: ObservableObject {
     func refreshRouterStatus() {
         var mixedStats = SoundockAppRingStats()
         var tapStats = SoundockAppRingStats()
-        let currentPermission = Self.microphonePermission()
+        let currentPermission = selectedInputUID.isEmpty
+            ? MicrophonePermissionState.notRequired
+            : Self.microphonePermission()
         if currentPermission != microphonePermissionState {
             microphonePermissionState = currentPermission
             configureInputRouter()
@@ -328,16 +295,13 @@ final class RouterViewModel: ObservableObject {
         switch SoundockSystemTapGetState(systemTap) {
         case kSoundockSystemTapRunning: tapStateText = "Running"
         case kSoundockSystemTapUnavailable: tapStateText = "Unavailable"
-        case kSoundockSystemTapWaitingForProcess: tapStateText = "Waiting for selected app"
         case kSoundockSystemTapFailed:
             tapStateText = "Failed (Core Audio \(SoundockSystemTapGetLastError(systemTap)))"
         default: tapStateText = "Stopped"
         }
-        let previousSelectedProcessIDs = activeSelectedProcessIDs
-        refreshAvailableApps()
-        let currentSelectedProcessIDs = selectedRunningProcessIDs()
+        let consumerSignature = virtualInputConsumerSignature()
         if inputRouter.state == .running,
-           previousSelectedProcessIDs != currentSelectedProcessIDs {
+           activeGlobalTap && activeVirtualInputConsumerSignature != consumerSignature {
             configureInputRouter(force: true)
         }
         updateDiagnosticsConnectionState()
@@ -381,7 +345,7 @@ final class RouterViewModel: ObservableObject {
         let inputTiming = diagnosticTiming(uid: selectedInputUID, scope: kAudioObjectPropertyScopeInput)
 
         var fields = [
-            "3",
+            "4",
             diagnosticsRecorder.sessionID,
             ISO8601DateFormatter().string(from: Date()),
             String(DispatchTime.now().uptimeNanoseconds),
@@ -389,10 +353,10 @@ final class RouterViewModel: ObservableObject {
             String(describing: inputRouterState),
             tapStateText,
             selectedInputUID,
-            String(selectedAppBundleIDs.count),
-            String(selectedRunningAppCount()),
-            microphoneEnabled ? "1" : "0",
-            activeInclusiveTap ? "1" : "0",
+            "global",
+            String(virtualInputConsumerCountDescription()),
+            selectedInputUID.isEmpty ? "0" : "1",
+            activeGlobalTap ? "1" : "0",
             mixedConsumerActive ? "1" : "0",
             String(diagnosticsReconnectCount),
             diagnosticsLastDisconnectReason,
@@ -457,7 +421,7 @@ final class RouterViewModel: ObservableObject {
 
     private func updateDiagnosticsConnectionState() {
         guard diagnosticsRecorder.isRecording else { return }
-        let tapHealthy = selectedRunningAppCount() == 0 || activeInclusiveTap
+        let tapHealthy = activeGlobalTap
         let healthy = controlConnectionState == "Connected" &&
             inputRouterState == .running && tapHealthy
         let now = DispatchTime.now().uptimeNanoseconds
@@ -478,102 +442,32 @@ final class RouterViewModel: ObservableObject {
         diagnosticsLastHealthy = healthy
     }
 
-    private func refreshAvailableApps() {
-        var processIDsByBundleID: [String: Set<pid_t>] = [:]
-        var namesByBundleID: [String: String] = [:]
-        for app in NSWorkspace.shared.runningApplications {
-            guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-                  app.activationPolicy == .regular,
-                  let bundleID = app.bundleIdentifier,
-                  !bundleID.isEmpty else { continue }
-            processIDsByBundleID[bundleID, default: []].insert(app.processIdentifier)
-            namesByBundleID[bundleID] = app.localizedName ?? bundleID
-        }
-
-        runningProcessIDsByBundleID = processIDsByBundleID
-        var apps = processIDsByBundleID.keys.compactMap { bundleID -> CapturableApp? in
-            guard let processIDs = processIDsByBundleID[bundleID],
-                  let pid = processIDs.min() else { return nil }
-            return CapturableApp(
-                bundleID: bundleID,
-                name: namesByBundleID[bundleID] ?? bundleID,
-                pid: pid,
-                isRunning: true
-            )
-        }
-
-        for bundleID in selectedAppBundleIDs where processIDsByBundleID[bundleID] == nil {
-            apps.append(CapturableApp(
-                bundleID: bundleID,
-                name: applicationDisplayName(for: bundleID),
-                pid: 0,
-                isRunning: false
-            ))
-        }
-        availableApps = apps.sorted {
-            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-        }
-    }
-
-    private func selectedRunningProcessIDs() -> Set<pid_t> {
-        selectedAppBundleIDs.reduce(into: Set<pid_t>()) { result, bundleID in
-            result.formUnion(runningProcessIDsByBundleID[bundleID] ?? [])
-        }
-    }
-
-    private func selectedRunningAppCount() -> Int {
-        selectedAppBundleIDs.reduce(into: 0) { count, bundleID in
-            if !(runningProcessIDsByBundleID[bundleID] ?? []).isEmpty { count += 1 }
-        }
-    }
-
-    private func applicationDisplayName(for bundleID: String) -> String {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
-              let bundle = Bundle(url: url) else { return bundleID }
-        return (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-            ?? bundleID
-    }
-
-    func setAppSelection(_ bundleID: String, selected: Bool) {
-        guard !bundleID.isEmpty else { return }
-        var updated = selectedAppBundleIDs
-        if selected {
-            updated.insert(bundleID)
-        } else {
-            updated.remove(bundleID)
-        }
-        selectedAppBundleIDs = updated
-    }
-
     private func configureInputRouter(force: Bool = false) {
-        let selectedBundleIDs = selectedAppBundleIDs
-        let selectedProcessIDs = selectedRunningProcessIDs()
+        let consumerSignature = virtualInputConsumerSignature()
         if !force, activeInputUID == selectedInputUID, inputRouter.state == .running,
-           activeSelectedAppBundleIDs == selectedBundleIDs,
-           activeSelectedProcessIDs == selectedProcessIDs,
-           microphonePermissionState == .authorized,
+           activeGlobalTap,
+           activeVirtualInputConsumerSignature == consumerSignature,
            let ringClient,
            SoundockAppRingClientGetState(ringClient) == kSoundockAppRingClientConnected {
             inputRouterState = .running
             return
         }
+        let requiresFreshGeneration = activeGlobalTap || inputRouter.state == .running
         removeInputPropertyListener()
         // Disable the optional tap source before stopping the AUHAL. If a
         // final callback is already in flight, it can only contribute the
         // required microphone source during this transition.
         updateMixerSources(systemEnabled: false, microphoneEnabled: false)
         inputRouter.stop()
+        SoundockSystemTapSetSystemOnlyWriter(systemTap, nil, nil, nil)
         SoundockSystemTapStop(systemTap)
         tapStateText = "Stopped"
         activeInputUID = ""
-        activeSelectedAppBundleIDs = []
-        activeSelectedProcessIDs = []
-        activeInclusiveTap = false
+        activeVirtualInputConsumerSignature = 0
+        activeGlobalTap = false
         inputRouterState = .stopped
-        microphonePermissionState = Self.microphonePermission()
 
-        guard driverInstalled, !selectedInputUID.isEmpty, let ringClient else { return }
+        guard driverInstalled, let ringClient else { return }
         switch SoundockAppRingClientGetState(ringClient) {
         case kSoundockAppRingClientConnecting:
             inputRouterState = .connecting
@@ -584,10 +478,23 @@ final class RouterViewModel: ObservableObject {
             inputRouterState = .disconnected
             return
         }
-        switch microphonePermissionState {
-        case .notDetermined:
-            inputRouterState = .waitingForPermission
-            guard !microphonePermissionRequestInFlight else { return }
+        if requiresFreshGeneration && !generationResetPending {
+            guard SoundockAppRingClientRequestGenerationReset(ringClient) else {
+                inputRouterState = .disconnected
+                errorMessage = "Refreshing the virtual-input audio generation failed."
+                return
+            }
+            generationResetPending = true
+            inputRouterState = .connecting
+            return
+        }
+        if generationResetPending {
+            generationResetPending = false
+        }
+        let wantsMicrophone = !selectedInputUID.isEmpty
+        microphonePermissionState = wantsMicrophone ? Self.microphonePermission() : .notRequired
+        if wantsMicrophone, microphonePermissionState == .notDetermined,
+           !microphonePermissionRequestInFlight {
             microphonePermissionRequestInFlight = true
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
                 Task { @MainActor in
@@ -595,76 +502,65 @@ final class RouterViewModel: ObservableObject {
                     self?.configureInputRouter()
                 }
             }
-        case .denied, .restricted:
-            inputRouterState = .permissionDenied
-            return
-        case .authorized:
-            do {
-                guard let device = inputDevices.first(where: { $0.uid == selectedInputUID }),
-                      let deviceID = try service.prepareMVPInput(device) else {
-                    inputRouterState = .unsupportedFormat(
-                        "A 48 kHz mono or stereo input is required."
-                    )
-                    return
-                }
-                var systemReader: AudioInputSystemReader?
-                var systemReaderContext: UnsafeMutableRawPointer?
-                var inclusiveTapIsRunning = false
-                if !selectedBundleIDs.isEmpty {
-                    if #available(macOS 14.2, *) {
-                        if selectedProcessIDs.isEmpty {
-                            tapStateText = "Waiting for selected app"
-                        } else if let tapRing, let systemTap {
-                            if startInclusiveTap(bundleIDs: selectedBundleIDs, tap: systemTap) {
-                                switch SoundockSystemTapGetState(systemTap) {
-                                case kSoundockSystemTapRunning:
-                                    systemReader = SoundockTapRingReadFrames
-                                    systemReaderContext = UnsafeMutableRawPointer(tapRing)
-                                    inclusiveTapIsRunning = true
-                                case kSoundockSystemTapWaitingForProcess:
-                                    tapStateText = "Waiting for selected app"
-                                case kSoundockSystemTapUnavailable:
-                                    tapStateText = "Unavailable"
-                                default:
-                                    tapStateText = "Stopped"
-                                }
-                            } else {
-                                tapStateText = "Failed (Core Audio \(SoundockSystemTapGetLastError(systemTap)))"
-                                errorMessage = "The selected-app tap failed; microphone-only input continues."
-                            }
-                        } else {
-                            tapStateText = "Failed"
-                            errorMessage = "The selected-app tap storage is unavailable; microphone-only input continues."
-                        }
-                    } else {
-                        tapStateText = "Unavailable"
-                        errorMessage = "Selected-app audio requires macOS 14.2 or later; microphone-only input continues."
-                    }
-                }
-                updateMixerSources(
-                    systemEnabled: inclusiveTapIsRunning,
-                    microphoneEnabled: microphoneEnabled
+        }
+        let microphoneAvailable = wantsMicrophone && microphonePermissionState == .authorized
+        let useSystemOnlyWriter = !microphoneAvailable
+
+        do {
+            if useSystemOnlyWriter {
+                try inputRouter.startSystemOnly()
+                SoundockSystemTapSetSystemOnlyWriter(
+                    systemTap,
+                    SoundockAppRingClientWriteFrames,
+                    UnsafeMutableRawPointer(ringClient),
+                    inputRouter.systemOnlyMixerControl()
                 )
-                try inputRouter.start(
-                    deviceUID: selectedInputUID,
-                    writer: SoundockAppRingClientWriteFrames,
-                    writerContext: UnsafeMutableRawPointer(ringClient),
-                    systemReader: systemReader,
-                    systemReaderContext: systemReaderContext,
-                    deviceService: service
-                )
-                installInputPropertyListener(deviceID: deviceID)
-                activeInputUID = selectedInputUID
-                activeSelectedAppBundleIDs = selectedBundleIDs
-                activeSelectedProcessIDs = selectedProcessIDs
-                activeInclusiveTap = inclusiveTapIsRunning
-                inputRouterState = inputRouter.state
-            } catch {
-                SoundockSystemTapStop(systemTap)
-                updateMixerSources(systemEnabled: false, microphoneEnabled: false)
-                inputRouterState = inputRouter.state
-                errorMessage = error.localizedDescription
             }
+
+            var globalTapIsRunning = false
+            if #available(macOS 14.2, *) {
+                if SoundockSystemTapStartGlobalExcludingVirtualInputConsumers(
+                    systemTap, AudioDeviceService.virtualDeviceUID
+                ) {
+                    globalTapIsRunning = SoundockSystemTapGetState(systemTap) ==
+                        kSoundockSystemTapRunning
+                    tapStateText = globalTapIsRunning ? "Running" : "Stopped"
+                }
+            } else {
+                tapStateText = "Unavailable (requires macOS 14.2+)"
+            }
+
+            guard globalTapIsRunning else {
+                SoundockSystemTapSetSystemOnlyWriter(systemTap, nil, nil, nil)
+                if microphoneAvailable {
+                    try startMicrophoneOnly(ringClient)
+                } else {
+                    inputRouter.stop()
+                    inputRouterState = .unavailable(
+                        "System audio capture requires macOS 14.2+ and System Audio Recording permission."
+                    )
+                }
+                if #available(macOS 14.2, *) {
+                    errorMessage = "System audio capture needs the System Audio Recording permission."
+                }
+                return
+            }
+
+            updateMixerSources(systemEnabled: true, microphoneEnabled: microphoneAvailable)
+            if microphoneAvailable {
+                try startMicrophone(ringClient)
+            }
+            activeInputUID = microphoneAvailable ? selectedInputUID : ""
+            activeVirtualInputConsumerSignature = consumerSignature
+            activeGlobalTap = true
+            inputRouterState = inputRouter.state
+        } catch {
+            SoundockSystemTapSetSystemOnlyWriter(systemTap, nil, nil, nil)
+            SoundockSystemTapStop(systemTap)
+            updateMixerSources(systemEnabled: false, microphoneEnabled: false)
+            inputRouter.stop()
+            inputRouterState = inputRouter.state
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -675,25 +571,38 @@ final class RouterViewModel: ObservableObject {
         )
     }
 
-    @available(macOS 14.2, *)
-    private func startInclusiveTap(bundleIDs: Set<String>, tap: OpaquePointer) -> Bool {
-        let strings = bundleIDs.sorted().map { Array($0.utf8CString) }
-        var pointers = Array<UnsafePointer<CChar>?>(repeating: nil, count: strings.count)
-
-        func invoke(_ index: Int) -> Bool {
-            if index == strings.count {
-                return pointers.withUnsafeBufferPointer { buffer in
-                    SoundockSystemTapStartForBundleIDs(
-                        tap, buffer.baseAddress, UInt32(buffer.count)
-                    )
-                }
-            }
-            return strings[index].withUnsafeBufferPointer { buffer in
-                pointers[index] = buffer.baseAddress
-                return invoke(index + 1)
-            }
+    private func startMicrophone(_ ringClient: OpaquePointer) throws {
+        guard let device = inputDevices.first(where: { $0.uid == selectedInputUID }),
+              let deviceID = try service.prepareMVPInput(device), let tapRing else {
+            throw AudioInputRouterError.unsupportedFormat(
+                "A 48 kHz mono or stereo input is required."
+            )
         }
-        return invoke(0)
+        try inputRouter.start(
+            deviceUID: selectedInputUID,
+            writer: SoundockAppRingClientWriteFrames,
+            writerContext: UnsafeMutableRawPointer(ringClient),
+            systemReader: SoundockTapRingReadFrames,
+            systemReaderContext: UnsafeMutableRawPointer(tapRing),
+            deviceService: service
+        )
+        installInputPropertyListener(deviceID: deviceID)
+    }
+
+    private func startMicrophoneOnly(_ ringClient: OpaquePointer) throws {
+        updateMixerSources(systemEnabled: false, microphoneEnabled: true)
+        try startMicrophone(ringClient)
+        activeInputUID = selectedInputUID
+    }
+
+    private func virtualInputConsumerSignature() -> UInt64 {
+        AudioDeviceService.virtualDeviceUID.withCString {
+            SoundockSystemTapVirtualInputConsumerSignature($0)
+        }
+    }
+
+    private func virtualInputConsumerCountDescription() -> String {
+        activeGlobalTap ? "auto" : ""
     }
 
     private static func microphonePermission() -> MicrophonePermissionState {
@@ -707,8 +616,9 @@ final class RouterViewModel: ObservableObject {
     }
 
     private func selectFallbacksIfNeeded() {
-        if !inputDevices.contains(where: { $0.uid == selectedInputUID }) {
-            selectedInputUID = inputDevices.first?.uid ?? ""
+        if !selectedInputUID.isEmpty,
+           !inputDevices.contains(where: { $0.uid == selectedInputUID }) {
+            selectedInputUID = ""
         }
     }
 }

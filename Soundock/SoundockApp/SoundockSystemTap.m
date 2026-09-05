@@ -16,61 +16,29 @@ struct SoundockSystemTap {
     AudioObjectID aggregate_id;
     AudioDeviceIOProcID io_proc_id;
     float *interleaved_scratch;
+    float *system_only_scratch;
     uint32_t max_callback_frames;
     bool source_interleaved;
     SoundockSystemTapState state;
     OSStatus last_error;
     _Atomic(uint64_t) callback_gate;
     SoundockRealtimeObserver *realtime_observer;
+    SoundockSystemTapFrameWriter system_only_writer;
+    void *system_only_writer_context;
+    SoundockMixerControl *system_only_mixer_control;
 };
 
 #define SOUNDOCK_TAP_CALLBACK_CLOSED (UINT64_C(1) << 63u)
 #define SOUNDOCK_TAP_CALLBACK_ACTIVE_MASK (SOUNDOCK_TAP_CALLBACK_CLOSED - UINT64_C(1))
 
-static AudioObjectID SoundockSystemTapProcessObjectForPID(pid_t pid)
-{
-    AudioObjectPropertyAddress address = {
-        kAudioHardwarePropertyTranslatePIDToProcessObject,
-        kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
-    };
-    AudioObjectID process_id = kAudioObjectUnknown;
-    UInt32 size = sizeof(process_id);
-    const OSStatus status = AudioObjectGetPropertyData(
-        kAudioObjectSystemObject,
-        &address,
-        sizeof(pid),
-        &pid,
-        &size,
-        &process_id
-    );
-    return status == noErr ? process_id : kAudioObjectUnknown;
-}
-
-static NSArray<NSNumber *> *SoundockSystemTapProcessesForBundleIDs(
-    const char * const *bundle_ids,
-    uint32_t bundle_id_count
+static NSArray<NSNumber *> *SoundockSystemTapVirtualInputConsumers(
+    NSString *virtual_device_uid
 )
 {
-    if(bundle_ids == NULL || bundle_id_count == 0u)
+    if(virtual_device_uid == nil || virtual_device_uid.length == 0u)
     {
         return @[];
     }
-    NSMutableSet<NSString *> *selected_bundle_ids = [NSMutableSet setWithCapacity:bundle_id_count];
-    for(uint32_t index = 0u; index < bundle_id_count; ++index)
-    {
-        if(bundle_ids[index] == NULL)
-        {
-            return @[];
-        }
-        NSString *bundle_id = [NSString stringWithUTF8String:bundle_ids[index]];
-        if(bundle_id == nil || bundle_id.length == 0u)
-        {
-            return @[];
-        }
-        [selected_bundle_ids addObject:bundle_id];
-    }
-
     AudioObjectPropertyAddress list_address = {
         kAudioHardwarePropertyProcessObjectList,
         kAudioObjectPropertyScopeGlobal,
@@ -105,34 +73,93 @@ static NSArray<NSNumber *> *SoundockSystemTapProcessesForBundleIDs(
 
     const uint32_t process_count = list_size / sizeof(AudioObjectID);
     NSMutableArray<NSNumber *> *matches = [NSMutableArray array];
-    const AudioObjectID self_process = SoundockSystemTapProcessObjectForPID(getpid());
-    AudioObjectPropertyAddress bundle_address = {
-        kAudioProcessPropertyBundleID,
+    AudioObjectPropertyAddress running_input_address = {
+        kAudioProcessPropertyIsRunningInput,
         kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    AudioObjectPropertyAddress input_devices_address = {
+        kAudioProcessPropertyDevices,
+        kAudioObjectPropertyScopeInput,
         kAudioObjectPropertyElementMain
     };
     for(uint32_t index = 0u; index < process_count; ++index)
     {
-        CFStringRef bundle_ref = NULL;
-        UInt32 bundle_size = sizeof(bundle_ref);
-        if(AudioObjectGetPropertyData(
-            process_ids[index],
-            &bundle_address,
-            0u,
-            NULL,
-            &bundle_size,
-            &bundle_ref) == noErr && bundle_ref != NULL)
+        UInt32 running_input = 0u;
+        UInt32 running_input_size = sizeof(running_input);
+        if(AudioObjectGetPropertyData(process_ids[index], &running_input_address,
+            0u, NULL, &running_input_size, &running_input) != noErr ||
+           running_input == 0u)
         {
-            NSString *bundle_id = CFBridgingRelease(bundle_ref);
-            if(process_ids[index] != self_process &&
-               [selected_bundle_ids containsObject:bundle_id])
+            continue;
+        }
+        UInt32 input_devices_size = 0u;
+        if(AudioObjectGetPropertyDataSize(process_ids[index], &input_devices_address,
+            0u, NULL, &input_devices_size) != noErr || input_devices_size == 0u ||
+           input_devices_size % sizeof(AudioObjectID) != 0u)
+        {
+            continue;
+        }
+        AudioObjectID *input_devices = malloc(input_devices_size);
+        if(input_devices == NULL)
+        {
+            continue;
+        }
+        const UInt32 allocated_input_devices_size = input_devices_size;
+        const OSStatus status = AudioObjectGetPropertyData(
+            process_ids[index], &input_devices_address, 0u, NULL,
+            &input_devices_size, input_devices);
+        if(status == noErr && input_devices_size <= allocated_input_devices_size &&
+           input_devices_size % sizeof(AudioObjectID) == 0u)
+        {
+            const uint32_t input_device_count = input_devices_size / sizeof(AudioObjectID);
+            for(uint32_t device_index = 0u;
+                device_index < input_device_count; ++device_index)
             {
-                [matches addObject:@(process_ids[index])];
+                AudioObjectPropertyAddress uid_address = {
+                    kAudioDevicePropertyDeviceUID,
+                    kAudioObjectPropertyScopeGlobal,
+                    kAudioObjectPropertyElementMain
+                };
+                CFStringRef device_uid_ref = NULL;
+                UInt32 device_uid_size = sizeof(device_uid_ref);
+                if(AudioObjectGetPropertyData(input_devices[device_index], &uid_address,
+                    0u, NULL, &device_uid_size, &device_uid_ref) == noErr &&
+                   device_uid_ref != NULL)
+                {
+                    NSString *device_uid = CFBridgingRelease(device_uid_ref);
+                    if([device_uid isEqualToString:virtual_device_uid])
+                    {
+                        [matches addObject:@(process_ids[index])];
+                        break;
+                    }
+                }
             }
         }
+        free(input_devices);
     }
     free(process_ids);
-    return matches;
+    return [matches sortedArrayUsingSelector:@selector(compare:)];
+}
+
+static void SoundockSystemTapWriteSystemOnly(
+    SoundockSystemTap *tap,
+    const float *source,
+    uint32_t frame_count
+)
+{
+    if(tap->system_only_writer == NULL ||
+       tap->system_only_mixer_control == NULL || source == NULL ||
+       frame_count == 0u)
+    {
+        return;
+    }
+    const SoundockMixerConfiguration configuration =
+        SoundockMixerControlGetConfiguration(tap->system_only_mixer_control);
+    SoundockMixerProcess(&configuration, source, frame_count, NULL, 0u,
+        tap->system_only_scratch, frame_count);
+    (void)tap->system_only_writer(tap->system_only_writer_context,
+        tap->system_only_scratch, frame_count);
 }
 
 static OSStatus SoundockSystemTapIOProc(
@@ -199,6 +226,8 @@ static OSStatus SoundockSystemTapIOProc(
                 : tap->max_callback_frames;
             (void)SoundockTapRingWriteFrames(
                 tap->ring, source + ((size_t)offset * 2u), chunk);
+            SoundockSystemTapWriteSystemOnly(
+                tap, source + ((size_t)offset * 2u), chunk);
             offset += chunk;
         }
         (void)atomic_fetch_sub_explicit(
@@ -249,6 +278,8 @@ static OSStatus SoundockSystemTapIOProc(
             tap->interleaved_scratch[(size_t)frame * 2u + 1u] = right[offset + frame];
         }
         (void)SoundockTapRingWriteFrames(tap->ring, tap->interleaved_scratch, chunk);
+        SoundockSystemTapWriteSystemOnly(
+            tap, tap->interleaved_scratch, chunk);
         offset += chunk;
     }
     (void)atomic_fetch_sub_explicit(
@@ -277,9 +308,18 @@ SoundockSystemTap *SoundockSystemTapCreate(
         free(tap);
         return NULL;
     }
+    tap->system_only_scratch = calloc(
+        (size_t)max_callback_frames * 2u, sizeof(float));
+    if(tap->system_only_scratch == NULL)
+    {
+        free(tap->interleaved_scratch);
+        free(tap);
+        return NULL;
+    }
     tap->realtime_observer = SoundockRealtimeObserverCreate();
     if(tap->realtime_observer == NULL)
     {
+        free(tap->system_only_scratch);
         free(tap->interleaved_scratch);
         free(tap);
         return NULL;
@@ -340,29 +380,24 @@ void SoundockSystemTapDestroy(SoundockSystemTap *tap)
     {
         SoundockSystemTapStop(tap);
         SoundockRealtimeObserverDestroy(tap->realtime_observer);
+        free(tap->system_only_scratch);
         free(tap->interleaved_scratch);
         free(tap);
     }
 }
 
-bool SoundockSystemTapStartForBundleIDs(
+bool SoundockSystemTapStartGlobalExcludingVirtualInputConsumers(
     SoundockSystemTap *tap,
-    const char * const *bundle_ids,
-    uint32_t bundle_id_count
+    const char *virtual_device_uid
 ) API_AVAILABLE(macos(14.2))
 {
-    if(tap == NULL || (bundle_id_count > 0u && bundle_ids == NULL))
+    if(tap == NULL || virtual_device_uid == NULL || virtual_device_uid[0] == '\0')
     {
         return false;
     }
     SoundockSystemTapStop(tap);
     SoundockRealtimeObserverReset(tap->realtime_observer);
     tap->last_error = noErr;
-    if(bundle_id_count == 0u)
-    {
-        return true;
-    }
-
     if(@available(macOS 14.2, *))
     {
         // Process taps are available on this deployment path.
@@ -374,17 +409,18 @@ bool SoundockSystemTapStartForBundleIDs(
         return false;
     }
 
-    NSMutableArray<NSNumber *> *processes = [
-        SoundockSystemTapProcessesForBundleIDs(bundle_ids, bundle_id_count) mutableCopy];
-    if(processes.count == 0u)
+    NSString *virtual_uid = [NSString stringWithUTF8String:virtual_device_uid];
+    if(virtual_uid == nil || virtual_uid.length == 0u)
     {
-        tap->state = kSoundockSystemTapWaitingForProcess;
-        return true;
+        tap->last_error = kAudioHardwareBadObjectError;
+        tap->state = kSoundockSystemTapFailed;
+        return false;
     }
+    NSArray<NSNumber *> *processes = SoundockSystemTapVirtualInputConsumers(virtual_uid);
 
     CATapDescription *description =
-        [[CATapDescription alloc] initStereoMixdownOfProcesses:processes];
-    description.name = @"Soundock Selected App Tap";
+        [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:processes];
+    description.name = @"Soundock Global System Audio Tap";
     description.UUID = [NSUUID UUID];
     description.privateTap = YES;
     description.muteBehavior = CATapUnmuted;
@@ -489,6 +525,48 @@ bool SoundockSystemTapStartForBundleIDs(
     }
     tap->state = kSoundockSystemTapRunning;
     return true;
+}
+
+uint64_t SoundockSystemTapVirtualInputConsumerSignature(
+    const char *virtual_device_uid
+)
+{
+    if(virtual_device_uid == NULL || virtual_device_uid[0] == '\0')
+    {
+        return 0u;
+    }
+    NSString *virtual_uid = [NSString stringWithUTF8String:virtual_device_uid];
+    if(virtual_uid == nil)
+    {
+        return 0u;
+    }
+    const NSArray<NSNumber *> *processes =
+        SoundockSystemTapVirtualInputConsumers(virtual_uid);
+    uint64_t signature = UINT64_C(1469598103934665603);
+    for(NSNumber *process in processes)
+    {
+        signature ^= process.unsignedIntValue;
+        signature *= UINT64_C(1099511628211);
+    }
+    // Differentiate no matching process from an unlikely hash collision.
+    signature ^= processes.count;
+    return signature;
+}
+
+void SoundockSystemTapSetSystemOnlyWriter(
+    SoundockSystemTap *tap,
+    SoundockSystemTapFrameWriter writer,
+    void *writer_context,
+    SoundockMixerControl *mixer_control
+)
+{
+    if(tap == NULL)
+    {
+        return;
+    }
+    tap->system_only_writer = writer;
+    tap->system_only_writer_context = writer_context;
+    tap->system_only_mixer_control = mixer_control;
 }
 
 SoundockSystemTapState SoundockSystemTapGetState(const SoundockSystemTap *tap)

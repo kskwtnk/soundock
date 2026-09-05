@@ -4,8 +4,8 @@ final class SoundockDiagnosticsRecorder {
     static let header = [
         "schema_version", "session_id", "wall_time", "monotonic_ns",
         "control_state", "input_state", "tap_state",
-        "input_uid", "selected_app_count", "selected_running_app_count",
-        "microphone_included", "inclusive_tap_enabled", "mixed_consumer_active", "reconnect_count",
+        "input_uid", "system_capture_mode", "virtual_input_consumer_detection",
+        "microphone_selected", "global_tap_enabled", "mixed_consumer_active", "reconnect_count",
         "last_disconnect_reason", "silence_started_monotonic_ns",
         "last_recovery_monotonic_ns",
         "input_sample_rate", "input_buffer_frames", "input_latency_frames",

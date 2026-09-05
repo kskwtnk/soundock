@@ -16,7 +16,8 @@ Monitor output機能とoutput streamは公開していません。
 - 選択状態が保存される
 - driverのインストール・アンインストールが正常に完了する
 
-仮想入力は物理マイクの包含をチェックボックスで切り替え、選択アプリinclusive tapの実装を追加済みです（選択アプリ経路の実機検証は未実施）。
+仮想入力は`None`を含む物理マイク選択と、global system-audio tapを実装済みです。Core Audioから
+`Soundock Virtual Device`を入力として使用中のprocessを検出して自動除外します（global tap経路の実機検証は未実施）。
 入力専用driverの実機での表示、マイクオン/オフ、0/1/複数選択、未選択音声の非混入、終了・再起動は未検証です。
 Developer ID、Intel/他macOSは未検証です。
 
@@ -29,7 +30,7 @@ Developer ID、Intel/他macOSは未検証です。
 Phase 3: mic取得・mix・virtual inputへ供給
    |
    v
-Phase 4: 選択アプリinclusive tap・drift/SRC・運用耐性・音声安全性
+Phase 4: global system-audio tap・自動除外・drift/SRC・運用耐性・音声安全性
    |
    v
 Release readiness: 署名・pkg・notarization・互換性試験
@@ -90,7 +91,7 @@ Phase 3完了時点は機能MVPです。独立クロック間の長時間安定�
 
 2026-09-03に実施した旧仕様の4 source組み合わせ、app再起動、権限取消・復帰、入力機器抜き差し、
 約198秒の双方向録音、および会議アプリ除外tapの結果は履歴として保持します。2026-09-04の仕様変更後の
-選択アプリ0/1/複数件、未選択音声の非混入、終了・再起動は未検証です。
+global system audio、System Audio Recording権限、自動除外、開始・終了時の再構成は未検証です。
 
 ## Phase 4 — 長時間安定性と製品品質
 
@@ -99,7 +100,7 @@ Phase 3完了時点は機能MVPです。独立クロック間の長時間安定�
 
 成果物:
 
-- 選択bundle IDを保存し、process objectだけを対象にするinclusive process tap
+- global tapと、virtual inputを実使用するprocess objectの自動除外
 - 0件・未起動時のマイクまたは無音経路と、選択解除・終了・再起動時の安全なtap再構成
 - 物理入力・process tap・仮想デバイス間の非同期SRC
 - リング充填量とhost/sample time観測によるクロックドリフト補正

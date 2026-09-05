@@ -3,14 +3,16 @@
 macOSに2チャンネル入力専用、48 kHz、Float32 PCMの`Soundock Virtual Device`を公開する
 AudioServerPlugInと、物理マイクを選択して保存するSwiftUIアプリです。
 
-これは**Phase 4の選択アプリ取り込み実装**です。AppのAUHALで物理マイクを取得し、XPC/Mach control
-helperと共有ringを経由して仮想入力へ供給します。物理マイクの包含はチェックボックスで切り替え、
-GUIで選択した0件以上のアプリだけをmacOS 14.2+のinclusive process tapから加えます。未選択アプリ、
-通知音、Meet/Zoom自身の音声など、選択対象外の音声は仮想入力へ渡しません。アプリの終了・再起動や
-PID変更はbundle IDを基準に非realtime側でtapを再構成し、停止・解除時は古い音声を無音化します。
+これは**Phase 4のグローバルシステム音声入力実装**です。macOS 14.2以降ではCore Audioのglobal
+process tapで通常のシステム再生音を取得し、XPC/Mach control helperと共有ringを経由して仮想入力へ供給します。
+Safari Web AppやChromium/Electronのhelperを含め、音を出すプロセスをアプリ名・bundle IDで選ぶ必要はありません。
+Core Audio process objectから`Soundock Virtual Device`を入力として実行中のプロセスを検出し、そのプロセスだけを
+global tapから自動除外してフィードバックループを防ぎます。開始・終了や除外対象の変化では、callbackを停止・drainし、
+tap ringとApp→Driver ringを新generationへ切り替えるため、切替前の音声は仮想入力へ継続しません。
+システム音声の取得にはmacOS 14.2以降と**System Audio Recording**権限が必要です。
 仮想出力とMonitor output機能は公開せず、macOSの出力先候補にSoundockを表示しません。
-app/driverのDebug build、主要host test、ad-hoc署名検証は確認済みですが、入力専用デバイスの実機表示と
-選択アプリ経路の音声分離は未検証です。他macOS/Intel、Developer ID配布も未検証です。
+app/driverのDebug build、主要host test、ad-hoc署名検証は確認済みですが、global tap、権限、
+自動除外、実機音声は未検証です。他macOS/Intel、Developer ID配布も未検証です。
 
 詳細は[設計書](docs/DESIGN.md)、[実装状況](docs/IMPLEMENTATION_STATUS.md)、
 [ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、
@@ -31,17 +33,14 @@ app/driverのDebug build、主要host test、ad-hoc署名検証は確認済み�
 
 ## 仮想入力へ取り込む音声
 
-アプリの「Include physical microphone」チェックボックスと「Apps to include in virtual input」で入力ソースを選択します。
+システム音声は常にグローバルに取り込みます。アプリ名、除外アプリ、代替アプリを選ぶUIはありません。
+物理マイクは`None`を含む選択式です。
 
-- マイクオン・アプリ0件: 物理マイクのみ
-- マイクオフ・アプリ1件以上: 選択アプリの音声のみ
-- マイクオン・アプリ1件以上: 選択アプリの音声 + 物理マイク
-- マイクオフ・アプリ0件: 無音
+- `None`: システム音声のみ
+- 物理マイクを選択: システム音声 + 選択した物理マイク
 
-選択状態はbundle ID、マイクの包含状態はUserDefaultsへ保存されます。選択アプリが終了している間は、
-マイクが有効ならマイクのみへ安全に切り替え、無効なら無音を維持します。
-再起動後にそのbundle IDのprocess tapを再構成します。process tapはmacOS 14.2以降で利用でき、
-それ以前のmacOSでは選択アプリ音声を取得せず、マイクのチェック状態に従ってマイクまたは無音を維持します。
+マイク選択はUserDefaultsへ保存されます。macOS 14.2未満またはSystem Audio Recording権限がない場合は
+システム音声を取得できません。マイクが選択され利用可能ならマイクのみを供給し、`None`なら無音を維持します。
 
 Appleサンプル由来コードのライセンスは`LICENSE.txt`を参照してください。
 
