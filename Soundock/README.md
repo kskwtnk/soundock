@@ -69,7 +69,7 @@ Mach/XPC control serviceのprocess間mappingは、管理者権限を使わない
 
 ### Phase 4開発診断
 
-アプリの`Start diagnostics`を明示的に押した場合だけ、音声を含まないring/callback統計を1秒ごとに
+アプリの`診断`を開いて`診断を開始`を明示的に押した場合だけ、音声を含まないring/callback統計を1秒ごとに
 `~/Library/Application Support/Soundock/Diagnostics/`のCSVへ保存します。停止後、次のコマンドで
 generation別のfill傾向、実効frame rate、ppm、予測XRUN時点をJSONへ集計できます。
 

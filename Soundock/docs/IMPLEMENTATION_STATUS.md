@@ -22,6 +22,8 @@
 - `Soundock-0.1.0.pkg`のnotarizationはAcceptedとなり、ticketのstapleとGatekeeper評価に成功
 - `Soundock-0.1.0.pkg`のapp署名には物理マイク用の`com.apple.security.device.audio-input` entitlementがなく、
   別Macで物理マイクのTCC許可を要求できないことを確認。修正は`0.1.1`として再署名・公証と別Mac実機確認が必要
+- `Soundock-0.1.1.pkg`では別Macで物理マイクのTCC許可まで確認したが、QuickTimeへのマイク音・システム音声は
+  未到達。入力経路のcallbackとring統計を画面から観測する`0.1.2`を作成して原因を切り分ける
 - clean machineでの新規導入・アップグレード・アンインストールは未検証
 
 ## Phase 1 — 完了（仕様変更前の履歴）
