@@ -1,0 +1,83 @@
+# チーム向けpreviewリリース手順
+
+この手順は、Soundockを開発者本人または少人数のテスターへ配るためのものです。生成するpkgには
+`Soundock.app`、HAL driver、control helper、LaunchDaemonが含まれます。インストールと更新には
+管理者権限と再起動が必要です。
+
+一般公開版として扱う前に、必ずnotarization/stapleと別Macでの導入試験を完了します。未公証pkgを
+「誰でも安全に導入できる正式版」として配布しません。
+
+## 事前条件
+
+- Apple Developer Programのメンバーシップが有効である
+- このMacのキーチェーンに、同じTeam IDの次の証明書と秘密鍵がある
+  - `Developer ID Application`
+  - `Developer ID Installer`
+- Xcodeとcommand line toolsが利用できる
+- working treeに意図しない変更がない
+
+証明書の秘密鍵、`.p12`、Apple IDのパスワード、app-specific password、App Store Connect API keyを
+リポジトリやGitHub Releaseへ保存してはいけません。
+
+## リリースを作る
+
+1. appとdriverの`CFBundleShortVersionString`を同じリリース版へ更新する。現在の初回preview版は
+   `0.1.0`である。
+2. リリース対象のcommitを確認し、テスト、実機確認、既知制約を
+   `IMPLEMENTATION_STATUS.md`へ記録する。
+3. キーチェーンに表示される証明書名を環境変数で渡してpkgを作成する。
+
+   ```sh
+   cd Soundock
+   SOUNDOCK_DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
+   SOUNDOCK_DEVELOPER_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
+   ./Scripts/build-release-package.sh 0.1.0
+   ```
+
+   スクリプトはhost test、Release build、app/driver/helperの署名検証、pkg署名検証を行い、
+   `.build/releases/Soundock-0.1.0.pkg`を生成する。署名できない場合は止まり、ad-hoc署名済みの
+   代替pkgを作らない。
+
+4. pkgをAppleへnotarizeし、ticketをstapleする。認証情報を安全なKeychain profileまたはCI secretとして
+   用意してから行う。この段階の自動化はDeveloper IDでの初回実行後に追加する。
+5. 生成された`Soundock-<version>.sha256`でchecksumを確認する。
+6. 署名したcommitへ`v0.1.0`形式のannotated tagを付け、GitHubのprivate Releaseへ公証済みpkg、
+   uninstall script、checksum、リリースノートを掲載する。
+
+## テスターの新規導入
+
+1. GitHub Releaseから公証済みのpkgをダウンロードする。
+2. Finderでpkgを開き、管理者認証をして導入する。
+3. **Macを再起動する。** このpkgはcoreaudiodやLaunchDaemonを途中で再起動しない。
+4. `/Applications/Soundock.app`を開き、`Driver detected`を確認する。
+5. System Audio Recording権限を許可し、会議アプリの入力として`Soundock Virtual Device`を選ぶ。
+
+テスターは、OS版、Macの種類、pkg版、導入可否、再起動後のdriver検出、権限、音声確認結果を報告します。
+エラーや音声トラブルの際、無関係なログ・録音・個人情報を添付しないようにします。
+
+## 更新
+
+1. Soundockと会議アプリを終了する。
+2. 新しい公証済みpkgを導入する。pkgは同じパスのapp、driver、helper、plistを置き換える。
+3. **Macを再起動する。**
+4. `Driver detected`と基本的な入力音声を確認する。
+
+driver、helper、control protocol、永続化形式の互換性を壊す変更は、更新前に移行・ロールバック設計を
+追加し、この文書とリリースノートに明記します。
+
+## 削除
+
+Releaseに添付した`uninstall-soundock-<version>.sh`を確認後、次をテスター本人が実行します。
+
+```sh
+sudo ./uninstall-soundock-0.1.0.sh --apply
+```
+
+その後にMacを再起動します。このスクリプトはapp、driver、helper、LaunchDaemonだけを削除し、`sudo`、
+coreaudiodの停止、再起動を自動では実行しません。
+
+## 現在の配布判断
+
+現時点では、Developer ID署名、公証、clean machineでの新規導入・更新・削除は未検証です。また、長時間
+安定性、再接続、対応macOS・Intel Macの互換性もリリースゲートを満たしていません。証明書が有効になった
+後の最初のpkgは、範囲を限定したpreviewとして検証します。

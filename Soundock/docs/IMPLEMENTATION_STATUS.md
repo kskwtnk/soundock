@@ -17,6 +17,9 @@
   手動導入環境でSystem Audio Recording権限、SafariのYouTube・YouTube Music→Meet、ChatGPT Liveの
   virtual-input consumer自動除外と物理mic変更後の復帰をsmoke確認。長時間、consumer開始・終了時の無音切替、
   他OS/Intel、Developer ID配布は未検証
+- Developer ID証明書が利用可能になった後に、app、driver、control helper、LaunchDaemonを署名して
+  installer pkgへまとめるスクリプトと手順を追加。証明書による実行、notarization/staple、clean machineでの
+  新規導入・アップグレード・アンインストールは未検証
 
 ## Phase 1 — 完了（仕様変更前の履歴）
 

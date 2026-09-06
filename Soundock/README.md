@@ -23,7 +23,8 @@ Developer ID配布は未検証です。
 [Phase 3実装計画](docs/PHASE3_PLAN.md)、
 [Phase 3実機検証手順](docs/PHASE3_VALIDATION.md)、
 [Phase 4実装計画](docs/PHASE4_PLAN.md)、
-[Phase 4計測・実機検証手順](docs/PHASE4_VALIDATION.md)を参照してください。
+[Phase 4計測・実機検証手順](docs/PHASE4_VALIDATION.md)、
+[変更履歴](CHANGELOG.md)、[チーム向けpreviewリリース手順](docs/RELEASE.md)を参照してください。
 
 ## 構成
 
@@ -115,6 +116,23 @@ sudo ./Scripts/uninstall-driver.sh --apply
 ```
 
 その後、Macを再起動します。
+
+## チーム向けpreview配布
+
+Developer ID証明書が利用可能になった後は、次のスクリプトがRelease buildを署名し、app、driver、
+control helper、LaunchDaemonを含む1つのinstaller pkgを作成します。証明書名はキーチェーンにある
+`Developer ID Application`と`Developer ID Installer`の表示名を指定します。
+
+```sh
+SOUNDOCK_DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
+SOUNDOCK_DEVELOPER_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
+./Scripts/build-release-package.sh 0.1.0
+```
+
+成果物は`.build/releases/`に作られます。作成されたpkgは**署名済みであっても、この時点では未公証**です。
+チームへ配る前に、[リリース手順](docs/RELEASE.md)に従ってnotarizationとstaple、別のMacでの
+新規導入・アップグレード確認を完了してください。受け手向けのインストール、更新、削除手順も同文書に
+あります。
 
 ## 本番配布
 
