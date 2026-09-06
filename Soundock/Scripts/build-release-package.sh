@@ -34,6 +34,7 @@ PAYLOAD_DIR="$WORK_DIR/payload"
 APP_BUNDLE="$PROJECT_DIR/.build/release-app/Build/Products/Release/Soundock.app"
 DRIVER_BUNDLE="$PROJECT_DIR/.build/release-driver/Build/Products/Release/SoundockDriver.driver"
 HELPER="$PROJECT_DIR/.build/control-service/com.kskwtnk.soundock.driver-control"
+APP_ENTITLEMENTS="$PROJECT_DIR/SoundockApp/SoundockApp.entitlements"
 PACKAGE="$RELEASE_DIR/Soundock-$VERSION.pkg"
 
 cleanup() {
@@ -68,7 +69,8 @@ if [ "$(bundle_version "$APP_BUNDLE")" != "$VERSION" ] || [ "$(bundle_version "$
   exit 65
 fi
 
-/usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp "$APP_BUNDLE"
+/usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp \
+  --entitlements "$APP_ENTITLEMENTS" "$APP_BUNDLE"
 /usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp "$DRIVER_BUNDLE"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$DRIVER_BUNDLE"

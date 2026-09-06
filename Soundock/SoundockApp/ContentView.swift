@@ -46,13 +46,15 @@ struct ContentView: View {
         }
     }
 
-    private var microphonePermissionRequired: Bool {
-        guard !model.selectedInputUID.isEmpty else { return false }
+    private var microphonePermissionMessage: String? {
+        guard !model.selectedInputUID.isEmpty else { return nil }
         switch model.microphonePermissionState {
-        case .denied, .restricted:
-            return true
+        case .denied:
+            return "マイクのアクセス許可をシステム設定で許可してください。"
+        case .restricted:
+            return "このMacではマイクへのアクセスが制限されています。"
         case .notRequired, .notDetermined, .authorized:
-            return false
+            return nil
         }
     }
 
@@ -61,8 +63,8 @@ struct ContentView: View {
             return ["Soundockのドライバをインストールしてください。"]
         }
         var messages: [String] = []
-        if microphonePermissionRequired {
-            messages.append("マイクのアクセス許可をシステム設定で許可してください。")
+        if let microphonePermissionMessage {
+            messages.append(microphonePermissionMessage)
         }
         if model.systemAudioCaptureUnavailable {
             if #available(macOS 14.2, *) {
@@ -74,7 +76,7 @@ struct ContentView: View {
 
         switch model.inputRouterState {
         case .waitingForPermission, .permissionDenied:
-            if !microphonePermissionRequired {
+            if microphonePermissionMessage == nil {
                 messages.append("マイクのアクセス許可をシステム設定で許可してください。")
             }
         case .unavailable:
