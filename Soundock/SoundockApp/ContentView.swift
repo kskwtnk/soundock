@@ -4,145 +4,113 @@ struct ContentView: View {
     @EnvironmentObject private var model: RouterViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Soundock")
-                        .font(.largeTitle.bold())
-                    Text("Global system audio and optional microphone → virtual input")
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(spacing: 16) {
+                Text("Soundock")
+                    .font(.largeTitle.bold())
                 driverStatus
             }
 
-            GroupBox("Physical devices") {
-                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 16) {
-                    GridRow {
-                        Label("Microphone", systemImage: "mic")
-                        Picker("", selection: $model.selectedInputUID) {
-                            Text("None").tag("")
-                            if model.inputDevices.isEmpty {
-                                Text("No physical microphone found")
-                                    .tag("")
-                            } else {
-                                ForEach(model.inputDevices) { device in
-                                    Text(device.inputLabel).tag(device.uid)
-                                }
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(minWidth: 390)
+            Picker("マイク", selection: $model.selectedInputUID) {
+                Text("なし").tag("")
+                if model.inputDevices.isEmpty {
+                    Text("使用可能なマイクがありません")
+                        .tag("")
+                } else {
+                    ForEach(model.inputDevices) { device in
+                        Text(device.inputLabel).tag(device.uid)
                     }
                 }
-                .padding(10)
             }
 
-            GroupBox("Current implementation") {
+            if !actionableStatusMessages.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("System audio is captured globally; no app selection is required.", systemImage: "checkmark.circle")
-                    Label("Processes using Soundock Virtual Device are automatically excluded.", systemImage: "checkmark.circle")
-                    Label("The driver publishes a 2-channel input stream only.", systemImage: "checkmark.circle")
-                    Label(inputStatusText, systemImage: inputStatusIcon)
-                    Text("Global system capture requires macOS 14.2 or later and the System Audio Recording permission.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("Microphone permission: \(model.microphonePermissionState.rawValue)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("Control: \(model.controlConnectionState) · Input route: \(String(describing: model.inputRouterState))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Text("Virtual input: Generation \(model.mixedRingGeneration) · Ring fill: \(model.mixedRingFillFrames) · Underrun: \(model.mixedUnderrunFrames) · Overrun: \(model.mixedOverrunFrames) frames")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Text("Virtual input indices: Write \(model.mixedWriteFrameIndex) · Read \(model.mixedReadFrameIndex) · Discarded \(model.mixedDiscardedFrames) frames")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Text("Global system tap: \(model.tapStateText) · Ring fill: \(model.tapRingFillFrames) · Overrun: \(model.tapRingOverrunFrames) frames")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Divider()
-                    HStack {
-                        Button(model.diagnosticsRecording ? "Stop diagnostics" : "Start diagnostics") {
-                            if model.diagnosticsRecording {
-                                model.stopDiagnostics()
-                            } else {
-                                model.startDiagnostics()
-                            }
+                    ForEach(actionableStatusMessages, id: \.self) { message in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                            Text(message)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        Text(model.diagnosticsRecording ? "Recording one sample per second" : "Developer diagnostics are off")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(model.diagnosticsRecording ? .orange : .secondary)
-                    }
-                    if !model.diagnosticsFilePath.isEmpty {
-                        Text("Diagnostics file: \(model.diagnosticsFilePath)")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-            }
-
-            if let error = model.errorMessage {
-                Text(error)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-            }
-
-            HStack {
-                Button("Refresh devices") {
-                    model.refresh(forceInputReconfigure: true)
-                }
-                Spacer()
-                Text("Install the driver manually; this app never runs sudo.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .font(.callout)
+                .foregroundStyle(.orange)
             }
         }
-        .padding(26)
+        .padding(.top, 16)
+        .padding(.bottom, 32)
+        .padding(.horizontal, 24)
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             model.refreshRouterStatus()
         }
     }
 
-    private var inputStatusText: String {
-        switch model.inputRouterState {
-        case .stopped: return "Virtual input capture is stopped."
-        case .waitingForPermission: return "Waiting for microphone permission."
-        case .permissionDenied: return "Microphone permission is denied. Virtual input remains silent."
-        case .connecting: return "Waiting for the driver control connection."
-        case .disconnected: return "Driver control is disconnected. Virtual input remains silent."
-        case .starting: return "Virtual input capture is starting."
-        case .running:
-            let microphoneText = model.selectedInputUID.isEmpty
-                ? "no microphone" : "the selected microphone"
-            if model.tapStateText == "Running" {
-                return "Global system audio and \(microphoneText) supply the virtual input."
-            }
-            return "The virtual input is waiting for global system audio capture."
-        case let .unavailable(reason): return "Virtual input source unavailable: \(reason)"
-        case let .unsupportedFormat(reason): return "Physical microphone unsupported: \(reason)"
-        case let .failed(reason): return "Physical microphone capture failed: \(reason)"
+    private var microphonePermissionRequired: Bool {
+        guard !model.selectedInputUID.isEmpty else { return false }
+        switch model.microphonePermissionState {
+        case .denied, .restricted:
+            return true
+        case .notRequired, .notDetermined, .authorized:
+            return false
         }
     }
 
-    private var inputStatusIcon: String {
-        model.inputRouterState == .running ? "mic.circle.fill" : "mic.circle"
+    private var actionableStatusMessages: [String] {
+        guard model.driverInstalled else {
+            return ["Soundockのドライバをインストールしてください。"]
+        }
+        var messages: [String] = []
+        if microphonePermissionRequired {
+            messages.append("マイクのアクセス許可をシステム設定で許可してください。")
+        }
+        if model.systemAudioCaptureUnavailable {
+            if #available(macOS 14.2, *) {
+                messages.append("システムオーディオ録音をシステム設定で許可してください。")
+            } else {
+                messages.append("システム音声の取り込みにはmacOS 14.2以降が必要です。")
+            }
+        }
+
+        switch model.inputRouterState {
+        case .waitingForPermission, .permissionDenied:
+            if !microphonePermissionRequired {
+                messages.append("マイクのアクセス許可をシステム設定で許可してください。")
+            }
+        case .unavailable:
+            if !model.systemAudioCaptureUnavailable {
+                messages.append("オーディオ入力を準備できません。アプリを再起動してください。")
+            }
+        case .running:
+            break
+        case .unsupportedFormat, .failed:
+            messages.append("選択したマイクを利用できません。別のマイクを選択してください。")
+        case .disconnected:
+            messages.append("Soundockのドライバへ接続できません。アプリを再起動してください。")
+        case .stopped, .connecting, .starting:
+            break
+        }
+        return messages
+    }
+
+    private var driverStatusText: String {
+        model.driverInstalled ? "ドライバを検出" : "要設定"
+    }
+
+    private var driverStatusColor: Color {
+        model.driverInstalled ? .green : .orange
     }
 
     private var driverStatus: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6){
             Circle()
-                .fill(model.driverInstalled ? Color.green : Color.orange)
-                .frame(width: 10, height: 10)
-            Text(model.driverInstalled ? "Driver detected" : "Driver not detected")
+                .fill(driverStatusColor)
+                .frame(width: 8, height: 8)
+            Text(driverStatusText)
                 .font(.callout.weight(.medium))
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
         .background(.quaternary, in: Capsule())
     }
 }

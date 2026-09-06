@@ -24,15 +24,15 @@ enum AudioInputRouterError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .componentUnavailable:
-            return "The AUHAL input component is unavailable."
+            return "オーディオ入力コンポーネントを利用できません。"
         case .mixerUnavailable:
-            return "The virtual input mixer is unavailable."
+            return "仮想入力ミキサーを利用できません。"
         case let .deviceUnavailable(uid):
-            return "The selected physical microphone is unavailable (\(uid))."
+            return "選択した物理マイクを利用できません（\(uid)）。"
         case let .unsupportedFormat(reason):
-            return "The selected physical microphone is not supported: \(reason)."
-        case let .coreAudio(status, operation):
-            return "\(operation) failed (Core Audio status \(status))."
+            return "選択した物理マイクは対応していません: \(reason)。"
+        case let .coreAudio(status, _):
+            return "オーディオ処理に失敗しました（ステータス \(status)）。"
         }
     }
 }
@@ -146,12 +146,12 @@ final class AudioInputRouter {
             throw error
         }
         guard device.inputChannels == 1 || device.inputChannels == 2 else {
-            let reason = "a mono or stereo input is required"
+            let reason = "モノラルまたはステレオの入力が必要です"
             state = .unsupportedFormat(reason)
             throw AudioInputRouterError.unsupportedFormat(reason)
         }
         guard let deviceID = try deviceService.prepareMVPInput(device) else {
-            let reason = "the input must support 48 kHz"
+            let reason = "入力は48 kHzに対応している必要があります"
             state = .unsupportedFormat(reason)
             throw AudioInputRouterError.unsupportedFormat(reason)
         }
@@ -197,7 +197,7 @@ final class AudioInputRouter {
         systemReaderContext: UnsafeMutableRawPointer?
     ) throws {
         guard configuration.maxCallbackFrames > 0 else {
-            throw AudioInputRouterError.unsupportedFormat("zero callback capacity")
+            throw AudioInputRouterError.unsupportedFormat("コールバック用バッファの容量が0です")
         }
         var description = AudioComponentDescription(
             componentType: kAudioUnitType_Output,
