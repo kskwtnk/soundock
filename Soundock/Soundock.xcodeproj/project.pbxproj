@@ -25,6 +25,7 @@
 		A10000000000000000000081 /* SoundockSystemTap.m in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000078 /* SoundockSystemTap.m */; };
 		A10000000000000000000082 /* SoundockRealtimeDiagnostics.c in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007A /* SoundockRealtimeDiagnostics.c */; };
 		A10000000000000000000083 /* SoundockDiagnosticsRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007C /* SoundockDiagnosticsRecorder.swift */; };
+		A10000000000000000000084 /* SoundockControlObservation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007D /* SoundockControlObservation.swift */; };
 		2D46CA7B17D6ADCA00049D4A /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 2D46CA7817D6AD8A00049D4A /* Localizable.strings */; };
 		2D616EF415B8C82500D598BD /* SoundockDriver.c in Sources */ = {isa = PBXBuildFile; fileRef = 2D616EF215B8C82500D598BD /* SoundockDriver.c */; };
 		2D7477AD1578168D00412279 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2D7477AC1578168D00412279 /* CoreFoundation.framework */; };
@@ -59,6 +60,7 @@
 		A1000000000000000000007A /* SoundockRealtimeDiagnostics.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SoundockRealtimeDiagnostics.c; sourceTree = "<group>"; };
 		A1000000000000000000007B /* SoundockRealtimeDiagnostics.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SoundockRealtimeDiagnostics.h; sourceTree = "<group>"; };
 		A1000000000000000000007C /* SoundockDiagnosticsRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundockDiagnosticsRecorder.swift; sourceTree = "<group>"; };
+		A1000000000000000000007D /* SoundockControlObservation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundockControlObservation.swift; sourceTree = "<group>"; };
 		240809789204617AC6E7E0C1 /* SampleCode.xcconfig */ = {isa = PBXFileReference; name = SampleCode.xcconfig; path = Configuration/SampleCode.xcconfig; sourceTree = "<group>"; };
 		28A5BED065690C77037B414B /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		2D616EF115B8C82500D598BD /* SoundockDriver-Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = "SoundockDriver-Info.plist"; sourceTree = "<group>"; };
@@ -161,6 +163,7 @@
 				A10000000000000000000078 /* SoundockSystemTap.m */,
 				A10000000000000000000079 /* SoundockSystemTap.h */,
 				A1000000000000000000007C /* SoundockDiagnosticsRecorder.swift */,
+				A1000000000000000000007D /* SoundockControlObservation.swift */,
 				A10000000000000000000017 /* SoundockApp-Bridging-Header.h */,
 				A10000000000000000000015 /* Info.plist */,
 			);
@@ -297,6 +300,7 @@
 				A10000000000000000000081 /* SoundockSystemTap.m in Sources */,
 				A10000000000000000000082 /* SoundockRealtimeDiagnostics.c in Sources */,
 				A10000000000000000000083 /* SoundockDiagnosticsRecorder.swift in Sources */,
+				A10000000000000000000084 /* SoundockControlObservation.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -58,7 +58,9 @@ final class RouterViewModel: ObservableObject {
     private var inputPropertyListener: AudioObjectPropertyListenerBlock?
     private var monitoredInputDeviceID = AudioDeviceID(kAudioObjectUnknown)
     private var microphonePermissionRequestInFlight = false
-    private var lastControlClientState = kSoundockAppRingClientStopped
+    private var controlObservation = SoundockControlObservation(
+        state: kSoundockAppRingClientStopped.rawValue
+    )
     private var isRefreshingDevices = false
     private var activeInputUID = ""
     private var activeVirtualInputConsumerSignature: UInt64 = 0
@@ -298,8 +300,11 @@ final class RouterViewModel: ObservableObject {
             case kSoundockAppRingClientConnected: controlConnectionState = "Connected"
             default: controlConnectionState = "Failed"
             }
-            if clientState != lastControlClientState {
-                lastControlClientState = clientState
+            // A revoke/configure round trip can finish between timer ticks.
+            // Connected -> Connected still needs a restart when the mapping changed.
+            if controlObservation.update(
+                state: clientState.rawValue, generation: mixedStats.generation
+            ) {
                 configureInputRouter()
             }
         } else {
@@ -349,6 +354,7 @@ final class RouterViewModel: ObservableObject {
             diagnosticsLastDisconnectReason = ""
             diagnosticsSilenceStartedNs = 0
             diagnosticsLastRecoveryNs = 0
+            refreshRouterStatus()
         } catch {
             diagnosticsRecording = false
             errorMessage = "診断の開始に失敗しました: \(error.localizedDescription)"

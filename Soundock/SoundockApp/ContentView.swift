@@ -60,7 +60,13 @@ struct ContentView: View {
                         }
                     }
 
-                    if model.diagnosticsRecording {
+                    if let error = model.errorMessage {
+                        Text(error)
+                            .foregroundStyle(.orange)
+                            .textSelection(.enabled)
+                    }
+
+                    if !model.diagnosticsFilePath.isEmpty {
                         Text(model.diagnosticsFilePath)
                             .font(.caption)
                             .textSelection(.enabled)

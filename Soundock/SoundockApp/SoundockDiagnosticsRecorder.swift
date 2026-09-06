@@ -8,7 +8,7 @@ final class SoundockDiagnosticsRecorder {
         "microphone_selected", "global_tap_enabled", "mixed_consumer_active", "reconnect_count",
         "last_disconnect_reason", "silence_started_monotonic_ns",
         "last_recovery_monotonic_ns",
-        "input_sample_rate", "input_buffer_frames", "input_latency_frames",
+        "input_sample_rate", "input_buffer_frames", "input_latency_frames", "input_safety_offset_frames",
         "mixed_valid", "mixed_generation", "mixed_capacity", "mixed_fill", "mixed_underrun",
         "mixed_overrun", "mixed_write_index", "mixed_read_index", "mixed_discarded",
         "tap_valid", "tap_generation", "tap_capacity", "tap_fill", "tap_underrun", "tap_overrun",
@@ -24,18 +24,23 @@ final class SoundockDiagnosticsRecorder {
     private var fileHandle: FileHandle?
     var isRecording: Bool { fileHandle != nil }
 
-    func start() throws -> URL {
+    func start(directory requestedDirectory: URL? = nil) throws -> URL {
         stop()
         let manager = FileManager.default
-        let base = try manager.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        )
-        let directory = base
-            .appendingPathComponent("Soundock", isDirectory: true)
-            .appendingPathComponent("Diagnostics", isDirectory: true)
+        let directory: URL
+        if let requestedDirectory {
+            directory = requestedDirectory
+        } else {
+            let base = try manager.url(
+                for: .applicationSupportDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: true
+            )
+            directory = base
+                .appendingPathComponent("Soundock", isDirectory: true)
+                .appendingPathComponent("Diagnostics", isDirectory: true)
+        }
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
 
         sessionID = UUID().uuidString.lowercased()
