@@ -3,19 +3,20 @@
 macOSに2チャンネル入力専用、48 kHz、Float32 PCMの`Soundock Virtual Device`を公開する
 AudioServerPlugInと、物理マイクを選択して保存するSwiftUIアプリです。
 
-これは**Phase 4のグローバルシステム音声入力実装**です。macOS 14.2以降ではCore Audioのglobal
-process tapで通常のシステム再生音を取得し、XPC/Mach control helperと共有ringを経由して仮想入力へ供給します。
-Safari Web AppやChromium/Electronのhelperを含め、音を出すプロセスをアプリ名・bundle IDで選ぶ必要はありません。
-Core Audio process objectから`Soundock Virtual Device`を入力として実行中のプロセスを検出し、そのプロセスだけを
-global tapから自動除外してフィードバックループを防ぎます。開始・終了や除外対象の変化では、callbackを停止・drainし、
+macOS 14.2以降ではCore Audioのglobal process tapで通常のシステム再生音を取得し、XPC/Mach control
+helperと共有ringを経由して仮想入力へ供給します。Safari Web AppやChromium/Electronのhelperを含め、
+音を出すプロセスをアプリ名・bundle IDで選ぶ必要はありません。Core Audio process objectから
+`Soundock Virtual Device`を入力として実行中のプロセスを検出し、そのプロセスだけをglobal tapから
+自動除外してフィードバックループを防ぎます。開始・終了や除外対象の変化では、callbackを停止・drainし、
 tap ringとApp→Driver ringを新generationへ切り替えるため、切替前の音声は仮想入力へ継続しません。
+driverとの接続が切れた場合はhelperが自動的に再接続し、切断前の音声を新しい接続へ引き継ぎません。
 システム音声の取得にはmacOS 14.2以降と**System Audio Recording**権限が必要です。
 仮想出力とMonitor output機能は公開せず、macOSの出力先候補にSoundockを表示しません。
 Xcode 26.1.1 / macOS 26.1 / Apple Siliconで、手動導入後にSystem Audio Recording権限を許可し、
 SafariのYouTube・YouTube Musicの音声がMeetへ届くことを確認しました。ChatGPT LiveがSoundockを入力に
 使用中は、ChatGPTプロセスの再生音がQuickTime録音・Meetへ入らず、入力を別マイクへ変更後は届くことも確認しました。
-これはprocess単位の自動除外が動作した証跡です。長時間、consumer開始・終了時の無音切替、他macOS/Intel、
-Developer ID配布は未検証です。
+これはprocess単位の自動除外が動作した証跡です。長時間、consumer開始・終了時の無音切替、他macOS/Intel
+Macの互換性は未検証です。
 
 詳細は[設計書](docs/DESIGN.md)、[実装状況](docs/IMPLEMENTATION_STATUS.md)、
 [ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、
@@ -25,13 +26,6 @@ Developer ID配布は未検証です。
 [Phase 4実装計画](docs/PHASE4_PLAN.md)、
 [Phase 4計測・実機検証手順](docs/PHASE4_VALIDATION.md)、
 [変更履歴](CHANGELOG.md)、[チーム向けpreviewリリース手順](docs/RELEASE.md)を参照してください。
-
-## 0.1.3後の接続修正について
-
-別Macの0.1.3で、音声取得callbackが動いているのにdriverが共有バッファを読まない状態を確認しました。
-0.1.4は接続失敗後の再試行とhelperの競合を修正し、診断欄にdriverの共有メモリ接続を追加しています。
-`アプリ → helper: Connected`だけではdriverの接続・録音成功を意味しません。
-別Macでの無音解消は未確認です。[検証手順](docs/RELEASE.md)を参照してください。
 
 ## 構成
 
@@ -73,19 +67,6 @@ Mach/XPC control serviceのprocess間mappingは、管理者権限を使わない
 ```sh
 ./Scripts/test-control-service.sh
 ```
-
-### Phase 4開発診断
-
-アプリの`診断`を開いて`診断を開始`を明示的に押した場合だけ、音声を含まないring/callback統計を1秒ごとに
-`~/Library/Application Support/Soundock/Diagnostics/`のCSVへ保存します。停止後、次のコマンドで
-generation別のfill傾向、実効frame rate、ppm、予測XRUN時点をJSONへ集計できます。
-
-```sh
-rtk ./Scripts/analyze-phase4-diagnostics.py \
-  "$HOME/Library/Application Support/Soundock/Diagnostics/<file>.csv"
-```
-
-これはPhase 4の開発・実機検証用です。既定では停止しており、音声sampleは保存しません。
 
 生成物:
 

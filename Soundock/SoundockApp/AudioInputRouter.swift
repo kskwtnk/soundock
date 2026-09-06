@@ -93,12 +93,6 @@ final class AudioInputRouter {
         SoundockRealtimeObserverDestroy(realtimeObserver)
     }
 
-    func realtimeSnapshot() -> SoundockRealtimeSnapshot? {
-        var snapshot = SoundockRealtimeSnapshot()
-        return SoundockRealtimeObserverGetSnapshot(realtimeObserver, &snapshot)
-            ? snapshot : nil
-    }
-
     func setSources(systemEnabled: Bool, microphoneEnabled: Bool) {
         // Source selection is an atomic mixer control read by the AUHAL
         // callback. The callback keeps its fixed buffers and simply omits a

@@ -38,43 +38,11 @@ struct ContentView: View {
                 .foregroundStyle(.orange)
             }
 
-            DisclosureGroup("診断") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("アプリ → helper: \(model.controlConnectionState)")
-                    Text("ドライバ: \(model.driverConnectionDescription)")
-                    Text("入力ルーター: \(String(describing: model.inputRouterState))")
-                    Text("System tap: \(model.tapStateText)")
-                    Text("マイク callback: \(model.inputCallbackCount) 回 / \(model.inputCallbackFrames) frames")
-                    Text("Tap callback: \(model.tapCallbackCount) 回 / \(model.tapCallbackFrames) frames")
-                    Text(
-                        "App→Driver ring: generation \(model.mixedRingGeneration), " +
-                        "write \(model.mixedWriteFrameIndex), read \(model.mixedReadFrameIndex), " +
-                        "fill \(model.mixedRingFillFrames)"
-                    )
-                    Text("Tap ring: fill \(model.tapRingFillFrames), overrun \(model.tapRingOverrunFrames)")
-
-                    Button(model.diagnosticsRecording ? "診断を停止" : "診断を開始") {
-                        if model.diagnosticsRecording {
-                            model.stopDiagnostics()
-                        } else {
-                            model.startDiagnostics()
-                        }
-                    }
-
-                    if let error = model.errorMessage {
-                        Text(error)
-                            .foregroundStyle(.orange)
-                            .textSelection(.enabled)
-                    }
-
-                    if !model.diagnosticsFilePath.isEmpty {
-                        Text(model.diagnosticsFilePath)
-                            .font(.caption)
-                            .textSelection(.enabled)
-                    }
-                }
-                .font(.callout.monospacedDigit())
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if let error = model.errorMessage {
+                Text(error)
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .textSelection(.enabled)
             }
         }
         .padding(.top, 16)
