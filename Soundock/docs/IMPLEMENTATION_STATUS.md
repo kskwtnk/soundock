@@ -1,5 +1,26 @@
 # 実装状況
 
+## 0.1.3修正候補 — 別Macの無音を調査中
+
+- `0.1.2`の診断CSVはheaderが52列、実データが53列で、最初のappendが必ず失敗していた。
+  不足していた`input_safety_offset_frames`を追加。開始直後にも1行を書き込み、
+  書込みエラーと停止後の保存先を診断欄に表示する。待ち時間や利用者の操作が原因ではない。
+- virtual-input consumerの変更時に音声処理を停止しgenerationを更新するが、XPCの
+  `Connected → Connecting → Connected`が1秒pollの間に完了すると、接続enumだけの比較では
+  再開処理を呼ばず無音になる不具合を修正。非zero generationの変化も再構成の契機とする。
+- 状態観測のhost testで高速reset、低速reset、欠落snapshot、同一generation、
+  helper再起動相当のgeneration減少を確認。実Swift CSV writerで53列のデータ行保存を確認。
+- Xcode 26.1.1 / macOS 26.6.2 / Apple Siliconでapp/driverのDebug buildとad-hoc署名検証に成功。
+- 同環境で既存ring/mixer/realtime/解析host test、app/driver Release build、
+  Developer ID署名済み`Soundock-0.1.3.pkg`作成とpkg署名検証に成功。
+  展開payloadのapp/driver/helper署名、マイクentitlement、factory symbol、plist/shell構文、
+  checksumも確認済み。
+- `Soundock-0.1.3.pkg`のApple公証はAccepted（submission:
+  `56e29536-6d7c-4c85-90b9-ee7f91b512ef`）。staple、ticket検証、Gatekeeperの
+  `Notarized Developer ID`評価、pkg署名検証、staple後のchecksum再生成・照合に成功。
+- この変更が報告された別Macの無音を解消するかは未検証。別Mac実録音・Intel/他OSも未検証。
+  build/host testの成功を音声到達の証拠として扱わない。
+
 ## 現行仕様（2026-09-05）
 
 - `Soundock Virtual Device`は2チャンネルのinput streamだけを公開し、output streamを公開しない

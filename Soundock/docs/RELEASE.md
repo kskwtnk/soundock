@@ -21,8 +21,8 @@
 
 ## リリースを作る
 
-1. appとdriverの`CFBundleShortVersionString`を同じリリース版へ更新する。次の診断用preview版は
-   `0.1.2`である。
+1. appとdriverの`CFBundleShortVersionString`を同じリリース版へ更新する。現在の修正候補版は
+   `0.1.3`である。
 2. リリース対象のcommitを確認し、テスト、実機確認、既知制約を
    `IMPLEMENTATION_STATUS.md`へ記録する。
 3. キーチェーンに表示される証明書名を環境変数で渡してpkgを作成する。
@@ -94,3 +94,11 @@ pkgは、範囲を限定したpreviewとして検証します。
 `0.1.0`には物理マイク用entitlementがなく、物理マイクのTCC許可を要求できません。`0.1.1`では物理マイク許可まで
 確認しましたが、別MacのQuickTimeへマイク音・システム音声が届かない事象を確認しています。`0.1.2`はcallbackと
 ring統計を表示する診断用previewであり、入力経路の原因を切り分けるまで通常利用向けには配布しません。
+
+`0.1.3`ではgeneration更新後の再開見逃しと診断CSVの列数不一致を修正しています。
+Apple公証Accepted、staple、ticket検証、Gatekeeper評価、staple後のchecksum照合は完了しました。
+別Macでの無音解消は未確認です。別Mac確認は、既存版の上書き導入と再起動（アンインストール不要）で行います。
+QuickTimeの新規オーディオ収録を開いた状態でSoundockの診断を開始し、システム音を再生してマイクへ発声します。
+合格条件は実録音で両方の音を確認でき、QuickTimeの収録ウィンドウを閉じて再度開いた後も音声が復帰することです。
+CSVは開始直後にデータ行が入り、継続中は毎秒増える必要があります。まだ無音の場合、診断停止後も表示される
+保存先のCSVでControl、input/tap callback、mixed write/readのどこが止まっているかを判定します。
