@@ -37,6 +37,38 @@ struct ContentView: View {
                 .font(.callout)
                 .foregroundStyle(.orange)
             }
+
+            DisclosureGroup("診断") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Control: \(model.controlConnectionState)")
+                    Text("入力ルーター: \(String(describing: model.inputRouterState))")
+                    Text("System tap: \(model.tapStateText)")
+                    Text("マイク callback: \(model.inputCallbackCount) 回 / \(model.inputCallbackFrames) frames")
+                    Text("Tap callback: \(model.tapCallbackCount) 回 / \(model.tapCallbackFrames) frames")
+                    Text(
+                        "App→Driver ring: generation \(model.mixedRingGeneration), " +
+                        "write \(model.mixedWriteFrameIndex), read \(model.mixedReadFrameIndex), " +
+                        "fill \(model.mixedRingFillFrames)"
+                    )
+                    Text("Tap ring: fill \(model.tapRingFillFrames), overrun \(model.tapRingOverrunFrames)")
+
+                    Button(model.diagnosticsRecording ? "診断を停止" : "診断を開始") {
+                        if model.diagnosticsRecording {
+                            model.stopDiagnostics()
+                        } else {
+                            model.startDiagnostics()
+                        }
+                    }
+
+                    if model.diagnosticsRecording {
+                        Text(model.diagnosticsFilePath)
+                            .font(.caption)
+                            .textSelection(.enabled)
+                    }
+                }
+                .font(.callout.monospacedDigit())
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.top, 16)
         .padding(.bottom, 32)

@@ -28,6 +28,10 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var systemAudioCaptureUnavailable = false
     @Published private(set) var tapRingFillFrames: UInt64 = 0
     @Published private(set) var tapRingOverrunFrames: UInt64 = 0
+    @Published private(set) var inputCallbackCount: UInt64 = 0
+    @Published private(set) var inputCallbackFrames: UInt64 = 0
+    @Published private(set) var tapCallbackCount: UInt64 = 0
+    @Published private(set) var tapCallbackFrames: UInt64 = 0
     @Published private(set) var controlConnectionState = "Stopped"
     @Published private(set) var diagnosticsRecording = false
     @Published private(set) var diagnosticsFilePath = ""
@@ -272,6 +276,21 @@ final class RouterViewModel: ObservableObject {
                 tapRingFillFrames = tapStats.fill_frames
                 tapRingOverrunFrames = tapStats.overrun_frames
             }
+            if let inputClock = inputRouter.realtimeSnapshot() {
+                inputCallbackCount = inputClock.callback_count
+                inputCallbackFrames = inputClock.frame_count
+            } else {
+                inputCallbackCount = 0
+                inputCallbackFrames = 0
+            }
+            var tapClock = SoundockRealtimeSnapshot()
+            if SoundockSystemTapGetRealtimeSnapshot(systemTap, &tapClock) {
+                tapCallbackCount = tapClock.callback_count
+                tapCallbackFrames = tapClock.frame_count
+            } else {
+                tapCallbackCount = 0
+                tapCallbackFrames = 0
+            }
             let clientState = SoundockAppRingClientGetState(ringClient)
             switch clientState {
             case kSoundockAppRingClientStopped: controlConnectionState = "Stopped"
@@ -292,6 +311,10 @@ final class RouterViewModel: ObservableObject {
             mixedConsumerActive = false
             previousMixedGeneration = 0
             previousMixedReadIndex = 0
+            inputCallbackCount = 0
+            inputCallbackFrames = 0
+            tapCallbackCount = 0
+            tapCallbackFrames = 0
         }
         switch SoundockSystemTapGetState(systemTap) {
         case kSoundockSystemTapRunning:
