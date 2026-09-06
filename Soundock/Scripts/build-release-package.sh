@@ -79,13 +79,14 @@ fi
   "$PAYLOAD_DIR/Library/PrivilegedHelperTools" \
   "$PAYLOAD_DIR/Library/LaunchDaemons" \
   "$RELEASE_DIR"
-/usr/bin/ditto "$APP_BUNDLE" "$PAYLOAD_DIR/Applications/Soundock.app"
-/usr/bin/ditto "$DRIVER_BUNDLE" "$PAYLOAD_DIR/Library/Audio/Plug-Ins/HAL/SoundockDriver.driver"
+/usr/bin/ditto --norsrc --noextattr "$APP_BUNDLE" "$PAYLOAD_DIR/Applications/Soundock.app"
+/usr/bin/ditto --norsrc --noextattr "$DRIVER_BUNDLE" "$PAYLOAD_DIR/Library/Audio/Plug-Ins/HAL/SoundockDriver.driver"
 /usr/bin/install -m 755 "$HELPER" \
   "$PAYLOAD_DIR/Library/PrivilegedHelperTools/com.kskwtnk.soundock.driver-control"
 /usr/bin/install -m 644 \
   "$PROJECT_DIR/SoundockControlService/com.kskwtnk.soundock.driver-control.plist" \
   "$PAYLOAD_DIR/Library/LaunchDaemons/com.kskwtnk.soundock.driver-control.plist"
+/usr/bin/xattr -cr "$PAYLOAD_DIR"
 
 /usr/bin/pkgbuild --root "$PAYLOAD_DIR" \
   --identifier com.kskwtnk.soundock.installer \

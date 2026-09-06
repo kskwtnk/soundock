@@ -39,8 +39,16 @@
    代替pkgを作らない。
 
 4. pkgをAppleへnotarizeし、ticketをstapleする。認証情報を安全なKeychain profileまたはCI secretとして
-   用意してから行う。この段階の自動化はDeveloper IDでの初回実行後に追加する。
-5. 生成された`Soundock-<version>.sha256`でchecksumを確認する。
+   用意してから行う。この段階の自動化はDeveloper IDでの初回実行後に追加する。stapleはpkgを更新するため、
+   完了後にchecksumを作り直す。
+
+   ```sh
+   cd .build/releases
+   shasum -a 256 Soundock-0.1.0.pkg uninstall-soundock-0.1.0.sh \
+     > Soundock-0.1.0.sha256
+   ```
+
+5. 作り直した`Soundock-<version>.sha256`でchecksumを確認する。
 6. 署名したcommitへ`v0.1.0`形式のannotated tagを付け、GitHubのprivate Releaseへ公証済みpkg、
    uninstall script、checksum、リリースノートを掲載する。
 
@@ -78,6 +86,7 @@ coreaudiodの停止、再起動を自動では実行しません。
 
 ## 現在の配布判断
 
-現時点では、Developer ID署名、公証、clean machineでの新規導入・更新・削除は未検証です。また、長時間
-安定性、再接続、対応macOS・Intel Macの互換性もリリースゲートを満たしていません。証明書が有効になった
-後の最初のpkgは、範囲を限定したpreviewとして検証します。
+Developer ID Application / Installerによる`0.1.0` pkgの署名、Apple notarizationのAccepted、ticketのstaple、
+Gatekeeper評価、展開後のapp・driver・helperの署名検証は完了しています。clean machineでの新規導入・更新・削除は
+未検証です。また、長時間安定性、再接続、対応macOS・Intel Macの互換性もリリースゲートを満たしていません。最初の
+pkgは、範囲を限定したpreviewとして検証します。
