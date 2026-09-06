@@ -8,6 +8,11 @@ GitHub Releaseの版に一致させます。
 
 ## [Unreleased]
 
+- driverの初回接続失敗後に自動再接続しない不具合を修正
+- helperのapp/driver処理を直列化し、再接続時は古い音声を破棄して新しい共有バッファを配布
+- 接続先をsystem helperへ固定し、診断画面とCSVへdriverの共有メモリ受領世代を追加
+- 0.1.3で報告された別Macの無音は修正版pkgでの実録音が未確認
+
 - 長時間安定性、再接続、対応macOSとIntel Macの互換性は、まだ正式リリースの合格条件を満たしていない
 
 ## [0.1.3] - 公証済み修正preview
