@@ -10,7 +10,7 @@ GitHub Releaseの版に一致させます。
 
 - 長時間安定性、再接続、対応macOSとIntel Macの互換性は、まだ正式リリースの合格条件を満たしていない
 
-## [0.1.3] - 修正候補（未公開）
+## [0.1.3] - 公証済み修正preview
 
 ### Fixed
 
@@ -21,8 +21,9 @@ GitHub Releaseの版に一致させます。
 ### Verification
 
 - 状態遷移・CSV実書込みの回帰テスト、app/driver Debug buildとad-hoc署名検証に成功
-- 既存host test、Release build、Developer ID署名済みpkg作成・展開payload署名検証に成功（未公証）
-- 別Macで報告された無音の解消は未確認。公証・別Mac実録音を完了するまでは通常利用向けと扱わない
+- 既存host test、Release build、Developer ID署名済みpkg作成・展開payload署名検証に成功
+- Apple公証Accepted、staple・ticket検証、Gatekeeper評価、checksum照合に成功
+- 別Macで報告された無音の解消は未確認。別Mac実録音を完了するまでは通常利用向けと扱わない
 
 ## [0.1.0] - 未公開preview
 

@@ -14,8 +14,11 @@
 - 同環境で既存ring/mixer/realtime/解析host test、app/driver Release build、
   Developer ID署名済み`Soundock-0.1.3.pkg`作成とpkg署名検証に成功。
   展開payloadのapp/driver/helper署名、マイクentitlement、factory symbol、plist/shell構文、
-  checksumも確認済み。pkgは未公証・未公開。
-- この変更が報告された別Macの無音を解消するかは未検証。公証・別Mac実録音・Intel/他OSも未検証。
+  checksumも確認済み。
+- `Soundock-0.1.3.pkg`のApple公証はAccepted（submission:
+  `56e29536-6d7c-4c85-90b9-ee7f91b512ef`）。staple、ticket検証、Gatekeeperの
+  `Notarized Developer ID`評価、pkg署名検証、staple後のchecksum再生成・照合に成功。
+- この変更が報告された別Macの無音を解消するかは未検証。別Mac実録音・Intel/他OSも未検証。
   build/host testの成功を音声到達の証拠として扱わない。
 
 ## 現行仕様（2026-09-05）
