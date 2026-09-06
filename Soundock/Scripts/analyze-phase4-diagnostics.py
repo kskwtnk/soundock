@@ -200,7 +200,7 @@ def main():
         if missing:
             raise SystemExit("diagnostic CSV is missing columns: " + ", ".join(missing))
         rows = list(reader)
-    if not rows or any(row.get("schema_version") != "4" for row in rows):
+    if not rows or any(row.get("schema_version") not in {"4", "5"} for row in rows):
         raise SystemExit("unsupported or empty diagnostic CSV")
     payload = json.dumps(analyze(rows, args.warmup_seconds), indent=2, sort_keys=True)
     if args.output:

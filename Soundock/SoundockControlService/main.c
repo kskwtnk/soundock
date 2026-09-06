@@ -24,6 +24,7 @@ typedef struct SoundockControlState {
     xpc_object_t system_ring_object;
     xpc_object_t mixed_ring_object;
     uint64_t generation;
+    uint64_t driver_ready_generation;
 } SoundockControlState;
 
 static SoundockControlState gState;
@@ -63,6 +64,7 @@ static void SoundockDestroyRing(void)
         gState.mixed_ring = NULL;
     }
     gState.mapped_size = 0u;
+    gState.driver_ready_generation = 0u;
 }
 
 static bool SoundockCreateRing(void)
@@ -192,6 +194,18 @@ static void SoundockSendRevoke(xpc_connection_t peer)
     xpc_release(message);
 }
 
+static void SoundockSendDriverStatus(void)
+{
+    if(gState.app == NULL) { return; }
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
+    xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
+        SOUNDOCK_CONTROL_COMMAND_DRIVER_STATUS);
+    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION,
+        gState.driver_ready_generation);
+    xpc_connection_send_message(gState.app, message);
+    xpc_release(message);
+}
+
 static void SoundockSendConfiguration(xpc_connection_t peer)
 {
     if(peer == NULL || gState.system_ring_object == NULL || gState.mixed_ring_object == NULL)
@@ -229,6 +243,8 @@ static void SoundockSendConfiguration(xpc_connection_t peer)
         SOUNDOCK_CONTROL_KEY_MIXED_RING,
         gState.mixed_ring_object
     );
+    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION,
+        gState.driver_ready_generation);
     xpc_connection_send_message(peer, message);
     xpc_release(message);
 }
@@ -315,8 +331,31 @@ static void SoundockRegisterPeer(xpc_connection_t peer, const char *role)
 
     if(strcmp(role, SOUNDOCK_CONTROL_ROLE_DRIVER) == 0)
     {
+        if(gState.driver == peer)
+        {
+            SoundockSendConfiguration(peer);
+            return;
+        }
+        if(gState.driver != NULL && gState.driver != peer)
+        {
+            xpc_connection_cancel(gState.driver);
+        }
         SoundockReleaseConnection(&gState.driver);
+        gState.driver_ready_generation = 0u;
+        SoundockSendDriverStatus();
         gState.driver = xpc_retain(peer);
+        if(gState.app != NULL)
+        {
+            // Never hand a newly connected driver audio accumulated while it
+            // was absent. Revoke the app and allocate a fresh generation.
+            SoundockSendRevoke(gState.app);
+            if(!SoundockCreateRing())
+            {
+                SoundockSendError(gState.app, "unable to create shared ring for driver");
+                return;
+            }
+            SoundockSendConfiguration(gState.app);
+        }
         SoundockSendConfiguration(gState.driver);
         return;
     }
@@ -359,12 +398,26 @@ static void SoundockHandleMessage(xpc_connection_t peer, xpc_object_t event)
             if(peer == gState.driver)
             {
                 SoundockReleaseConnection(&gState.driver);
+                gState.driver_ready_generation = 0u;
+                SoundockSendDriverStatus();
+                SoundockSendRevoke(gState.app);
+                SoundockDestroyRing();
             }
         }
         return;
     }
 
     const char *command = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_COMMAND);
+    if(command != NULL && strcmp(command, SOUNDOCK_CONTROL_COMMAND_DRIVER_READY) == 0)
+    {
+        const uint64_t generation = xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_GENERATION);
+        if(peer == gState.driver && gState.mixed_ring != NULL && generation == gState.generation)
+        {
+            gState.driver_ready_generation = generation;
+            SoundockSendDriverStatus();
+        }
+        return;
+    }
     if(command != NULL &&
        strcmp(command, SOUNDOCK_CONTROL_COMMAND_RESET_GENERATION) == 0)
     {
@@ -397,6 +450,9 @@ static void SoundockHandleMessage(xpc_connection_t peer, xpc_object_t event)
 
 static void SoundockAcceptConnection(xpc_connection_t peer)
 {
+    // Accepted peers do not inherit the listener queue. Serialize all access to
+    // gState, including app resets racing driver registration/disconnection.
+    xpc_connection_set_target_queue(peer, dispatch_get_main_queue());
     xpc_connection_set_event_handler(peer, ^(xpc_object_t event) {
         SoundockHandleMessage(peer, event);
     });

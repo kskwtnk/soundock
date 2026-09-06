@@ -26,15 +26,15 @@ struct SoundockAppStateTests {
         let recorder = SoundockDiagnosticsRecorder()
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let url = try recorder.start(directory: directory)
-        // v4 serializer layout: connection + timing + two rings + two clocks.
-        let fields = (0..<(17 + 4 + 9 + 9 + 7 + 7)).map(String.init)
+        // v5 serializer layout: driver acknowledgement appended to connection + timing + two rings + two clocks.
+        let fields = (0..<(17 + 4 + 9 + 9 + 7 + 7 + 1)).map(String.init)
         precondition(SoundockDiagnosticsRecorder.header.count == fields.count)
         precondition(SoundockDiagnosticsRecorder.header[20] == "input_safety_offset_frames")
         try recorder.append(fields)
         recorder.stop()
         let rows = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
         precondition(rows.count == 2)
-        precondition(rows[1].split(separator: ",").count == 53)
+        precondition(rows[1].split(separator: ",").count == 54)
         precondition(!recorder.isRecording)
         print("App state and CSV writer regression tests passed: \(url.path)")
     }

@@ -1,6 +1,9 @@
+import csv
+import io
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest import mock
 
 MODULE_PATH = Path(__file__).parents[1] / "Scripts" / "analyze-phase4-diagnostics.py"
 SPEC = importlib.util.spec_from_file_location("phase4_diagnostics", MODULE_PATH)
@@ -30,6 +33,29 @@ class Phase4DiagnosticsTests(unittest.TestCase):
                 f"{ring}_discarded": "0",
             })
         return row
+
+    def test_cli_accepts_v4_and_v5_csv(self):
+        for version in ("4", "5"):
+            with self.subTest(version=version):
+                rows = []
+                for second in (0, 1):
+                    row = dict.fromkeys(MODULE.REQUIRED_COLUMNS, "")
+                    row.update(self.row(second, write=48_000 * second, read=48_000 * second))
+                    row["schema_version"] = version
+                    if version == "5":
+                        row["driver_ready_generation"] = "1"
+                    rows.append(row)
+                source = io.StringIO()
+                writer = csv.DictWriter(source, fieldnames=rows[0].keys())
+                writer.writeheader()
+                writer.writerows(rows)
+                source.seek(0)
+                output = io.StringIO()
+                with mock.patch.object(Path, "open", return_value=source), \
+                     mock.patch("sys.argv", ["analyze", "input.csv", "--warmup-seconds", "0"]), \
+                     mock.patch("sys.stdout", output):
+                    MODULE.main()
+                self.assertIn('"consumer_frames_per_second": 48000.0', output.getvalue())
 
     def test_rates_slope_ppm_and_prediction(self):
         rows = [self.row(second, fill=100 + second, write=48_000 * second,
