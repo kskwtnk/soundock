@@ -21,8 +21,8 @@
 
 ## リリースを作る
 
-1. appとdriverの`CFBundleShortVersionString`を同じリリース版へ更新する。現在の初回preview版は
-   `0.1.0`である。
+1. appとdriverの`CFBundleShortVersionString`を同じリリース版へ更新する。次の修正版preview版は
+   `0.1.1`である。
 2. リリース対象のcommitを確認し、テスト、実機確認、既知制約を
    `IMPLEMENTATION_STATUS.md`へ記録する。
 3. キーチェーンに表示される証明書名を環境変数で渡してpkgを作成する。
@@ -57,7 +57,7 @@
 1. GitHub Releaseから公証済みのpkgをダウンロードする。
 2. Finderでpkgを開き、管理者認証をして導入する。
 3. **Macを再起動する。** このpkgはcoreaudiodやLaunchDaemonを途中で再起動しない。
-4. `/Applications/Soundock.app`を開き、`Driver detected`を確認する。
+4. `/Applications/Soundock.app`を開き、緑色の`ドライバを検出`表示を確認する。
 5. System Audio Recording権限を許可し、会議アプリの入力として`Soundock Virtual Device`を選ぶ。
 
 テスターは、OS版、Macの種類、pkg版、導入可否、再起動後のdriver検出、権限、音声確認結果を報告します。
@@ -90,3 +90,6 @@ Developer ID Application / Installerによる`0.1.0` pkgの署名、Apple notari
 Gatekeeper評価、展開後のapp・driver・helperの署名検証は完了しています。clean machineでの新規導入・更新・削除は
 未検証です。また、長時間安定性、再接続、対応macOS・Intel Macの互換性もリリースゲートを満たしていません。最初の
 pkgは、範囲を限定したpreviewとして検証します。
+
+`0.1.0`には物理マイク用entitlementがなく、物理マイクのTCC許可を要求できません。システム音声だけを使う場合を
+除き、この版をテスト対象にしません。修正版`0.1.1`で別Macの物理マイク許可と入力音声を確認してから配布します。

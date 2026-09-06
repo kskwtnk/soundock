@@ -154,7 +154,7 @@ macOS 14.2未満ではglobal process tapを利用できないため、システ�
 
 ### 権限
 
-- 物理マイク: `NSMicrophoneUsageDescription`とユーザー許可
+- 物理マイク: `NSMicrophoneUsageDescription`、`com.apple.security.device.audio-input` entitlementとユーザー許可
 - Core Audio tap: `NSAudioCaptureUsageDescription`とSystem Audio Recording許可（macOS 14.2+）
 - AudioServerPlugIn自体にDriverKit entitlementは不要
 - AudioDriverKitを選ぶ場合のみ`com.apple.developer.driverkit`、DriverKit Audio Family等が必要

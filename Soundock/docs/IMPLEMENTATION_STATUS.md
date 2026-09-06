@@ -20,6 +20,8 @@
 - Developer ID証明書でapp、driver、control helperを署名し、installer pkg `Soundock-0.1.0.pkg`を作成。
   app/driver/helperとpkgの署名検証、展開後payloadの署名検証に成功
 - `Soundock-0.1.0.pkg`のnotarizationはAcceptedとなり、ticketのstapleとGatekeeper評価に成功
+- `Soundock-0.1.0.pkg`のapp署名には物理マイク用の`com.apple.security.device.audio-input` entitlementがなく、
+  別Macで物理マイクのTCC許可を要求できないことを確認。修正は`0.1.1`として再署名・公証と別Mac実機確認が必要
 - clean machineでの新規導入・アップグレード・アンインストールは未検証
 
 ## Phase 1 — 完了（仕様変更前の履歴）

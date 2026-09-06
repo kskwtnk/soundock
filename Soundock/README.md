@@ -103,7 +103,7 @@ sudo ./Scripts/install-driver.sh --apply \
 実行中の音声アプリを中断するため、このリポジトリでは自動実行しません。
 
 再起動後にAudio MIDI設定またはサウンド設定の入力デバイス一覧で`Soundock Virtual Device`を確認し、
-GUIアプリを起動して`Driver detected`になることを確認します。
+GUIアプリの緑色の`ドライバを検出`表示を確認します。
 
 識別子はアプリ`com.kskwtnk.soundock`、ドライバ`com.kskwtnk.soundock.driver`、
 仮想デバイスUID`com.kskwtnk.soundock.device`です。GUIの通常PickerはVirtualおよび
