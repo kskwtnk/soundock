@@ -7,7 +7,7 @@ struct AudioDevice: Identifiable, Hashable {
     let name: String
     let inputChannels: Int
 
-    var inputLabel: String { "\(name) — \(inputChannels) ch" }
+    var inputLabel: String { name }
 }
 
 struct AudioDeviceTiming {
@@ -23,10 +23,10 @@ enum AudioDeviceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case let .coreAudio(status, operation):
-            return "\(operation) failed (Core Audio status \(status))."
-        case let .malformedProperty(property):
-            return "Core Audio returned malformed \(property) data."
+        case let .coreAudio(status, _):
+            return "オーディオ処理に失敗しました（ステータス \(status)）。"
+        case .malformedProperty:
+            return "オーディオデバイスから不正なデータを受信しました。"
         }
     }
 }

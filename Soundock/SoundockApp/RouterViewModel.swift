@@ -25,6 +25,7 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var mixedReadFrameIndex: UInt64 = 0
     @Published private(set) var mixedDiscardedFrames: UInt64 = 0
     @Published private(set) var tapStateText = "Stopped"
+    @Published private(set) var systemAudioCaptureUnavailable = false
     @Published private(set) var tapRingFillFrames: UInt64 = 0
     @Published private(set) var tapRingOverrunFrames: UInt64 = 0
     @Published private(set) var controlConnectionState = "Stopped"
@@ -154,7 +155,7 @@ final class RouterViewModel: ObservableObject {
         if status == noErr {
             deviceListListener = listener
         } else {
-            errorMessage = "Registering the audio device listener failed (Core Audio status \(status))."
+            errorMessage = "オーディオデバイスの監視登録に失敗しました（ステータス \(status)）。"
         }
     }
 
@@ -293,10 +294,14 @@ final class RouterViewModel: ObservableObject {
             previousMixedReadIndex = 0
         }
         switch SoundockSystemTapGetState(systemTap) {
-        case kSoundockSystemTapRunning: tapStateText = "Running"
-        case kSoundockSystemTapUnavailable: tapStateText = "Unavailable"
+        case kSoundockSystemTapRunning:
+            tapStateText = "Running"
+        case kSoundockSystemTapUnavailable:
+            tapStateText = "Unavailable"
+            systemAudioCaptureUnavailable = true
         case kSoundockSystemTapFailed:
             tapStateText = "Failed (Core Audio \(SoundockSystemTapGetLastError(systemTap)))"
+            systemAudioCaptureUnavailable = true
         default: tapStateText = "Stopped"
         }
         let consumerSignature = virtualInputConsumerSignature()
@@ -323,7 +328,7 @@ final class RouterViewModel: ObservableObject {
             diagnosticsLastRecoveryNs = 0
         } catch {
             diagnosticsRecording = false
-            errorMessage = "Starting diagnostics failed: \(error.localizedDescription)"
+            errorMessage = "診断の開始に失敗しました: \(error.localizedDescription)"
         }
     }
 
@@ -374,7 +379,7 @@ final class RouterViewModel: ObservableObject {
         } catch {
             diagnosticsRecorder.stop()
             diagnosticsRecording = false
-            errorMessage = "Writing diagnostics failed: \(error.localizedDescription)"
+            errorMessage = "診断の書込みに失敗しました: \(error.localizedDescription)"
         }
     }
 
@@ -481,7 +486,7 @@ final class RouterViewModel: ObservableObject {
         if requiresFreshGeneration && !generationResetPending {
             guard SoundockAppRingClientRequestGenerationReset(ringClient) else {
                 inputRouterState = .disconnected
-                errorMessage = "Refreshing the virtual-input audio generation failed."
+                errorMessage = "仮想入力の世代更新に失敗しました。"
                 return
             }
             generationResetPending = true
@@ -527,26 +532,28 @@ final class RouterViewModel: ObservableObject {
                     tapStateText = globalTapIsRunning ? "Running" : "Stopped"
                 }
             } else {
-                tapStateText = "Unavailable (requires macOS 14.2+)"
+                tapStateText = "Unavailable"
             }
 
             guard globalTapIsRunning else {
+                systemAudioCaptureUnavailable = true
                 SoundockSystemTapSetSystemOnlyWriter(systemTap, nil, nil, nil)
                 if microphoneAvailable {
                     try startMicrophoneOnly(ringClient)
                 } else {
                     inputRouter.stop()
                     inputRouterState = .unavailable(
-                        "System audio capture requires macOS 14.2+ and System Audio Recording permission."
+                        "macOS 14.2以降とシステムオーディオ録音のアクセス許可が必要です。"
                     )
                 }
                 if #available(macOS 14.2, *) {
-                    errorMessage = "System audio capture needs the System Audio Recording permission."
+                    errorMessage = "システム音声の取得にはシステムオーディオ録音のアクセス許可が必要です。"
                 }
                 return
             }
 
             updateMixerSources(systemEnabled: true, microphoneEnabled: microphoneAvailable)
+            systemAudioCaptureUnavailable = false
             if microphoneAvailable {
                 try startMicrophone(ringClient)
             }
@@ -575,7 +582,7 @@ final class RouterViewModel: ObservableObject {
         guard let device = inputDevices.first(where: { $0.uid == selectedInputUID }),
               let deviceID = try service.prepareMVPInput(device), let tapRing else {
             throw AudioInputRouterError.unsupportedFormat(
-                "A 48 kHz mono or stereo input is required."
+                "48 kHzのモノラルまたはステレオ入力が必要です。"
             )
         }
         try inputRouter.start(
