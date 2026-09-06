@@ -8,6 +8,8 @@ GitHub Releaseの版に一致させます。
 
 ## [Unreleased]
 
+## [0.1.4] - driver接続修正preview
+
 - driverの初回接続失敗後に自動再接続しない不具合を修正
 - helperのapp/driver処理を直列化し、再接続時は古い音声を破棄して新しい共有バッファを配布
 - 接続先をsystem helperへ固定し、診断画面とCSVへdriverの共有メモリ受領世代を追加

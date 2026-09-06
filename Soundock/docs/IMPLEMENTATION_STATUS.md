@@ -1,6 +1,6 @@
 # 実装状況
 
-## 0.1.3後の未リリース修正 — driver接続の復帰と観測（2026-09-07）
+## 0.1.4修正preview — driver接続の復帰と観測（2026-09-07）
 
 別Macの`0.1.3`診断CSV（20260907-035151、20行、約19.292秒）では、input/tap callbackが
 継続して増加する一方、mixed generationは5、fill/write indexは16,384、read indexは0で固定。

@@ -22,7 +22,7 @@
 ## リリースを作る
 
 1. appとdriverの`CFBundleShortVersionString`を同じリリース版へ更新する。現在の修正候補版は
-   `0.1.3`である。
+   `0.1.4`である。
 2. リリース対象のcommitを確認し、テスト、実機確認、既知制約を
    `IMPLEMENTATION_STATUS.md`へ記録する。
 3. キーチェーンに表示される証明書名を環境変数で渡してpkgを作成する。
@@ -31,11 +31,11 @@
    cd Soundock
    SOUNDOCK_DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
    SOUNDOCK_DEVELOPER_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
-   ./Scripts/build-release-package.sh 0.1.0
+   ./Scripts/build-release-package.sh 0.1.4
    ```
 
    スクリプトはhost test、Release build、app/driver/helperの署名検証、pkg署名検証を行い、
-   `.build/releases/Soundock-0.1.0.pkg`を生成する。署名できない場合は止まり、ad-hoc署名済みの
+   `.build/releases/Soundock-0.1.4.pkg`を生成する。署名できない場合は止まり、ad-hoc署名済みの
    代替pkgを作らない。
 
 4. pkgをAppleへnotarizeし、ticketをstapleする。認証情報を安全なKeychain profileまたはCI secretとして
@@ -44,8 +44,8 @@
 
    ```sh
    cd .build/releases
-   shasum -a 256 Soundock-0.1.0.pkg uninstall-soundock-0.1.0.sh \
-     > Soundock-0.1.0.sha256
+   shasum -a 256 Soundock-0.1.4.pkg uninstall-soundock-0.1.4.sh \
+     > Soundock-0.1.4.sha256
    ```
 
 5. 作り直した`Soundock-<version>.sha256`でchecksumを確認する。
@@ -105,11 +105,11 @@ CSVは開始直後にデータ行が入り、継続中は毎秒増える必要�
 
 ## 0.1.3後のdriver接続修正版の検証
 
-現時点は未リリースのソース修正で、修正版の公証済みpkgはまだ作成していない。別Macの0.1.3 CSVでは
+修正版は0.1.4として署名・公証するpreviewである。別Macの0.1.3 CSVでは
 入力callbackが動作している一方、mixed read indexは約19秒間0だった。初回接続失敗後の再試行とhelperの
 共有状態競合を修正したが、実機での直接原因・無音解消は未確定である。
 
-修正を含むcommitに新しい版を割り当て、上記のDeveloper ID署名・公証・stapleを終えたpkgが用意できてから、
+0.1.4のDeveloper ID署名・公証・stapleを終えたpkgが用意できてから、
 既存の導入先で次を行う。既存の0.1.3 pkgの再導入では修正を検証できない。
 
 1. SoundockとQuickTimeを終了し、修正版pkgで上書き導入してMacを再起動する。アンインストールは不要。
