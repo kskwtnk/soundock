@@ -63,11 +63,6 @@ void SoundockSystemTapSetSystemOnlyWriter(
 );
 void SoundockSystemTapStop(SoundockSystemTap *tap);
 SoundockSystemTapState SoundockSystemTapGetState(const SoundockSystemTap *tap);
-OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap);
-bool SoundockSystemTapGetRealtimeSnapshot(
-    const SoundockSystemTap *tap,
-    SoundockRealtimeSnapshot *snapshot
-);
 
 #ifdef __cplusplus
 }

@@ -1,15 +1,11 @@
 # 実装状況
 
-## 0.1.4修正preview — driver接続の復帰と観測（2026-09-07）
+## 0.2.0 — 最初の公開リリース（2026-09-07）
 
-別Macの`0.1.3`診断CSV（20260907-035151、20行、約19.292秒）では、input/tap callbackが
-継続して増加する一方、mixed generationは5、fill/write indexは16,384、read indexは0で固定。
-overrunは926,208 frames増加した。利用者から、記録中はQuickTimeの新規オーディオ収録で
-`Soundock Virtual Device`を選択済みだったと確認した。これは取り込みcallback停止ではなく、
-App→Driver ringが消費されていない状態である。CSVにはdriver接続情報がなく、接続失敗・mapping失敗・
-HAL入力処理のどれが別Macの直接原因か、また取得sampleが非無音かまでは断定できない。
+`0.1.1`〜`0.1.4`のpreviewを通じて、別MacでQuickTimeへマイク音・システム音声が届かない事象を切り分け、
+修正した。原因はdriverとcontrol helper間のXPC接続で、初回接続に失敗すると自動再接続しないことだった。
 
-コード調査と修正:
+コード修正:
 
 - driverは初回XPC lookupが`CONNECTION_INVALID`になると永続的に未接続のままだった。
   無効なconnectionを破棄し、非RT queueで1/2/4/8/16/30秒上限の再試行を行う。
@@ -19,43 +15,28 @@ HAL入力処理のどれが別Macの直接原因か、また取得sampleが非�
 - driver切断時はappのmappingもrevokeし、driver再接続時にfresh generationを配布する。
   再接続前に溜まった音声を新driverへ渡さない。停止済み・置換済みconnectionの遅延eventは無視する。
 - driverが両mappingの検証・公開を完了したgenerationをhelperへ返し、helperが現在のdriver/世代を照合して
-  appへ通知。UIはapp→helper接続とdriverの共有メモリ接続を分ける。
-- CSV v5はv4の53列に`driver_ready_generation`を追加した54列。空欄は未確認（旧helper含む）、0は
-  接続未完了、正数はdriverの受領済み世代。同じ値の`mixed_generation`と読出し進行を別々に確認する。
-  解析器はv4/v5を受け付ける。protocol version 2・ring ABI・UIDは維持し、旧helperは未確認表示となる。
-
-検証:
-
-- 元の0.1.3 driver clientを使い、初回lookupだけを存在しないserviceへ向けるテストで復帰せずタイムアウトすることを再現。
-  修正版では匿名XPC listenerと実際の`xpc_shmem`を使い、再接続後のFloat32 sample読出しに成功。
-- 再切断時のzero-fill、再接続、無効mapping拒否、retry予約中の停止、旧peer/旧世代/偽app応答の拒否、
-  新driverへのfresh ring配布、旧helper時の未確認表示をhost testで確認。
-- `build-local.sh`の既存host test、app/driver Debug build、helper/app/driverのad-hoc署名検証に成功。
-- app/driver Release buildに成功。環境はXcode 26.1.1 / macOS 26.6.2 / macOS 26.1 SDK / Apple Silicon。
-
-今回の変更を含むDeveloper ID署名pkg、公証、別Macでの実音声、再起動時のHAL接続、Intel/他OS、
-長時間動作は未検証。元の0.1.3の公証結果を今回へ流用しない。再導入の合格条件は[RELEASE.md](RELEASE.md)末尾。
-
-## 0.1.3修正候補 — 別Macの無音を調査中
-
-- `0.1.2`の診断CSVはheaderが52列、実データが53列で、最初のappendが必ず失敗していた。
-  不足していた`input_safety_offset_frames`を追加。開始直後にも1行を書き込み、
-  書込みエラーと停止後の保存先を診断欄に表示する。待ち時間や利用者の操作が原因ではない。
+  appへ通知する`driver-ready`確認をprotocolへ追加。
 - virtual-input consumerの変更時に音声処理を停止しgenerationを更新するが、XPCの
   `Connected → Connecting → Connected`が1秒pollの間に完了すると、接続enumだけの比較では
   再開処理を呼ばず無音になる不具合を修正。非zero generationの変化も再構成の契機とする。
+- 開発・実機検証専用だった`診断`画面とCSV記録機能（Phase 4診断収集）を削除した。
+
+検証:
+
+- 元のdriver clientを使い、初回lookupだけを存在しないserviceへ向けるテストで復帰せずタイムアウトすることを再現。
+  修正版では匿名XPC listenerと実際の`xpc_shmem`を使い、再接続後のFloat32 sample読出しに成功。
+- 再切断時のzero-fill、再接続、無効mapping拒否、retry予約中の停止、旧peer/旧世代/偽app応答の拒否、
+  新driverへのfresh ring配布、旧helper時の未確認表示をhost testで確認。
 - 状態観測のhost testで高速reset、低速reset、欠落snapshot、同一generation、
-  helper再起動相当のgeneration減少を確認。実Swift CSV writerで53列のデータ行保存を確認。
-- Xcode 26.1.1 / macOS 26.6.2 / Apple Siliconでapp/driverのDebug buildとad-hoc署名検証に成功。
-- 同環境で既存ring/mixer/realtime/解析host test、app/driver Release build、
-  Developer ID署名済み`Soundock-0.1.3.pkg`作成とpkg署名検証に成功。
-  展開payloadのapp/driver/helper署名、マイクentitlement、factory symbol、plist/shell構文、
-  checksumも確認済み。
-- `Soundock-0.1.3.pkg`のApple公証はAccepted（submission:
-  `56e29536-6d7c-4c85-90b9-ee7f91b512ef`）。staple、ticket検証、Gatekeeperの
-  `Notarized Developer ID`評価、pkg署名検証、staple後のchecksum再生成・照合に成功。
-- この変更が報告された別Macの無音を解消するかは未検証。別Mac実録音・Intel/他OSも未検証。
-  build/host testの成功を音声到達の証拠として扱わない。
+  helper再起動相当のgeneration減少を確認。
+- `build-local.sh`の既存host test、app/driver Debug/Release buildとad-hoc署名検証に成功。
+  環境はXcode 26.1.1 / macOS 26.6.2 / macOS 26.1 SDK / Apple Silicon。
+- Developer ID署名済み`Soundock-0.2.0.pkg`作成、pkg署名検証、Apple公証Accepted、staple、ticket検証、
+  Gatekeeperの`Notarized Developer ID`評価に成功。
+- 別Macへ`Soundock-0.2.0.pkg`を上書き導入・再起動し、QuickTimeでシステム音・マイクの両方の実録音、
+  および収録ウィンドウを閉じて再度開いた後の音声復帰を確認した。
+
+clean machineでの新規導入・更新・削除、長時間安定性、Intel Macの互換性は未検証。
 
 ## 現行仕様（2026-09-05）
 

@@ -106,14 +106,14 @@ helperはdriver接続を`_coreaudiod` UID、app接続を接続processのcode-sig
 
 Phase 1にはIPCを入れない。Phase 2でMach service名を確定して`AudioServerPlugIn_MachServices`を追加する。
 
-### 0.1.3後の接続復帰・診断拡張
+### 接続復帰
 
 app/driverは`XPC_CONNECTION_MACH_SERVICE_PRIVILEGED`でsystem LaunchDaemonを検索する。
 helperはaccepted peerにもmain queueを明示し、全clientの共有状態を直列に処理する。driverはlookup失敗や
 切断時にcallback gateを閉じてmappingを破棄し、非RT queueのtimerで最大30秒間隔までbackoffして再接続する。
 driver切断時はappをrevokeし、再接続時には新generationの空ringを配布する。
 
-protocol v2へ任意の`driver-ready`/`driver-status`メッセージを追加する。driverが両mappingを検証・公開した
+protocol v2へ任意の`driver-ready`/`driver-status`メッセージを追加した。driverが両mappingを検証・公開した
 後にgenerationを返し、helperは登録済みdriver本人かつ現generationの場合だけ受領完了をappへ通知する。
 これは音声の到達保証ではなくmapping公開の確認であり、実際の読出し進行・録音結果と区別する。
 旧helper/未接続時はappで未確認、旧driver接続時は受領確認待ちとなる。ring ABI、protocol version、UIDは変更しない。

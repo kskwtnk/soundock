@@ -573,17 +573,3 @@ SoundockSystemTapState SoundockSystemTapGetState(const SoundockSystemTap *tap)
 {
     return tap == NULL ? kSoundockSystemTapFailed : tap->state;
 }
-
-OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap)
-{
-    return tap == NULL ? kAudioHardwareIllegalOperationError : tap->last_error;
-}
-
-bool SoundockSystemTapGetRealtimeSnapshot(
-    const SoundockSystemTap *tap,
-    SoundockRealtimeSnapshot *snapshot
-)
-{
-    return tap != NULL && SoundockRealtimeObserverGetSnapshot(
-        tap->realtime_observer, snapshot);
-}

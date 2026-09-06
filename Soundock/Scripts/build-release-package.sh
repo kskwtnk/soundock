@@ -50,7 +50,7 @@ bundle_version() {
 "$SCRIPT_DIR/test-ring-buffer.sh"
 "$SCRIPT_DIR/test-mixer.sh"
 "$SCRIPT_DIR/test-realtime-diagnostics.sh"
-"$SCRIPT_DIR/test-phase4-diagnostics.sh"
+"$SCRIPT_DIR/test-app-state.sh"
 SOUNDOCK_SIGN_IDENTITY="$APPLICATION_IDENTITY" "$SCRIPT_DIR/build-control-service.sh"
 
 xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \
