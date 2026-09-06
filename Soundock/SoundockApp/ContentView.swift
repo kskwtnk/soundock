@@ -40,7 +40,8 @@ struct ContentView: View {
 
             DisclosureGroup("診断") {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Control: \(model.controlConnectionState)")
+                    Text("アプリ → helper: \(model.controlConnectionState)")
+                    Text("ドライバ: \(model.driverConnectionDescription)")
                     Text("入力ルーター: \(String(describing: model.inputRouterState))")
                     Text("System tap: \(model.tapStateText)")
                     Text("マイク callback: \(model.inputCallbackCount) 回 / \(model.inputCallbackFrames) frames")

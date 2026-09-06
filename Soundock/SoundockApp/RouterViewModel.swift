@@ -32,6 +32,8 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var inputCallbackFrames: UInt64 = 0
     @Published private(set) var tapCallbackCount: UInt64 = 0
     @Published private(set) var tapCallbackFrames: UInt64 = 0
+    @Published private(set) var driverConnectionDescription = "未確認"
+    private var driverReadyGeneration: UInt64 = .max
     @Published private(set) var controlConnectionState = "Stopped"
     @Published private(set) var diagnosticsRecording = false
     @Published private(set) var diagnosticsFilePath = ""
@@ -293,6 +295,16 @@ final class RouterViewModel: ObservableObject {
                 tapCallbackCount = 0
                 tapCallbackFrames = 0
             }
+            driverReadyGeneration = SoundockAppRingClientGetDriverReadyGeneration(ringClient)
+            if driverReadyGeneration == .max {
+                driverConnectionDescription = "未確認（接続待ち、または旧helper）"
+            } else if driverReadyGeneration == 0 {
+                driverConnectionDescription = "共有メモリの接続待ち"
+            } else if driverReadyGeneration == mixedStats.generation {
+                driverConnectionDescription = "共有メモリ接続済み（世代 \(driverReadyGeneration)）"
+            } else {
+                driverConnectionDescription = "共有メモリの更新待ち"
+            }
             let clientState = SoundockAppRingClientGetState(ringClient)
             switch clientState {
             case kSoundockAppRingClientStopped: controlConnectionState = "Stopped"
@@ -313,6 +325,8 @@ final class RouterViewModel: ObservableObject {
             mixedRingFillFrames = 0
             mixedRingGeneration = 0
             controlConnectionState = "Failed"
+            driverReadyGeneration = .max
+            driverConnectionDescription = "未確認"
             mixedConsumerActive = false
             previousMixedGeneration = 0
             previousMixedReadIndex = 0
@@ -379,7 +393,7 @@ final class RouterViewModel: ObservableObject {
         let inputTiming = diagnosticTiming(uid: selectedInputUID, scope: kAudioObjectPropertyScopeInput)
 
         var fields = [
-            "4",
+            "5",
             diagnosticsRecorder.sessionID,
             ISO8601DateFormatter().string(from: Date()),
             String(DispatchTime.now().uptimeNanoseconds),
@@ -402,6 +416,7 @@ final class RouterViewModel: ObservableObject {
         fields += ringFields(tap, capacity: 16_384, valid: tapStateText == "Running")
         fields += realtimeFields(inputClock)
         fields += realtimeFields(tapClock)
+        fields += [driverReadyGeneration == .max ? "" : String(driverReadyGeneration)]
 
         do {
             try diagnosticsRecorder.append(fields)
@@ -457,6 +472,8 @@ final class RouterViewModel: ObservableObject {
         guard diagnosticsRecorder.isRecording else { return }
         let tapHealthy = activeGlobalTap
         let healthy = controlConnectionState == "Connected" &&
+            driverReadyGeneration != 0 && driverReadyGeneration != .max &&
+            driverReadyGeneration == mixedRingGeneration &&
             inputRouterState == .running && tapHealthy
         let now = DispatchTime.now().uptimeNanoseconds
         if let previous = diagnosticsLastHealthy, previous != healthy {
@@ -466,12 +483,12 @@ final class RouterViewModel: ObservableObject {
             } else {
                 diagnosticsSilenceStartedNs = now
                 diagnosticsLastDisconnectReason =
-                    "control=\(controlConnectionState);input=\(inputRouterState)"
+                    "control=\(controlConnectionState);driver=\(driverConnectionDescription);input=\(inputRouterState)"
             }
         } else if diagnosticsLastHealthy == nil && !healthy {
             diagnosticsSilenceStartedNs = now
             diagnosticsLastDisconnectReason =
-                "control=\(controlConnectionState);input=\(inputRouterState)"
+                "control=\(controlConnectionState);driver=\(driverConnectionDescription);input=\(inputRouterState)"
         }
         diagnosticsLastHealthy = healthy
     }

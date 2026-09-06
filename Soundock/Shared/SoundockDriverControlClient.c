@@ -4,8 +4,24 @@
 
 #include <dispatch/dispatch.h>
 #include <stdint.h>
+#include <os/log.h>
 #include <string.h>
 #include <sys/mman.h>
+
+static void SoundockDriverControlClientConnect(SoundockDriverControlClient *client);
+
+static void SoundockDriverControlClientScheduleRetry(SoundockDriverControlClient *client)
+{
+    if(client->stopped || client->retry_timer == NULL) { return; }
+    dispatch_source_set_timer(client->retry_timer,
+        dispatch_time(DISPATCH_TIME_NOW, (int64_t)client->retry_delay_seconds * NSEC_PER_SEC),
+        DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 10);
+    if(client->retry_delay_seconds < 30u)
+    {
+        client->retry_delay_seconds *= 2u;
+        if(client->retry_delay_seconds > 30u) { client->retry_delay_seconds = 30u; }
+    }
+}
 
 static void SoundockDriverControlClientSendHello(xpc_connection_t connection)
 {
@@ -126,7 +142,15 @@ static void SoundockDriverControlClientConfigure(
     ) != kSoundockRingStatusOK)
     {
         SoundockDriverControlClientRevoke(client);
+        return;
     }
+    client->retry_delay_seconds = 1u;
+    xpc_object_t ready = xpc_dictionary_create(NULL, NULL, 0u);
+    xpc_dictionary_set_string(ready, SOUNDOCK_CONTROL_KEY_COMMAND,
+        SOUNDOCK_CONTROL_COMMAND_DRIVER_READY);
+    xpc_dictionary_set_uint64(ready, SOUNDOCK_CONTROL_KEY_GENERATION, generation);
+    xpc_connection_send_message(client->connection, ready);
+    xpc_release(ready);
 }
 
 static void SoundockDriverControlClientHandleEvent(
@@ -134,15 +158,21 @@ static void SoundockDriverControlClientHandleEvent(
     xpc_object_t event
 )
 {
-    if(event == XPC_ERROR_CONNECTION_INVALID || event == XPC_ERROR_TERMINATION_IMMINENT)
+    if(event == XPC_ERROR_CONNECTION_INVALID || event == XPC_ERROR_CONNECTION_INTERRUPTED ||
+       event == XPC_ERROR_TERMINATION_IMMINENT)
     {
         SoundockDriverControlClientRevoke(client);
-        return;
-    }
-    if(event == XPC_ERROR_CONNECTION_INTERRUPTED)
-    {
-        SoundockDriverControlClientRevoke(client);
-        SoundockDriverControlClientSendHello(client->connection);
+        xpc_connection_t connection = client->connection;
+        client->connection = NULL;
+        xpc_connection_cancel(connection);
+        xpc_release(connection);
+        if(event == XPC_ERROR_TERMINATION_IMMINENT)
+        {
+            client->stopped = true;
+            return;
+        }
+        os_log_error(OS_LOG_DEFAULT, "Soundock driver control unavailable; reconnect scheduled");
+        SoundockDriverControlClientScheduleRetry(client);
         return;
     }
     if(xpc_get_type(event) != XPC_TYPE_DICTIONARY)
@@ -167,54 +197,76 @@ static void SoundockDriverControlClientHandleEvent(
     }
 }
 
+static void SoundockDriverControlClientConnect(SoundockDriverControlClient *client)
+{
+    if(client->stopped || client->connection != NULL) { return; }
+    xpc_connection_t connection = xpc_connection_create_mach_service(
+        SOUNDOCK_CONTROL_SERVICE_NAME, client->control_queue,
+        XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
+    if(connection == NULL)
+    {
+        SoundockDriverControlClientScheduleRetry(client);
+        return;
+    }
+    client->connection = connection;
+    xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
+        // Cancellation of a replaced connection must not revoke a new mapping.
+        if(!client->stopped && client->connection == connection)
+        {
+            SoundockDriverControlClientHandleEvent(client, event);
+        }
+    });
+    xpc_connection_activate(connection);
+    SoundockDriverControlClientSendHello(connection);
+}
+
 bool SoundockDriverControlClientStart(
     SoundockDriverControlClient *client,
     SoundockDriverRingEndpoint *output_endpoint,
     SoundockDriverRingEndpoint *input_endpoint
 )
 {
-    if(client == NULL || output_endpoint == NULL || input_endpoint == NULL)
-    {
-        return false;
-    }
+    if(client == NULL || output_endpoint == NULL || input_endpoint == NULL) { return false; }
     memset(client, 0, sizeof(*client));
     client->output_endpoint = output_endpoint;
     client->input_endpoint = input_endpoint;
-
-    dispatch_queue_t queue = dispatch_queue_create(
-        "com.kskwtnk.soundock.driver-control-client",
-        DISPATCH_QUEUE_SERIAL
-    );
-    xpc_connection_t connection = xpc_connection_create_mach_service(
-        SOUNDOCK_CONTROL_SERVICE_NAME,
-        queue,
-        0u
-    );
-    if(connection == NULL)
+    client->retry_delay_seconds = 1u;
+    client->control_queue = dispatch_queue_create(
+        "com.kskwtnk.soundock.driver-control-client", DISPATCH_QUEUE_SERIAL);
+    client->retry_timer = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_TIMER, 0, 0, client->control_queue);
+    if(client->retry_timer == NULL)
     {
+        dispatch_release(client->control_queue);
+        client->control_queue = NULL;
         return false;
     }
-    client->connection = connection;
-    xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
-        SoundockDriverControlClientHandleEvent(client, event);
+    dispatch_source_set_event_handler(client->retry_timer, ^{
+        SoundockDriverControlClientConnect(client);
     });
-    xpc_connection_activate(connection);
-
-    SoundockDriverControlClientSendHello(connection);
+    dispatch_activate(client->retry_timer);
+    dispatch_sync(client->control_queue, ^{
+        SoundockDriverControlClientConnect(client);
+    });
     return true;
 }
 
 void SoundockDriverControlClientStop(SoundockDriverControlClient *client)
 {
-    if(client == NULL)
-    {
-        return;
-    }
-    if(client->connection != NULL)
-    {
-        xpc_connection_cancel(client->connection);
-        xpc_release(client->connection);
-        client->connection = NULL;
-    }
-    SoundockDriverControlClientRevoke(client);
+    if(client == NULL || client->control_queue == NULL) { return; }
+    dispatch_sync(client->control_queue, ^{
+        client->stopped = true;
+        dispatch_source_cancel(client->retry_timer);
+        dispatch_release(client->retry_timer);
+        client->retry_timer = NULL;
+        if(client->connection != NULL)
+        {
+            xpc_connection_cancel(client->connection);
+            xpc_release(client->connection);
+            client->connection = NULL;
+        }
+        SoundockDriverControlClientRevoke(client);
+    });
+    dispatch_release(client->control_queue);
+    client->control_queue = NULL;
 }

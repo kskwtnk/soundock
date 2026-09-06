@@ -4,6 +4,11 @@
 
 ## 現在地
 
+2026-09-07追記: 0.1.3の別MacログでApp→Driver ringの読出し停止を確認し、driver接続再試行、
+helperの共有状態の直列化、mapping受領確認を未リリース修正として実装した。今必要なのは修正版pkgでの
+別Mac実録音確認であり、長時間・drift評価はその後に行う。実機での無音解消は未確認。
+詳細は[実装状況](IMPLEMENTATION_STATUS.md)冒頭と[配布検証手順](RELEASE.md)末尾を参照。
+
 Phase 1とPhase 2前整理は完了しています。現行のSoundock Virtual Deviceは入力専用であり、
 Monitor output機能とoutput streamは公開していません。
 

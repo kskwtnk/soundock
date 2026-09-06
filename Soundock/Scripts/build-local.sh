@@ -4,6 +4,7 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PROJECT_DIR=$(dirname -- "$SCRIPT_DIR")
 
+/bin/sh "$SCRIPT_DIR/test-driver-control-client.sh"
 "$SCRIPT_DIR/test-ring-buffer.sh"
 "$SCRIPT_DIR/test-mixer.sh"
 "$SCRIPT_DIR/test-realtime-diagnostics.sh"

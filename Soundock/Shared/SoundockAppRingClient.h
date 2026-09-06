@@ -63,6 +63,9 @@ uint32_t SoundockAppRingClientWriteFrames(
 SoundockAppRingClientState SoundockAppRingClientGetState(
     const SoundockAppRingClient *client
 );
+// UINT64_MAX: helper does not report driver status (or app disconnected).
+// 0: no driver mapping acknowledged. Otherwise: validated driver generation.
+uint64_t SoundockAppRingClientGetDriverReadyGeneration(const SoundockAppRingClient *client);
 SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client);
 SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *client);
 SoundockAppRingStats SoundockAppRingClientGetSystemFanoutStats(SoundockAppRingClient *client);

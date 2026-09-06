@@ -26,6 +26,13 @@ Developer ID配布は未検証です。
 [Phase 4計測・実機検証手順](docs/PHASE4_VALIDATION.md)、
 [変更履歴](CHANGELOG.md)、[チーム向けpreviewリリース手順](docs/RELEASE.md)を参照してください。
 
+## 0.1.3後の接続修正について
+
+別Macの0.1.3で、音声取得callbackが動いているのにdriverが共有バッファを読まない状態を確認しました。
+0.1.4は接続失敗後の再試行とhelperの競合を修正し、診断欄にdriverの共有メモリ接続を追加しています。
+`アプリ → helper: Connected`だけではdriverの接続・録音成功を意味しません。
+別Macでの無音解消は未確認です。[検証手順](docs/RELEASE.md)を参照してください。
+
 ## 構成
 
 - `Soundock.xcodeproj`

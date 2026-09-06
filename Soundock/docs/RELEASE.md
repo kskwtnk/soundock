@@ -22,7 +22,7 @@
 ## リリースを作る
 
 1. appとdriverの`CFBundleShortVersionString`を同じリリース版へ更新する。現在の修正候補版は
-   `0.1.3`である。
+   `0.1.4`である。
 2. リリース対象のcommitを確認し、テスト、実機確認、既知制約を
    `IMPLEMENTATION_STATUS.md`へ記録する。
 3. キーチェーンに表示される証明書名を環境変数で渡してpkgを作成する。
@@ -31,11 +31,11 @@
    cd Soundock
    SOUNDOCK_DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
    SOUNDOCK_DEVELOPER_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
-   ./Scripts/build-release-package.sh 0.1.0
+   ./Scripts/build-release-package.sh 0.1.4
    ```
 
    スクリプトはhost test、Release build、app/driver/helperの署名検証、pkg署名検証を行い、
-   `.build/releases/Soundock-0.1.0.pkg`を生成する。署名できない場合は止まり、ad-hoc署名済みの
+   `.build/releases/Soundock-0.1.4.pkg`を生成する。署名できない場合は止まり、ad-hoc署名済みの
    代替pkgを作らない。
 
 4. pkgをAppleへnotarizeし、ticketをstapleする。認証情報を安全なKeychain profileまたはCI secretとして
@@ -44,8 +44,8 @@
 
    ```sh
    cd .build/releases
-   shasum -a 256 Soundock-0.1.0.pkg uninstall-soundock-0.1.0.sh \
-     > Soundock-0.1.0.sha256
+   shasum -a 256 Soundock-0.1.4.pkg uninstall-soundock-0.1.4.sh \
+     > Soundock-0.1.4.sha256
    ```
 
 5. 作り直した`Soundock-<version>.sha256`でchecksumを確認する。
@@ -102,3 +102,27 @@ QuickTimeの新規オーディオ収録を開いた状態でSoundockの診断を
 合格条件は実録音で両方の音を確認でき、QuickTimeの収録ウィンドウを閉じて再度開いた後も音声が復帰することです。
 CSVは開始直後にデータ行が入り、継続中は毎秒増える必要があります。まだ無音の場合、診断停止後も表示される
 保存先のCSVでControl、input/tap callback、mixed write/readのどこが止まっているかを判定します。
+
+## 0.1.3後のdriver接続修正版の検証
+
+修正版は0.1.4として署名・公証するpreviewである。別Macの0.1.3 CSVでは
+入力callbackが動作している一方、mixed read indexは約19秒間0だった。初回接続失敗後の再試行とhelperの
+共有状態競合を修正したが、実機での直接原因・無音解消は未確定である。
+
+0.1.4のDeveloper ID署名・公証・stapleを終えたpkgが用意できてから、
+既存の導入先で次を行う。既存の0.1.3 pkgの再導入では修正を検証できない。
+
+1. SoundockとQuickTimeを終了し、修正版pkgで上書き導入してMacを再起動する。アンインストールは不要。
+2. `/Applications/Soundock.app`を開き、物理マイクを選択する。QuickTimeの新規オーディオ収録で
+   `Soundock Virtual Device`を入力に選び、Soundockの診断を開始する。
+3. システム音を再生し、マイクへ発声して約20秒録音する。診断のdriver欄が共有メモリ接続済みになるか、
+   App→Driverの読出し位置が増えるかを確認する。
+4. QuickTimeの収録ウィンドウを閉じ、再度開いて同じ入力を選び、音声の復帰を確認する。
+5. 診断を停止しCSVを保存する。合格条件は録音でシステム音・マイクの両方を聞けること、再度開いた後も復帰し、
+   読出しが進むこと。共有メモリ接続済みの表示だけでは合格にしない。
+
+CSV v5の`driver_ready_generation`は、空欄なら未確認（旧helperまたは接続待ち）、0ならdriverのmapping受領未完了。
+正数かつ`mixed_generation`と一致すればdriverは同じmappingを公開済みである。それでも`mixed_read_index`が
+増えない場合はHALの入力処理側を調査し、0/空欄が続く場合はdriver→helperの接続・認証・mapping側を調査する。
+CSVには音声sampleを含めない。今回の修正はdriver接続回復のhost test済みであり、OS起動順序・coreaudiod sandbox・
+Developer IDでの接続を含む実機試験の代替にはならない。

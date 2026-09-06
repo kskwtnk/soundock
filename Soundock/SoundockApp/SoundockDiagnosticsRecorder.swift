@@ -16,7 +16,8 @@ final class SoundockDiagnosticsRecorder {
         "input_callback_valid", "input_callback_count", "input_callback_frames", "input_host_time",
         "input_sample_time", "input_last_frames", "input_timestamp_flags",
         "tap_callback_valid", "tap_callback_count", "tap_callback_frames", "tap_host_time",
-        "tap_sample_time", "tap_last_frames", "tap_timestamp_flags"
+        "tap_sample_time", "tap_last_frames", "tap_timestamp_flags",
+        "driver_ready_generation"
     ]
 
     private(set) var fileURL: URL?
