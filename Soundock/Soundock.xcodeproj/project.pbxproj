@@ -335,11 +335,19 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"SOUNDOCK_CONTROL_SERVICE_NAME=\\\"com.kskwtnk.soundock.driver-control.dev\\\"",
+				);
 				INFOPLIST_FILE = SoundockApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				CURRENT_PROJECT_VERSION = 2;
+				MARKETING_VERSION = 0.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock.dev;
+				PRODUCT_NAME = "Soundock Dev";
+				SOUNDOCK_APP_DISPLAY_NAME = "Soundock Dev";
+				SOUNDOCK_DEVICE_UID = com.kskwtnk.soundock.device.dev;
 				SWIFT_OBJC_BRIDGING_HEADER = "SoundockApp/SoundockApp-Bridging-Header.h";
 				SDKROOT = macosx;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -360,8 +368,12 @@
 				INFOPLIST_FILE = SoundockApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				CURRENT_PROJECT_VERSION = 2;
+				MARKETING_VERSION = 0.2.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SOUNDOCK_APP_DISPLAY_NAME = Soundock;
+				SOUNDOCK_DEVICE_UID = com.kskwtnk.soundock.device;
 				SWIFT_OBJC_BRIDGING_HEADER = "SoundockApp/SoundockApp-Bridging-Header.h";
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -378,10 +390,18 @@
 				CODE_SIGN_ENTITLEMENTS = SoundockApp/SoundockApp.entitlements;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				GENERATE_INFOPLIST_FILE = NO;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"SOUNDOCK_CONTROL_SERVICE_NAME=\\\"com.kskwtnk.soundock.driver-control.dev\\\"",
+				);
 				INFOPLIST_FILE = SoundockApp/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				CURRENT_PROJECT_VERSION = 2;
+				MARKETING_VERSION = 0.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock.dev;
+				PRODUCT_NAME = "Soundock Dev";
+				SOUNDOCK_APP_DISPLAY_NAME = "Soundock Dev";
+				SOUNDOCK_DEVICE_UID = com.kskwtnk.soundock.device.dev;
 				SWIFT_OBJC_BRIDGING_HEADER = "SoundockApp/SoundockApp-Bridging-Header.h";
 				SDKROOT = macosx;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -572,6 +592,8 @@
 				INFOPLIST_FILE = "SoundockDriver-Info.plist";
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Audio/Plug-Ins/HAL";
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				CURRENT_PROJECT_VERSION = 2;
+				MARKETING_VERSION = 0.2.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock.driver;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -591,12 +613,20 @@
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
 					"DEBUG=1",
+					"SOUNDOCK_CONTROL_SERVICE_NAME=\\\"com.kskwtnk.soundock.driver-control.dev\\\"",
+					"SOUNDOCK_DRIVER_BUNDLE_ID=\\\"com.kskwtnk.soundock.driver.dev\\\"",
+					"SOUNDOCK_BOX_UID=\\\"com.kskwtnk.soundock.box.dev\\\"",
+					"SOUNDOCK_DEVICE_UID=\\\"com.kskwtnk.soundock.device.dev\\\"",
+					"SOUNDOCK_DEVICE_MODEL_UID=\\\"com.kskwtnk.soundock.device-model.dev\\\"",
+					"SOUNDOCK_DEVICE_NAME_KEY=\\\"DeviceNameDev\\\"",
 				);
-				INFOPLIST_FILE = "SoundockDriver-Info.plist";
+				INFOPLIST_FILE = "SoundockDevDriver-Info.plist";
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Audio/Plug-Ins/HAL";
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock.driver;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				CURRENT_PROJECT_VERSION = 2;
+				MARKETING_VERSION = 0.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock.driver.dev;
+				PRODUCT_NAME = SoundockDevDriver;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				WRAPPER_EXTENSION = driver;
 			};
@@ -614,12 +644,20 @@
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
 					"DEBUG=1",
+					"SOUNDOCK_CONTROL_SERVICE_NAME=\\\"com.kskwtnk.soundock.driver-control.dev\\\"",
+					"SOUNDOCK_DRIVER_BUNDLE_ID=\\\"com.kskwtnk.soundock.driver.dev\\\"",
+					"SOUNDOCK_BOX_UID=\\\"com.kskwtnk.soundock.box.dev\\\"",
+					"SOUNDOCK_DEVICE_UID=\\\"com.kskwtnk.soundock.device.dev\\\"",
+					"SOUNDOCK_DEVICE_MODEL_UID=\\\"com.kskwtnk.soundock.device-model.dev\\\"",
+					"SOUNDOCK_DEVICE_NAME_KEY=\\\"DeviceNameDev\\\"",
 				);
-				INFOPLIST_FILE = "SoundockDriver-Info.plist";
+				INFOPLIST_FILE = "SoundockDevDriver-Info.plist";
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Audio/Plug-Ins/HAL";
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock.driver;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				CURRENT_PROJECT_VERSION = 2;
+				MARKETING_VERSION = 0.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock.driver.dev;
+				PRODUCT_NAME = SoundockDevDriver;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				WRAPPER_EXTENSION = driver;
 			};

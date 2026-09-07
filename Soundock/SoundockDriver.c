@@ -126,18 +126,34 @@ enum
 //	multiple devices were supported, this state would need to be encapsulated in one or more structs
 //	so that each object's state can be tracked individually.
 //	Note also that we share a single mutex across all objects to be thread safe for the same reason.
-#define										kPlugIn_BundleID				"com.kskwtnk.soundock.driver"
+#ifndef SOUNDOCK_DRIVER_BUNDLE_ID
+#define SOUNDOCK_DRIVER_BUNDLE_ID "com.kskwtnk.soundock.driver"
+#endif
+#ifndef SOUNDOCK_BOX_UID
+#define SOUNDOCK_BOX_UID "com.kskwtnk.soundock.box"
+#endif
+#ifndef SOUNDOCK_DEVICE_UID
+#define SOUNDOCK_DEVICE_UID "com.kskwtnk.soundock.device"
+#endif
+#ifndef SOUNDOCK_DEVICE_MODEL_UID
+#define SOUNDOCK_DEVICE_MODEL_UID "com.kskwtnk.soundock.device-model"
+#endif
+#ifndef SOUNDOCK_DEVICE_NAME_KEY
+#define SOUNDOCK_DEVICE_NAME_KEY "DeviceName"
+#endif
+
+#define										kPlugIn_BundleID				SOUNDOCK_DRIVER_BUNDLE_ID
 static pthread_mutex_t						gPlugIn_StateMutex				= PTHREAD_MUTEX_INITIALIZER;
 static UInt32								gPlugIn_RefCount				= 0;
 static AudioServerPlugInHostRef				gPlugIn_Host					= NULL;
 static const AudioObjectPropertySelector	kPlugIn_CustomPropertyID		= 'PCst';
 
-#define										kBox_UID						"com.kskwtnk.soundock.box"
+#define										kBox_UID						SOUNDOCK_BOX_UID
 static CFStringRef							gBox_Name						= NULL;
 static Boolean								gBox_Acquired					= true;
 
-#define										kDevice_UID						"com.kskwtnk.soundock.device"
-#define										kDevice_ModelUID				"com.kskwtnk.soundock.device-model"
+#define										kDevice_UID						SOUNDOCK_DEVICE_UID
+#define										kDevice_ModelUID				SOUNDOCK_DEVICE_MODEL_UID
 static pthread_mutex_t						gDevice_IOMutex					= PTHREAD_MUTEX_INITIALIZER;
 static Float64								gDevice_SampleRate				= 48000.0;
 static UInt64								gDevice_IOIsRunning				= 0;
@@ -2095,7 +2111,7 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 		case kAudioObjectPropertyName:
 			//	This is the human readable name of the device.
 			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the return value of kAudioObjectPropertyName for the device");
-			*((CFStringRef*)outData) = CFSTR("DeviceName");
+			*((CFStringRef*)outData) = CFSTR(SOUNDOCK_DEVICE_NAME_KEY);
 			*outDataSize = sizeof(CFStringRef);
 			break;
 			

@@ -3,7 +3,9 @@
 
 #include <stdint.h>
 
+#ifndef SOUNDOCK_CONTROL_SERVICE_NAME
 #define SOUNDOCK_CONTROL_SERVICE_NAME "com.kskwtnk.soundock.driver-control"
+#endif
 #define SOUNDOCK_CONTROL_PROTOCOL_VERSION UINT64_C(2)
 #define SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES UINT32_C(16384)
 
