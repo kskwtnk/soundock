@@ -1,61 +1,30 @@
-# Soundock 現行アーキテクチャ
+# Per-client mix-minus architecture
 
-更新日: 2026-09-07
+更新: 2026-09-07。変更実装済み・実機未検証。[ADR-0005](adr/0005-per-client-mix-minus.md)を参照。
 
-この文書は現在の実装構成と、変更時に維持すべき契約を説明します。方式を選んだ理由は
-[ADR](adr/README.md)、未実装の改善は[ロードマップ](ROADMAP.md)に分離します。
+## 音声経路
 
-## システム構成
+ユーザーに公開するdeviceは入力専用の `Soundock Virtual Device` 1個。
+app/driver bundle ID、Device/Box/Model UID、48 kHz stereo interleaved Float32は変更しない。
+仮想output、monitor、アプリ手動指定UI、AECは追加しない。
 
 ```text
-macOS / apps
-    │ global process tap (macOS 14.2+)
-    ▼
-system audio ── tap ring ──┐
-                           ├─ mix ── App→Driver ring ── SoundockDriver.driver ── Meet / Zoom
-physical mic ── AUHAL ─────┘
-
-Soundock.app ── XPC/Mach ── system control helper ── XPC/Mach ── SoundockDriver.driver
+process Aを除外するglobal tap ─ CaptureRoute A ─┬─ ring(client A1) ─ ReadInput(A1)
+                                              └─ ring(client A2) ─ ReadInput(A2)
+process Bを除外するglobal tap ─ CaptureRoute B ─── ring(client B1) ─ ReadInput(B1)
+physical mic ─ AUHAL 1系統 ─ 各CaptureRouteのmixへ
 ```
 
-Soundockは入力専用の`Soundock Virtual Device`を公開します。仮想出力や、システム音声を物理スピーカーへ
-戻すmonitor経路はありません。
+CaptureRouteは同じPIDのactive client間で共有する。各tapへ渡す除外配列は **そのprocess object 1個のみ**。
+Aの再生音はA用tapに含まれず、B用tapには含まれる。Bについても対称である。
+通常の他process音声は各tapに含まれる。別PIDのbrowser/helper音声を「同じアプリ」とみなして除外しない。
+保証の粒度は要求どおりprocessであり、ネットワークを経由する外部・多段echo loopは保証対象外。
 
-## コンポーネント
-
-### Soundock.app
-
-- 物理入力を列挙し、永続UIDで選択を保存する
-- Soundock自身、Virtual device、Aggregate deviceを入力候補から除外する
-- AUHALで選択した物理マイクを取得する
-- Core Audio global process tapでシステム音声を取得する
-- virtual inputを使用中のprocessを監視し、そのprocessをglobal tapから除外する
-- tapとmicをFloat32 stereoへ正規化し、App→Driver ringへ書く
-- 権限、接続、デバイス変更を非realtime側で処理する
-
-マイクが`None`ならsystem audioだけをringへ書きます。マイクを選択した場合はsystem audioとmicをmixします。
-System Audio Recordingを利用できない場合は、利用可能なmicだけを供給します。
-
-### SoundockDriver.driver
-
-- HALへ1つのdeviceとinput streamだけを公開する
-- 48 kHz、2 ch、32-bit Float32、interleaved、1 frame/packetを提示する
-- `ReadInput`でApp→Driver ringから読み、会議・録音アプリへ渡す
-- 未接続、ABI不一致、古いgeneration、underrunでは先にzero-fillした無音を維持する
-- coreaudiod内からCore Audio client HAL APIを呼ばない
-
-安定識別子:
-
-| 対象 | 値 |
-|---|---|
-| App bundle ID | `com.kskwtnk.soundock` |
-| Driver bundle ID | `com.kskwtnk.soundock.driver` |
-| Device UID | `com.kskwtnk.soundock.device` |
-| Box UID | `com.kskwtnk.soundock.box` |
-| Model UID | `com.kskwtnk.soundock.device-model` |
-| 表示名 | `Soundock Virtual Device` |
-
-これらはmacOSの保存状態とデバイス同一性に影響するため、移行設計なしに変更しません。
+`None`では各tap callbackが自分のsubscriberへ直接fan-outする。
+物理mic選択時は、各tapが独立したローカルSPSCへ書き、**1本だけのAUHAL callback**が各tap ringを読み、
+同じmic blockとmixしてclient別ringへfan-outする。micをconsumer数分captureしない。
+既存のsystem/mic各0.5 gain、finite化、clampを1回だけ適用する。
+選択micが未許可、process未解決、tap生成失敗のrouteはmicも含め無音になる。
 
 ### 開発チャンネル
 
@@ -74,71 +43,82 @@ Box UID、Model UID、AudioServerPlugIn factory UUIDも開発版専用です。A
 この分離により、開発版の導入・削除は配布版bundle、HAL deviceの同一性、TCC上のapp identityを変更しません。
 両driverの同時存在は許容しますが、通常の機能確認ではappを同時起動しません。
 
-### control helper
 
-system LaunchDaemonとして`com.kskwtnk.soundock.driver-control` Mach serviceを提供します。
+## SDK契約とidentity
 
-- appとdriverの接続を認証する
-- 共有メモリを所有し、`xpc_shmem`として両clientへ渡す
-- mappingのgenerationと接続状態を直列に管理する
-- driver切断時にapp mappingもrevokeし、再接続時に空の新generationを配布する
-- driverがmappingを検証・公開したことを`driver-ready`で確認する
+Xcode 26.5 / macOS 26.5 SDKのローカルヘッダで確認した。
 
-`driver-ready`はmapping公開の確認であり、音声の到達や録音成功を保証するものではありません。
+- `AudioServerPlugIn.h`: `AddDeviceClient`のメモリは呼出し中のみ有効。`mClientID`は同一processのclientを区別し、
+  `StartIO`、`StopIO`、`DoIOOperation`の`inClientID`に対応する。`mProcessID`は`pid_t`。
+  `mBundleID`をCF objectのまま保持するならretainが必要。本実装は呼出し中に256 byte以内の診断用UTF-8へコピーし、
+  CF objectを保持しない。省略・変換失敗はroutingに影響しない。
+- `kAudioServerPlugInHostClientID == 0`は実clientではなくhost要求用。本実装では未知IDと同様に無音。
+- `WillDoIOOperation`はI/O cycle外で呼ばれ、clientによって実施operationを変えられる。
+  本実装は入力`ReadInput`をin-placeで実施する。
+- `AudioHardware.h`: `kAudioHardwarePropertyTranslatePIDToProcessObject`へqualifierとして`pid_t`を渡し、
+  戻ったAudioObjectIDを利用する。該当processなしは成功でも`kAudioObjectUnknown`になり得る。
+  `kAudioProcessPropertyPID`を逆照合する。これらのclient HAL APIはappの非RT側でのみ使用する。
+- `CATapDescription.h`: `initStereoGlobalTapButExcludeProcesses:`の要素はPIDではなくprocess AudioObjectID。
+  singleton配列でglobal-minus-selfを構成する。process restore / bundle-ID追従は利用しない。
 
-## 制御面と音声データ面
+registryは追加ごとにincarnationを採番し、StartIO/StopIOの参照数を保持する。active一覧だけを送る。
+同じclientIDの再利用でもincarnationとrevisionが変わり、古いconfigurationはdriverで拒否される。
+PIDを永続識別子として保存しない。appは構成時と通常1秒の状態pollでprocess objectを再解決する。
+objectの変化・消失が検出されたら無効化して再構成し、生成失敗は5 pollごとに再試行する。
+HALからのStopIO/Removeはpollを待たずdriverのmappingを閉じる。
+OSのprocess-object変更通知からpollまでの時間と、実際のHALが返すclient IDは実機検証対象である。
 
-制御面はXPC/Mach、音声データ面は共有メモリ上のSPSCリングに分離します。XPCメッセージにはrole、
-protocol version、mapping size、generation、shared-memory handle、状態だけを含め、音声sampleを含めません。
+## 制御・共有memory
 
-control protocol version 2は方向ごとに2つのmappingを配布します。
+protocolは **v3**。旧v2のsystem/mixedの2 mappingは使用しない。
+新しいbank ABIは3、各ring内部の既存SPSC ABIは維持する。bankには固定幅のsnapshot、revision、generation、
+有効atomicフラグと、active client数分の独立ringを置く。ABI sizeとlock-free atomicをcompile時に検査する。
+制御メッセージは認証role、client一覧、revision、generation、size、shmem handle、driver-readyのみ。
+PCMをXPCへ格納しない。
 
-- Driver→App: 過去の双方向ABIとの互換性のために残す予約mapping。現行経路では未使用
-- App→Driver: 仮想入力へ渡すmixed stereo frames
+helperが認証済みdriverから一覧を受領し、全sessionをfreshなshared memoryへ切り替える。
+登録driver以外の一覧、古いrevision、不正client一覧、protocol不一致を拒否する。
+driverは自身の現在のregistry snapshotと全client/incarnationを照合してからmappingを公開する。
+helper再起動はrandom seedからgenerationを採番し、再接続では旧objectを再利用しない。
+同じconnection内の古いgenerationも拒否する。driver-readyは登録driverと現generationを照合する。
+0 clientsではheaderだけで音声ring/tapは0個。driver不在のapp接続もこの空状態を表現できる。
 
-ring headerはABI version、capacity、channels、format、generation、read/write index、XRUN counterを持ちます。
-indexは単調増加する64-bit atomicで、producerとconsumerが所有するindexを別cache lineへ置きます。
+source変更時はappがshared validを落としてからcallbackを停止する。helperのrevokeもvalidを先に落とす。
+各peerはatomic gateを閉じ、active callbackを非RT側でdrainし、pointerを消してunmapする。
+RTはgateを1回のCASで取得し、client IDを最大64件走査して該当ringを読む。
+同一clientにcallbackが重なった場合はslot gateで片方を無音にし、SPSCを維持する。
+異なるclientのread indexも、異なるprocessのproducerも独立している。
+切替中の旧CaptureRouteは保持したgenerationをwriterに渡すため、新sessionへ旧PCMを書けない。
 
-mappingを破棄するときは、次の順序を守ります。
+## Lifecycleとcapacity
 
-1. atomic gateで新しいcallback参照を閉じる
-2. active callbackが0になるまで非realtime側でdrainする
-3. 公開pointerを外す
-4. unmapする
+Add → 非RT registryへidentityコピー → StartIOでactive → helperへsnapshot → fresh bank →
+appのprocess解決とtap生成 → client別delivery。準備中は無音。StopIO/Removeではdriverが直ちにgateを閉じる。
+簡潔な停止契約を優先し、1 routeの変更でも全sessionを作り直す。subscriberが0のtapは停止・破棄される。
+変更中は他consumerにも短い無音が生じる。無停止で差分更新する設計は今回採らない。
 
-app再接続、helper再起動、tap再構成、virtual-input consumer変更では新generationへ切り替え、
-以前のring内容を再生しません。
+`SOUNDOCK_MAX_CLIENTS = 64`。登録済みinactive clientもregistry容量に数える。
+最大PCM共有領域は約8.1 MiB（16384 frames × 2 ch × 4 bytes × 64）。
+processごとのローカルringと事前確保scratchも上限64。CPU負荷はprocess数とclient数に応じて増える。
+64同時tapの実時間性能を検証済みとは扱わない。capacity超過は登録拒否counterと非RTログに記録し、
+超過clientは未知IDとして無音。極端に小さいアプリ固定枠は作らない。
 
-## realtime処理の契約
+## RT契約
 
-AudioServerPlugInのI/O処理とAUHAL callbackでは次を行いません。
+AudioServerPlugIn I/O、AUHAL、tap callbackは事前確保メモリ、lock-free atomic、有限copy/mix/fan-outだけを扱う。
+malloc/free、Swift ARCを伴う生成、Array/Dictionary操作、mutex/semaphore/待機、同期XPC、ログ、file I/O、
+UserDefaults、device列挙・property変更、権限要求、converter/engine生成破棄を置かない。
+registry、process解決、tap/aggregate/IOProc構築、mapping、subscriber構成、drain、unmapは非RT側に置く。
+AUHAL callbackを止め、さらにC側mic fan-out gateを閉じてdrainしてからCaptureRouteを変更するため、RT側のroute配列は固定される。
 
-- 動的メモリ確保・解放、Swift ARCを伴うobject生成
-- mutex、semaphore、待機、同期XPC
-- ログ、ファイルI/O、UserDefaults、device列挙・設定変更
-- ネットワーク、権限要求、converterやengineの生成・破棄
+ReadInputは最初に全destinationをzero-fillする。未接続、未知client、準備前、generation不一致、revoked、
+underrun、競合したslotは無音。既存のdrop-newest overrunと4096-frame targetのconsumer backlog trimを維持する。
+ASRC、長時間drift補正、任意format、独自AECは追加しない。
 
-callbackは事前確保memory、atomic、時間上限のあるcopyとmixだけで完結します。consumer不在、
-underrun、overrun、app切断時もcoreaudiodをblockせず、無音化または安全な破棄で継続します。
-
-## フィードバック防止
-
-Core Audio process objectのactive input I/Oとinput device listを照合し、`Soundock Virtual Device`を
-実際に使用中のprocessだけをglobal tapから除外します。アプリ名やbundle IDによる例外リストは持ちません。
-
-除外単位はprocessです。Soundockを入力として使うprocessが同時に再生する音も取得されません。
-これは一部の音を共有できない代わりに、再帰ループを防ぐための現行仕様です。AECとfeedback detectorはありません。
-
-## 権限と対応OS
-
-- App deployment target: macOS 13.0
-- Driver deployment target: macOS 12.0
-- system audio: macOS 14.2以降、`NSAudioCaptureUsageDescription`、System Audio Recording許可
-- physical mic: `NSMicrophoneUsageDescription`、audio-input entitlement、Microphone許可
-
-macOS 14.2未満ではsystem audioを取得せず、選択済みで許可された物理mic、または無音を供給します。
+実機導入・合格条件は[検証手順](MIX_MINUS_VALIDATION.md)、検証済みの境界は[STATUS](STATUS.md)を参照。
 
 ## 配布
+
 
 基本配布物はDeveloper ID署名済みapp、driver、control helperを含むinstaller pkgです。pkgをnotarizeし、
 ticketをstapleします。driverを`/Library/Audio/Plug-Ins/HAL`へ配置するため、現在の構成は

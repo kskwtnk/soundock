@@ -1,6 +1,6 @@
 # ADR-0003: 入力専用deviceとglobal process tapを使用する
 
-- Status: Accepted
+- Status: 全consumer一括除外とmic fallbackは[ADR-0005](0005-per-client-mix-minus.md)によりSuperseded。入力専用構成は維持。
 - Date: 2026-09-05
 
 ## Context

@@ -6,6 +6,14 @@
 利用者への影響が大きい順に記載します。完了した項目は削除し、必要な結果だけを`STATUS.md`または
 `CHANGELOG.md`へ反映します。
 
+## 優先: per-client mix-minusの実機成立確認
+
+process別のself除外tapとclient別の独立SPSC、protocol/bank ABI v3へ変更実装済み・実機未検証。
+[ADR-0005](adr/0005-per-client-mix-minus.md)と[実機検証手順](MIX_MINUS_VALIDATION.md)を正本とする。
+0/1/2/3 consumers、同一PID複数client、権限とlifecycleの試験を通し、AにはB/Cが入りA自身が入らないことを確認する。
+Debugは既存のDevチャンネルを使用し、配布版を上書きしない。全session切替中の短い無音は既知の動作。
+このゲートを満たすまで音声共有の完成・実機確認済みとは扱わない。
+
 ## 1. 導入・更新・削除の成立確認
 
 配布物が新しいMacで安全に導入・更新・削除できることを確定します。

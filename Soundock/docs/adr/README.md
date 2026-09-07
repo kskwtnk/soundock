@@ -13,6 +13,8 @@ ADRを追加するのは、device identity、対応OS、配布方式、権限、
 - [ADR-0003: 入力専用deviceとglobal process tapを使用する](0003-input-only-global-tap.md)
 - [ADR-0004: Debug開発版を配布版から分離する](0004-separate-development-installation.md)
 
+- [ADR-0005: per-client mix-minus routing](0005-per-client-mix-minus.md) — ADR-0003の除外方針を置換
+
 ## 形式
 
 各ADRにはstatus、context、decision、consequencesを記載します。採用済みADRの結論が変わる場合は

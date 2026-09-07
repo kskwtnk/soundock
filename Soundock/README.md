@@ -4,6 +4,13 @@
 テスト、ビルドスクリプトがあります。利用者向けの導入・削除手順はリポジトリの
 [README](../README.md)を参照してください。
 
+## 現在のrouting変更
+
+1個の入力専用device内でprocess別capture/client別deliveryを行うmix-minusへ変更実装済み・実機未検証です。
+[ADR-0005](docs/adr/0005-per-client-mix-minus.md)と[検証手順](docs/MIX_MINUS_VALIDATION.md)を参照してください。
+protocol/bank ABIはv3のため、同じチャンネルのapp・driver・helperをまとめて更新します。
+Debugは引き続き以下のDev専用パスと識別子を使用します。
+
 ## ソース構成
 
 - `Soundock.xcodeproj`

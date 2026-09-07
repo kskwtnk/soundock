@@ -45,7 +45,7 @@ LaunchDaemonだけを削除します。スクリプト自身が`sudo`を実行�
 
 ソースを取得済みの場合は、同じ処理を行う`Soundock/Scripts/uninstall-soundock.sh`も利用できます。
 
-## 現在の動作
+## 公開版0.2.0の動作
 
 - システム音声はアプリを個別指定せず、全体を取り込みます。
 - マイクは`None`または物理マイクを選択できます。
@@ -55,6 +55,12 @@ LaunchDaemonだけを削除します。スクリプト自身が`sudo`を実行�
 プロセス単位の除外には制約があります。たとえばChatGPT LiveがSoundockを入力として使用中の場合、
 同じChatGPTプロセスの再生音も共有されません。詳しくは[現行アーキテクチャ](Soundock/docs/ARCHITECTURE.md)を
 参照してください。
+
+## 開発中の変更
+
+現在のsourceはper-client mix-minusへの変更実装済み・実機未検証です。各consumerには自分のprocess出力だけを
+除いた入力を返す構成です。公開済みpkgの確認結果とは異なります。
+[状態](Soundock/docs/STATUS.md)と[Dev版での実機検証手順](Soundock/docs/MIX_MINUS_VALIDATION.md)を参照してください。
 
 ## 開発者向け
 
