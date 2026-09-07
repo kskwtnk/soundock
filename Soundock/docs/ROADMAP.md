@@ -15,6 +15,7 @@
 - clean machineへの新規インストール
 - `0.2.0`以降の上書き更新
 - uninstall scriptによるapp、driver、helper、LaunchDaemonの削除
+- 配布版を維持したままのDebug開発版導入・削除の実機確認
 - 各操作後の再起動、driver表示、権限要求、基本録音の確認
 - 失敗時の復旧手順と、利用者向けREADMEへの反映
 
@@ -22,6 +23,7 @@
 
 - 公証済みpkgをFinderから導入でき、再起動後に`Soundock Virtual Device`を選択できる
 - 更新後に古いhelper、driver、共有ringを使用しない
+- 開発版の導入・削除後も配布版app、driver、権限、基本録音が維持される
 - 削除と再起動後にSoundockのapp、音声device、helperが残らない
 - 手順にない`sudo`、coreaudiod停止、SIP無効化を要求しない
 

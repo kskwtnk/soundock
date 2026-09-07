@@ -8,6 +8,19 @@ GitHub Releaseの版に一致させます。
 
 ## [Unreleased]
 
+### Added
+
+- 配布版を残したまま導入・削除できる、別app・driver・virtual device・control service識別子のDebug開発版
+- 配布版と開発版の構成を確認する`verify-installed.sh`
+
+### Fixed
+
+- pkg更新時に既存appまたはdriverのbundle version判定でpayloadがskipされ、異なる世代が混在し得る問題
+
+### Verification
+
+- 配布版を残した開発版の導入、両deviceでのQuickTime実録音、開発版だけの削除、削除後の配布版維持を確認
+
 ### Documentation
 
 - 利用者向けのインストール、更新、アンインストール手順をリポジトリREADMEへ追加

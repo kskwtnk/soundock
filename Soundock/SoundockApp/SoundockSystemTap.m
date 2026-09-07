@@ -477,8 +477,10 @@ bool SoundockSystemTapStartGlobalExcludingVirtualInputConsumers(
         return false;
     }
     NSString *tap_uid = CFBridgingRelease(tap_uid_ref);
+    NSString *tap_namespace = NSBundle.mainBundle.bundleIdentifier
+        ?: @"com.kskwtnk.soundock";
     NSString *aggregate_uid = [NSString stringWithFormat:
-        @"com.kskwtnk.soundock.tap.%@", [NSUUID UUID].UUIDString];
+        @"%@.tap.%@", tap_namespace, [NSUUID UUID].UUIDString];
     NSDictionary *aggregate_description = @{
         [NSString stringWithUTF8String:kAudioAggregateDeviceNameKey]:
             @"Soundock Private Tap Device",

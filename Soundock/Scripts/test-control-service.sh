@@ -4,31 +4,62 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PROJECT_DIR=$(dirname -- "$SCRIPT_DIR")
 BUILD_DIR="$PROJECT_DIR/.build/control-integration"
-TEST_BINARY="$BUILD_DIR/SoundockControlIntegrationTests"
-TEST_PLIST="$BUILD_DIR/com.kskwtnk.soundock.driver-control.plist"
-SERVICE_TEMPLATE="$PROJECT_DIR/SoundockControlService/com.kskwtnk.soundock.driver-control.plist"
-SERVICE_BINARY="$PROJECT_DIR/.build/control-service/com.kskwtnk.soundock.driver-control"
 USER_ID=$(id -u)
 LAUNCH_DOMAIN="gui/$USER_ID"
 
-"$SCRIPT_DIR/build-control-service.sh"
 /bin/mkdir -p "$BUILD_DIR"
 
-xcrun clang -std=c11 -fblocks -Wall -Wextra -Werror \
-  -I "$PROJECT_DIR/Shared" \
-  "$PROJECT_DIR/Tests/SoundockControlIntegrationTests.c" \
-  "$PROJECT_DIR/Shared/SoundockRingBuffer.c" \
-  -o "$TEST_BINARY"
-/usr/bin/codesign --force --sign - --timestamp=none \
-  --identifier com.kskwtnk.soundock "$TEST_BINARY"
-
-/bin/cp "$SERVICE_TEMPLATE" "$TEST_PLIST"
-/usr/bin/plutil -replace ProgramArguments -json "[\"$SERVICE_BINARY\"]" "$TEST_PLIST"
-
 cleanup() {
-  /bin/launchctl bootout "$LAUNCH_DOMAIN/com.kskwtnk.soundock.driver-control" >/dev/null 2>&1 || true
+  /bin/launchctl bootout \
+    "$LAUNCH_DOMAIN/com.kskwtnk.soundock.driver-control" >/dev/null 2>&1 || true
+  /bin/launchctl bootout \
+    "$LAUNCH_DOMAIN/com.kskwtnk.soundock.driver-control.dev" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT INT TERM
+
+run_case() {
+  MODE=$1
+  SERVICE_NAME=$2
+  APP_IDENTIFIER=$3
+  SERVICE_TEMPLATE=$4
+  SERVICE_BINARY=$5
+  CASE_DIR="$BUILD_DIR/$MODE"
+  TEST_BINARY="$CASE_DIR/SoundockControlIntegrationTests"
+  TEST_PLIST="$CASE_DIR/$SERVICE_NAME.plist"
+  SERVICE_DEFINE="-DSOUNDOCK_CONTROL_SERVICE_NAME=\"$SERVICE_NAME\""
+
+  "$SCRIPT_DIR/build-control-service.sh" "--$MODE"
+  /bin/mkdir -p "$CASE_DIR"
+
+  xcrun clang -std=c11 -fblocks -Wall -Wextra -Werror \
+    "$SERVICE_DEFINE" \
+    -I "$PROJECT_DIR/Shared" \
+    "$PROJECT_DIR/Tests/SoundockControlIntegrationTests.c" \
+    "$PROJECT_DIR/Shared/SoundockRingBuffer.c" \
+    -o "$TEST_BINARY"
+  /usr/bin/codesign --force --sign - --timestamp=none \
+    --identifier "$APP_IDENTIFIER" "$TEST_BINARY"
+
+  /bin/cp "$SERVICE_TEMPLATE" "$TEST_PLIST"
+  /usr/bin/plutil -replace ProgramArguments \
+    -json "[\"$SERVICE_BINARY\"]" "$TEST_PLIST"
+
+  /bin/launchctl bootout "$LAUNCH_DOMAIN/$SERVICE_NAME" >/dev/null 2>&1 || true
+  /bin/launchctl bootstrap "$LAUNCH_DOMAIN" "$TEST_PLIST"
+  "$TEST_BINARY"
+  /bin/launchctl bootout "$LAUNCH_DOMAIN/$SERVICE_NAME"
+}
+
 cleanup
-/bin/launchctl bootstrap "$LAUNCH_DOMAIN" "$TEST_PLIST"
-"$TEST_BINARY"
+run_case \
+  release \
+  com.kskwtnk.soundock.driver-control \
+  com.kskwtnk.soundock \
+  "$PROJECT_DIR/SoundockControlService/com.kskwtnk.soundock.driver-control.plist" \
+  "$PROJECT_DIR/.build/control-service-release/com.kskwtnk.soundock.driver-control"
+run_case \
+  dev \
+  com.kskwtnk.soundock.driver-control.dev \
+  com.kskwtnk.soundock.dev \
+  "$PROJECT_DIR/SoundockControlService/com.kskwtnk.soundock.driver-control.dev.plist" \
+  "$PROJECT_DIR/.build/control-service-dev/com.kskwtnk.soundock.driver-control.dev"

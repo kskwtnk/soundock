@@ -25,7 +25,9 @@ enum AudioDeviceError: LocalizedError {
 }
 
 struct AudioDeviceService {
-    static let virtualDeviceUID = "com.kskwtnk.soundock.device"
+    static let virtualDeviceUID =
+        Bundle.main.object(forInfoDictionaryKey: "SoundockVirtualDeviceUID") as? String
+        ?? "com.kskwtnk.soundock.device"
 
     /// Resolves a persistent UID again immediately before configuring an AUHAL.
     /// AudioDeviceID values are not persistent across device re-enumeration.

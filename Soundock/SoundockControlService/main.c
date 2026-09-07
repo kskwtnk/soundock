@@ -15,6 +15,10 @@
 #include <unistd.h>
 #include <xpc/xpc.h>
 
+#ifndef SOUNDOCK_CONTROL_ALLOWED_APP_IDENTIFIER
+#define SOUNDOCK_CONTROL_ALLOWED_APP_IDENTIFIER "com.kskwtnk.soundock"
+#endif
+
 typedef struct SoundockControlState {
     xpc_connection_t app;
     xpc_connection_t driver;
@@ -312,7 +316,7 @@ static bool SoundockRoleAllowed(xpc_connection_t peer, const char *role)
         );
         const bool allowed = identifier != NULL && CFEqual(
             identifier,
-            CFSTR("com.kskwtnk.soundock")
+            CFSTR(SOUNDOCK_CONTROL_ALLOWED_APP_IDENTIFIER)
         );
         CFRelease(signing_information);
         return allowed;
