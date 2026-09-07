@@ -33,9 +33,10 @@ WORK_DIR=$(/usr/bin/mktemp -d "$PROJECT_DIR/.build/release-package.XXXXXX")
 PAYLOAD_DIR="$WORK_DIR/payload"
 APP_BUNDLE="$PROJECT_DIR/.build/release-app/Build/Products/Release/Soundock.app"
 DRIVER_BUNDLE="$PROJECT_DIR/.build/release-driver/Build/Products/Release/SoundockDriver.driver"
-HELPER="$PROJECT_DIR/.build/control-service/com.kskwtnk.soundock.driver-control"
+HELPER="$PROJECT_DIR/.build/control-service-release/com.kskwtnk.soundock.driver-control"
 APP_ENTITLEMENTS="$PROJECT_DIR/SoundockApp/SoundockApp.entitlements"
 PACKAGE="$RELEASE_DIR/Soundock-$VERSION.pkg"
+EXPANDED_PACKAGE="$WORK_DIR/expanded-package"
 
 cleanup() {
   /bin/rm -rf "$WORK_DIR"
@@ -51,7 +52,7 @@ bundle_version() {
 "$SCRIPT_DIR/test-mixer.sh"
 "$SCRIPT_DIR/test-realtime-diagnostics.sh"
 "$SCRIPT_DIR/test-app-state.sh"
-SOUNDOCK_SIGN_IDENTITY="$APPLICATION_IDENTITY" "$SCRIPT_DIR/build-control-service.sh"
+SOUNDOCK_SIGN_IDENTITY="$APPLICATION_IDENTITY" "$SCRIPT_DIR/build-control-service.sh" --release
 
 xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \
   -scheme Soundock -configuration Release -sdk macosx \
@@ -69,6 +70,17 @@ if [ "$(bundle_version "$APP_BUNDLE")" != "$VERSION" ] || [ "$(bundle_version "$
   echo "VERSION must match CFBundleShortVersionString in both app and driver Info.plist files." >&2
   exit 65
 fi
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Contents/Info.plist")" != \
+     "com.kskwtnk.soundock" ] || \
+   [ "$(/usr/libexec/PlistBuddy -c 'Print :SoundockVirtualDeviceUID' "$APP_BUNDLE/Contents/Info.plist")" != \
+     "com.kskwtnk.soundock.device" ] || \
+   [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$DRIVER_BUNDLE/Contents/Info.plist")" != \
+     "com.kskwtnk.soundock.driver" ] || \
+   [ "$(/usr/libexec/PlistBuddy -c 'Print :AudioServerPlugIn_MachServices:0' "$DRIVER_BUNDLE/Contents/Info.plist")" != \
+     "com.kskwtnk.soundock.driver-control" ]; then
+  echo "Release artifacts must use the production app, device, driver and control-service identifiers." >&2
+  exit 65
+fi
 
 /usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp \
   --entitlements "$APP_ENTITLEMENTS" "$APP_BUNDLE"
@@ -76,6 +88,12 @@ fi
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$DRIVER_BUNDLE"
 /usr/bin/codesign --verify --strict --verbose=2 "$HELPER"
+HELPER_IDENTIFIER=$(/usr/bin/codesign -d --verbose=4 "$HELPER" 2>&1 | \
+  /usr/bin/sed -n 's/^Identifier=//p')
+if [ "$HELPER_IDENTIFIER" != "com.kskwtnk.soundock.driver-control" ]; then
+  echo "Release control service must use the production identifier." >&2
+  exit 65
+fi
 
 /bin/mkdir -p "$PAYLOAD_DIR/Applications" \
   "$PAYLOAD_DIR/Library/Audio/Plug-Ins/HAL" \
@@ -92,6 +110,7 @@ fi
 /usr/bin/xattr -cr "$PAYLOAD_DIR"
 
 /usr/bin/pkgbuild --root "$PAYLOAD_DIR" \
+  --component-plist "$SCRIPT_DIR/release-components.plist" \
   --identifier com.kskwtnk.soundock.installer \
   --version "$VERSION" \
   --install-location / \
@@ -99,6 +118,17 @@ fi
   --sign "$INSTALLER_IDENTITY" \
   "$PACKAGE"
 /usr/sbin/pkgutil --check-signature "$PACKAGE"
+/usr/sbin/pkgutil --expand "$PACKAGE" "$EXPANDED_PACKAGE"
+PACKAGE_INFO="$EXPANDED_PACKAGE/PackageInfo"
+if [ "$(/usr/bin/xmllint --xpath 'string(/pkg-info/@relocatable)' "$PACKAGE_INFO")" != "false" ] || \
+   [ "$(/usr/bin/xmllint --xpath 'count(/pkg-info/bundle-version/bundle)' "$PACKAGE_INFO")" != "0" ] || \
+   [ "$(/usr/bin/xmllint --xpath \
+     'count(/pkg-info/upgrade-bundle/bundle[@id="com.kskwtnk.soundock"])' "$PACKAGE_INFO")" != "1" ] || \
+   [ "$(/usr/bin/xmllint --xpath \
+     'count(/pkg-info/upgrade-bundle/bundle[@id="com.kskwtnk.soundock.driver"])' "$PACKAGE_INFO")" != "1" ]; then
+  echo "Package component policy does not guarantee fixed-path app and driver replacement." >&2
+  exit 65
+fi
 /bin/cp "$SCRIPT_DIR/uninstall-soundock.sh" "$RELEASE_DIR/uninstall-soundock-$VERSION.sh"
 /bin/chmod 755 "$RELEASE_DIR/uninstall-soundock-$VERSION.sh"
 (
