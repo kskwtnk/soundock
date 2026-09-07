@@ -21,7 +21,6 @@ A minimal user-space driver.
 #include <stdint.h>
 #include <sys/syslog.h>
 
-#include "Shared/SoundockDriverRingEndpoint.h"
 #include "Shared/SoundockDriverControlClient.h"
 
 //==================================================================================================
@@ -162,8 +161,6 @@ static Float64								gDevice_HostTicksPerFrame		= 0.0;
 static UInt64								gDevice_NumberTimeStamps		= 0;
 static Float64								gDevice_AnchorSampleTime		= 0.0;
 static UInt64								gDevice_AnchorHostTime			= 0;
-static SoundockDriverRingEndpoint			gDevice_OutputRingEndpoint		= { 0 };
-static SoundockDriverRingEndpoint			gDevice_InputRingEndpoint		= { 0 };
 static SoundockDriverControlClient			gDevice_ControlClient			= { 0 };
 
 static bool									gStream_Input_IsActive			= true;
@@ -454,15 +451,8 @@ static OSStatus	SoundockDriver_Initialize(AudioServerPlugInDriverRef inDriver, A
 	Float64 theHostClockFrequency = (Float64)theTimeBaseInfo.denom / (Float64)theTimeBaseInfo.numer;
 	theHostClockFrequency *= 1000000000.0;
 	gDevice_HostTicksPerFrame = theHostClockFrequency / gDevice_SampleRate;
-	// Keep both control-plane mappings for the Phase 3 ABI. The system/output
-	// ring is no longer consumed by a HAL output stream.
-	SoundockDriverRingEndpointInitialize(&gDevice_OutputRingEndpoint);
-	SoundockDriverRingEndpointInitialize(&gDevice_InputRingEndpoint);
-	(void)SoundockDriverControlClientStart(
-		&gDevice_ControlClient,
-		&gDevice_OutputRingEndpoint,
-		&gDevice_InputRingEndpoint
-	);
+	// The v3 control client publishes a fresh bank of per-client input rings.
+	(void)SoundockDriverControlClientStart(&gDevice_ControlClient);
 	
 Done:
 	return theAnswer;
@@ -507,13 +497,7 @@ Done:
 
 static OSStatus	SoundockDriver_AddDeviceClient(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, const AudioServerPlugInClientInfo* inClientInfo)
 {
-	//	This method is used to inform the driver about a new client that is using the given device.
-	//	This allows the device to act differently depending on who the client is. This driver does
-	//	not need to track the clients using the device, so we just check the arguments and return
-	//	successfully.
-	
-	#pragma unused(inClientInfo)
-	
+    // Register identity on the non-RT serialized control queue.
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	
@@ -521,24 +505,32 @@ static OSStatus	SoundockDriver_AddDeviceClient(AudioServerPlugInDriverRef inDriv
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_AddDeviceClient: bad driver reference");
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_AddDeviceClient: bad device ID");
 
+	if(inClientInfo) {
+        // Copy the optional bundle identity while HAL owns mBundleID; no retained
+        // CF object reaches RT. Truncation affects diagnostics only, never routing.
+        char bundle[256] = {0};
+        if(inClientInfo->mBundleID) (void)CFStringGetCString(inClientInfo->mBundleID,
+            bundle, sizeof(bundle), kCFStringEncodingUTF8);
+        bundle[sizeof(bundle)-1] = 0;
+        SoundockDriverControlClientAdd(&gDevice_ControlClient,
+            inClientInfo->mClientID, inClientInfo->mProcessID, bundle);
+    }
+
 Done:
 	return theAnswer;
 }
 
 static OSStatus	SoundockDriver_RemoveDeviceClient(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, const AudioServerPlugInClientInfo* inClientInfo)
 {
-	//	This method is used to inform the driver about a client that is no longer using the given
-	//	device. This driver does not track clients, so we just check the arguments and return
-	//	successfully.
-	
-	#pragma unused(inClientInfo)
-	
+    // Removing identity revokes delivery before this call returns.
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_RemoveDeviceClient: bad driver reference");
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_RemoveDeviceClient: bad device ID");
+
+	if(inClientInfo) SoundockDriverControlClientRemove(&gDevice_ControlClient, inClientInfo->mClientID);
 
 Done:
 	return theAnswer;
@@ -3931,7 +3923,6 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	//	So, work only needs to be done when the first client starts. All subsequent starts simply
 	//	increment the counter.
 	
-	#pragma unused(inClientID)
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
@@ -3966,6 +3957,8 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	//	unlock the state lock
 	pthread_mutex_unlock(&gPlugIn_StateMutex);
 	
+	if(theAnswer == 0) SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, true);
+
 Done:
 	return theAnswer;
 }
@@ -3975,7 +3968,6 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	//	This call tells the device that the client has stopped IO. The driver can stop the hardware
 	//	once all clients have stopped.
 	
-	#pragma unused(inClientID)
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
@@ -4007,6 +3999,8 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	//	unlock the state lock
 	pthread_mutex_unlock(&gPlugIn_StateMutex);
 	
+	if(theAnswer == 0) SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, false);
+
 Done:
 	return theAnswer;
 }
@@ -4127,7 +4121,7 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	//	This is called to actually perform a given operation. The only operation supported by this
 	//	device is reading the mixed virtual input.
 	
-	#pragma unused(inClientID, inIOCycleInfo, ioSecondaryBuffer)
+	#pragma unused(inIOCycleInfo, ioSecondaryBuffer)
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
@@ -4140,12 +4134,8 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	//	clear the buffer if this is kAudioServerPlugInIOOperationReadInput
 	if(inOperationID == kAudioServerPlugInIOOperationReadInput)
 	{
-		(void)SoundockDriverRingEndpointReadWithSilenceAndTargetFill(
-			&gDevice_InputRingEndpoint,
-			(float *)ioMainBuffer,
-			inIOBufferFrameSize,
-			4096u
-		);
+        (void)SoundockRouteRead(&gDevice_ControlClient.routes, inClientID,
+            (float *)ioMainBuffer, inIOBufferFrameSize);
 	}
 
 Done:

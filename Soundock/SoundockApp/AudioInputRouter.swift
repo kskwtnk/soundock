@@ -376,6 +376,11 @@ private func soundockInputCaptureCallback(
     guard status == noErr else { return noErr }
 
     SoundockMixerNormalizeMicrophone(input, state.inputChannels, stereo, inNumberFrames)
+    if state.systemReader == nil {
+        // The per-process mixer applies gain exactly once after mic fan-out.
+        _ = state.writer?(state.writerContext, stereo, inNumberFrames)
+        return noErr
+    }
     let systemFrames = state.systemReader?(
         state.systemReaderContext, system, inNumberFrames
     ) ?? 0
