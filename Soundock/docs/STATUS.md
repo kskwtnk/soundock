@@ -85,3 +85,6 @@ process/app/helper再起動、CPU/latency、長時間、他macOS/Intel、今回�
 
 [実機検証手順](MIX_MINUS_VALIDATION.md)に実行手段と合否基準を記載した。
 過去の実装過程はGit履歴、リリース実績は上記と[CHANGELOG](../CHANGELOG.md)に保持する。
+
+最新main `5bfbfe5` へのrebase後、Dev namespaceの`build-local.sh`（全host tests・Debug build・署名・識別子確認）と、
+Dev/Release両control serviceの一時user LaunchAgent接続試験に成功。fixtureの対象もDev deviceへ合わせた。実機音声は未検証。

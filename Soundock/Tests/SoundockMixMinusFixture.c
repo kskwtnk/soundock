@@ -79,7 +79,7 @@ int main(int argc, char **argv)
     unsigned count = (unsigned)atoi(argv[2]);
     if (frequency < 100 || frequency > 4000 || !count || count > 8)
         return 1;
-    CFStringRef uid = CFSTR("com.kskwtnk.soundock.device");
+    CFStringRef uid = CFSTR("com.kskwtnk.soundock.device.dev");
     AudioDeviceID device = 0;
     AudioObjectPropertyAddress a = {kAudioHardwarePropertyTranslateUIDToDevice,
                                     kAudioObjectPropertyScopeGlobal,
