@@ -1,83 +1,53 @@
-# Soundock MVP
+# Soundock 開発ガイド
 
-macOSに2チャンネル入力専用、48 kHz、Float32 PCMの`Soundock Virtual Device`を公開する
-AudioServerPlugInと、物理マイクを選択して保存するSwiftUIアプリです。
+このディレクトリには、SoundockのSwiftUIアプリ、AudioServerPlugIn、control helper、共有音声処理、
+テスト、ビルドスクリプトがあります。利用者向けの導入・削除手順はリポジトリの
+[README](../README.md)を参照してください。
 
-macOS 14.2以降ではCore Audioのglobal process tapで通常のシステム再生音を取得し、XPC/Mach control
-helperと共有ringを経由して仮想入力へ供給します。Safari Web AppやChromium/Electronのhelperを含め、
-音を出すプロセスをアプリ名・bundle IDで選ぶ必要はありません。Core Audio process objectから
-`Soundock Virtual Device`を入力として実行中のプロセスを検出し、そのプロセスだけをglobal tapから
-自動除外してフィードバックループを防ぎます。開始・終了や除外対象の変化では、callbackを停止・drainし、
-tap ringとApp→Driver ringを新generationへ切り替えるため、切替前の音声は仮想入力へ継続しません。
-driverとの接続が切れた場合はhelperが自動的に再接続し、切断前の音声を新しい接続へ引き継ぎません。
-システム音声の取得にはmacOS 14.2以降と**System Audio Recording**権限が必要です。
-仮想出力とMonitor output機能は公開せず、macOSの出力先候補にSoundockを表示しません。
-Xcode 26.1.1 / macOS 26.1 / Apple Siliconで、手動導入後にSystem Audio Recording権限を許可し、
-SafariのYouTube・YouTube Musicの音声がMeetへ届くことを確認しました。ChatGPT LiveがSoundockを入力に
-使用中は、ChatGPTプロセスの再生音がQuickTime録音・Meetへ入らず、入力を別マイクへ変更後は届くことも確認しました。
-これはprocess単位の自動除外が動作した証跡です。長時間、consumer開始・終了時の無音切替、他macOS/Intel
-Macの互換性は未検証です。
-
-詳細は[設計書](docs/DESIGN.md)、[実装状況](docs/IMPLEMENTATION_STATUS.md)、
-[ロードマップ](docs/ROADMAP.md)、[Phase 2実装計画](docs/PHASE2_PLAN.md)、
-[Phase 2実機検証手順](docs/PHASE2_VALIDATION.md)、
-[Phase 3実装計画](docs/PHASE3_PLAN.md)、
-[Phase 3実機検証手順](docs/PHASE3_VALIDATION.md)、
-[Phase 4実装計画](docs/PHASE4_PLAN.md)、
-[Phase 4計測・実機検証手順](docs/PHASE4_VALIDATION.md)、
-[変更履歴](CHANGELOG.md)、[チーム向けpreviewリリース手順](docs/RELEASE.md)を参照してください。
-
-## 構成
+## ソース構成
 
 - `Soundock.xcodeproj`
-  - `Soundock` — SwiftUI GUIアプリ
-  - `SoundockDriver` — AudioServerPlugIn `.driver`
-- `SoundockDriver.c` — Apple公式NullAudioサンプルを改名・48 kHz固定化したPhase 1ドライバ
-- `SoundockApp/` — Core Audio入力デバイス列挙、選択保存、ドライバ状態表示
-- `Scripts/` — ビルドおよび、明示実行専用のインストール補助
+  - `Soundock` — SwiftUIアプリとRouter Engine
+  - `SoundockDriver` — 入力専用AudioServerPlugIn `.driver`
+- `SoundockApp/` — UI、物理マイク入力、system audio tap、ルーティング
+- `SoundockDriver.c` — `Soundock Virtual Device`を公開するdriver
+- `SoundockControlService/` — appとdriverへ共有メモリを渡すsystem helper
+- `Shared/` — SPSCリング、制御protocol、mixer、callback向けC実装
+- `Tests/` — realtime処理、状態遷移、control接続のhost test
+- `Scripts/` — ローカルbuild、開発用導入、release package作成
+- `docs/` — 現行仕様、実装状況、ロードマップ、ADR、履歴
 
-## 仮想入力へ取り込む音声
+## ローカルビルド
 
-システム音声は常にグローバルに取り込みます。アプリ名、除外アプリ、代替アプリを選ぶUIはありません。
-物理マイクは`None`を含む選択式です。
-
-- `None`: システム音声のみ
-- 物理マイクを選択: システム音声 + 選択した物理マイク
-
-マイク選択はUserDefaultsへ保存されます。macOS 14.2未満またはSystem Audio Recording権限がない場合は
-システム音声を取得できません。マイクが選択され利用可能ならマイクのみを供給し、`None`なら無音を維持します。
-
-Core Audio tapの除外単位はprocessです。そのため、ChatGPT LiveのようにSoundockを入力として使用する
-processの出力音は、feedback防止のため同時には取り込みません。入力を物理マイクへ変更すれば、そのprocessの
-出力音は再びsystem audioとして取り込まれます。
-
-Appleサンプル由来コードのライセンスは`LICENSE.txt`を参照してください。
-
-## ローカルビルド（ad-hoc署名）
-
-Xcode 26.1.1 / macOS 26.1 SDKで次を検証済みです。スクリプトはビルド後にアプリと
-ドライバbundle全体をローカルテスト用にad-hoc署名し、署名検証まで行います。
+前提はXcodeとCommand Line Toolsです。通常の検証には次を使います。
 
 ```sh
 ./Scripts/build-local.sh
 ```
 
-Mach/XPC control serviceのprocess間mappingは、管理者権限を使わない一時user LaunchAgentで検証できます。
+このスクリプトはhost test、appとdriverのDebug build、ローカルテスト用ad-hoc署名、署名検証を行います。
+生成物はGit管理外の`.build/`へ出力されます。
 
-```sh
-./Scripts/test-control-service.sh
-```
-
-生成物:
+主要な生成物:
 
 - `.build/app/Build/Products/Debug/Soundock.app`
 - `.build/driver/Build/Products/Debug/SoundockDriver.driver`
 - `.build/control-service/com.kskwtnk.soundock.driver-control`
 
-## ローカルインストール
+control serviceのプロセス間mappingだけを管理者権限なしで検証する場合は、次を実行します。
 
-`/Library/Audio/Plug-Ins/HAL`への書き込みには管理者権限が必要です。
-アプリやスクリプトが勝手に`sudo`を実行することはありません。内容を確認してから、ユーザー自身が明示的に実行してください。
+```sh
+./Scripts/test-control-service.sh
+```
+
+## 開発用driverの導入
+
+> [!CAUTION]
+> 以下はソースから作ったDebug buildをローカルMacへ入れる開発者向け手順です。
+> 公開版の利用者はルートREADMEのpkg手順を使用してください。
+
+`/Library/Audio/Plug-Ins/HAL`への書込みには管理者権限が必要です。内容を確認したうえで、
+ユーザー自身が明示的に実行します。
 
 ```sh
 sudo ./Scripts/install-driver.sh --apply \
@@ -85,47 +55,32 @@ sudo ./Scripts/install-driver.sh --apply \
   .build/control-service/com.kskwtnk.soundock.driver-control
 ```
 
-この操作はdriverに加えて、control helperを`/Library/PrivilegedHelperTools`、launchd plistを
-`/Library/LaunchDaemons`へ配置します。その後、Macを再起動します。開発中に限り
-`sudo killall coreaudiod`で再読込できる場合がありますが、
-実行中の音声アプリを中断するため、このリポジトリでは自動実行しません。
+導入後にMacを再起動します。開発中は`sudo killall coreaudiod`で再読込みできる場合がありますが、
+実行中の音声アプリを中断するため、スクリプトからは実行しません。
 
-再起動後にAudio MIDI設定またはサウンド設定の入力デバイス一覧で`Soundock Virtual Device`を確認し、
-GUIアプリの緑色の`ドライバを検出`表示を確認します。
-
-識別子はアプリ`com.kskwtnk.soundock`、ドライバ`com.kskwtnk.soundock.driver`、
-仮想デバイスUID`com.kskwtnk.soundock.device`です。GUIの通常PickerはVirtualおよび
-Aggregate transportを除外し、物理・Bluetooth・AirPlay等の実入力候補だけを表示します。
-
-### アンインストール
+開発用driverだけを削除する場合:
 
 ```sh
 sudo ./Scripts/uninstall-driver.sh --apply
 ```
 
-その後、Macを再起動します。
-
-## チーム向けpreview配布
-
-Developer ID証明書が利用可能になった後は、次のスクリプトがRelease buildを署名し、app、driver、
-control helper、LaunchDaemonを含む1つのinstaller pkgを作成します。証明書名はキーチェーンにある
-`Developer ID Application`と`Developer ID Installer`の表示名を指定します。
+appを含むSoundock一式を削除する場合:
 
 ```sh
-SOUNDOCK_DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
-SOUNDOCK_DEVELOPER_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
-./Scripts/build-release-package.sh 0.1.0
+sudo ./Scripts/uninstall-soundock.sh --apply
 ```
 
-成果物は`.build/releases/`に作られます。作成されたpkgは**署名済みであっても、この時点では未公証**です。
-チームへ配る前に、[リリース手順](docs/RELEASE.md)に従ってnotarizationとstaple、別のMacでの
-新規導入・アップグレード確認を完了してください。受け手向けのインストール、更新、削除手順も同文書に
-あります。
+どちらも実行後にMacを再起動します。
 
-## 本番配布
+## 文書
 
-Developer ID配布を想定します。アプリと`.driver`を署名し、Hardened Runtimeを有効にし、
-Developer ID Installer署名済み`.pkg`を作成して、パッケージ全体をnotarize/stapleします。
+- [ドキュメント案内](docs/README.md) — 読者別の入口と更新ルール
+- [実装状況](docs/STATUS.md) — 現在動く範囲、検証済み環境、既知制約
+- [現行アーキテクチャ](docs/ARCHITECTURE.md) — 現在の構成と不変条件
+- [ロードマップ](docs/ROADMAP.md) — 未完了の成果と優先順
+- [リリース手順](docs/RELEASING.md) — maintainer向け署名・pkg・公証手順
+- [ADR](docs/adr/README.md) — 重要な技術判断とその理由
+- [変更履歴](CHANGELOG.md) — リリースごとの利用者影響
 
-Mac App Storeアプリは自己完結・Sandbox必須で共有場所へコードをインストールできないため、この`.driver`方式の
-単一パッケージ配布先には適しません。
+識別子、音声形式、realtime規約などの固定事項は、リポジトリ直下の`AGENTS.md`と
+[現行アーキテクチャ](docs/ARCHITECTURE.md)を参照してください。

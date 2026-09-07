@@ -1,4 +1,4 @@
-# チーム向けpreviewリリース手順
+# リリース手順
 
 この手順は、Soundockを開発者本人または少人数のテスターへ配るためのものです。生成するpkgには
 `Soundock.app`、HAL driver、control helper、LaunchDaemonが含まれます。インストールと更新には
@@ -24,7 +24,7 @@
 1. appとdriverの`CFBundleShortVersionString`を同じリリース版へ更新する。現在のリリース版は
    `0.2.0`である。
 2. リリース対象のcommitを確認し、テスト、実機確認、既知制約を
-   `IMPLEMENTATION_STATUS.md`へ記録する。
+   `STATUS.md`へ記録する。利用者に影響する変更は`../CHANGELOG.md`へ記録する。
 3. キーチェーンに表示される証明書名を環境変数で渡してpkgを作成する。
 
    ```sh
@@ -49,7 +49,7 @@
    ```
 
 5. 作り直した`Soundock-<version>.sha256`でchecksumを確認する。
-6. 署名したcommitへ`v0.1.0`形式のannotated tagを付け、GitHubのprivate Releaseへ公証済みpkg、
+6. 署名したcommitへ`v0.2.0`形式のannotated tagを付け、GitHub Releaseへ公証済みpkg、
    uninstall script、checksum、リリースノートを掲載する。
 
 ## テスターの新規導入
@@ -78,7 +78,7 @@ driver、helper、control protocol、永続化形式の互換性を壊す変更�
 Releaseに添付した`uninstall-soundock-<version>.sh`を確認後、次をテスター本人が実行します。
 
 ```sh
-sudo ./uninstall-soundock-0.1.0.sh --apply
+sudo ./uninstall-soundock-0.2.0.sh --apply
 ```
 
 その後にMacを再起動します。このスクリプトはapp、driver、helper、LaunchDaemonだけを削除し、`sudo`、
