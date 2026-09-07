@@ -57,6 +57,23 @@ System Audio Recordingを利用できない場合は、利用可能なmicだけ�
 
 これらはmacOSの保存状態とデバイス同一性に影響するため、移行設計なしに変更しません。
 
+### 開発チャンネル
+
+Debug buildは、上記の配布版とは別の識別子とインストール先を使用します。
+
+| 対象 | 配布版 | Debug開発版 |
+|---|---|---|
+| App bundle ID | `com.kskwtnk.soundock` | `com.kskwtnk.soundock.dev` |
+| Driver bundle ID | `com.kskwtnk.soundock.driver` | `com.kskwtnk.soundock.driver.dev` |
+| Driver bundle | `SoundockDriver.driver` | `SoundockDevDriver.driver` |
+| Device UID | `com.kskwtnk.soundock.device` | `com.kskwtnk.soundock.device.dev` |
+| 表示名 | `Soundock Virtual Device` | `Soundock Dev Virtual Device` |
+| Mach service | `com.kskwtnk.soundock.driver-control` | `com.kskwtnk.soundock.driver-control.dev` |
+
+Box UID、Model UID、AudioServerPlugIn factory UUIDも開発版専用です。Apple定義のplugin type UUIDだけは共通です。
+この分離により、開発版の導入・削除は配布版bundle、HAL deviceの同一性、TCC上のapp identityを変更しません。
+両driverの同時存在は許容しますが、通常の機能確認ではappを同時起動しません。
+
 ### control helper
 
 system LaunchDaemonとして`com.kskwtnk.soundock.driver-control` Mach serviceを提供します。
@@ -126,5 +143,8 @@ macOS 14.2未満ではsystem audioを取得せず、選択済みで許可され�
 基本配布物はDeveloper ID署名済みapp、driver、control helperを含むinstaller pkgです。pkgをnotarizeし、
 ticketをstapleします。driverを`/Library/Audio/Plug-Ins/HAL`へ配置するため、現在の構成は
 Mac App Store単独では配布しません。AudioDriverKit entitlementは使用しません。
+
+pkgのappとdriverはrelocationとbundle versionによるskipを無効にし、固定パスのbundleを明示的な更新対象として
+置換します。これは、同じパスに残った古い開発bundleと新しい配布bundleが混在することを防ぐためです。
 
 maintainer向けの具体的な作成・検証手順は[RELEASING.md](RELEASING.md)にあります。

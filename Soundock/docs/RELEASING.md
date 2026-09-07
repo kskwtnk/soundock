@@ -21,8 +21,8 @@
 
 ## リリースを作る
 
-1. appとdriverの`CFBundleShortVersionString`を同じリリース版へ更新する。現在のリリース版は
-   `0.2.0`である。
+1. Xcode projectの`MARKETING_VERSION`をappとdriverで同じリリース版へ更新し、
+   `CURRENT_PROJECT_VERSION`を前回配布物より大きい整数へ更新する。現在のリリース版は`0.2.0`である。
 2. リリース対象のcommitを確認し、テスト、実機確認、既知制約を
    `STATUS.md`へ記録する。利用者に影響する変更は`../CHANGELOG.md`へ記録する。
 3. キーチェーンに表示される証明書名を環境変数で渡してpkgを作成する。
@@ -31,12 +31,16 @@
    cd Soundock
    SOUNDOCK_DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
    SOUNDOCK_DEVELOPER_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
-   ./Scripts/build-release-package.sh 0.2.0
+   ./Scripts/build-release-package.sh 0.2.1
    ```
 
    スクリプトはhost test、Release build、app/driver/helperの署名検証、pkg署名検証を行い、
-   `.build/releases/Soundock-0.2.0.pkg`を生成する。署名できない場合は止まり、ad-hoc署名済みの
+   `.build/releases/Soundock-0.2.1.pkg`を生成する。署名できない場合は止まり、ad-hoc署名済みの
    代替pkgを作らない。
+
+   pkgは`release-components.plist`によりappとdriverを固定パスの更新対象にし、bundle versionを理由に
+   payloadをskipしない。これにより同じパスへ過去に入った異なるbuildとの混在を防ぐ。古いpkgを実行すれば
+   downgradeも成立するため、公開済みversionとbuild番号を再利用しない。
 
 4. pkgをAppleへnotarizeし、ticketをstapleする。認証情報を安全なKeychain profileまたはCI secretとして
    用意してから行う。この段階の自動化はDeveloper IDでの初回実行後に追加する。stapleはpkgを更新するため、
@@ -44,12 +48,12 @@
 
    ```sh
    cd .build/releases
-   shasum -a 256 Soundock-0.2.0.pkg uninstall-soundock-0.2.0.sh \
-     > Soundock-0.2.0.sha256
+   shasum -a 256 Soundock-0.2.1.pkg uninstall-soundock-0.2.1.sh \
+     > Soundock-0.2.1.sha256
    ```
 
 5. 作り直した`Soundock-<version>.sha256`でchecksumを確認する。
-6. 署名したcommitへ`v0.2.0`形式のannotated tagを付け、GitHub Releaseへ公証済みpkg、
+6. 署名したcommitへ`v0.2.1`形式のannotated tagを付け、GitHub Releaseへ公証済みpkg、
    uninstall script、checksum、リリースノートを掲載する。
 
 ## テスターの新規導入
@@ -59,6 +63,8 @@
 3. **Macを再起動する。** このpkgはcoreaudiodやLaunchDaemonを途中で再起動しない。
 4. `/Applications/Soundock.app`を開き、緑色の`ドライバを検出`表示を確認する。
 5. System Audio Recording権限を許可し、会議アプリの入力として`Soundock Virtual Device`を選ぶ。
+6. repositoryを利用できるmaintainer環境では、`./Scripts/verify-installed.sh --release`でapp、driver、helper、
+   LaunchDaemonが同じ配布チャンネルの識別子で揃っていることを確認する。
 
 テスターは、OS版、Macの種類、pkg版、導入可否、再起動後のdriver検出、権限、音声確認結果を報告します。
 エラーや音声トラブルの際、無関係なログ・録音・個人情報を添付しないようにします。
@@ -68,7 +74,8 @@
 1. Soundockと会議アプリを終了する。
 2. 新しい公証済みpkgを導入する。pkgは同じパスのapp、driver、helper、plistを置き換える。
 3. **Macを再起動する。**
-4. `Driver detected`と基本的な入力音声を確認する。
+4. `./Scripts/verify-installed.sh --release`を実行し、`Verified channel: com.kskwtnk.soundock`を確認する。
+5. `Driver detected`と基本的な入力音声を確認する。
 
 driver、helper、control protocol、永続化形式の互換性を壊す変更は、更新前に移行・ロールバック設計を
 追加し、この文書とリリースノートに明記します。

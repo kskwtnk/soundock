@@ -17,6 +17,8 @@
 - driver未接続、ring underrun、権限不足時にcoreaudiodを止めず無音を供給
 - Developer ID署名済みapp、driver、helperを含むinstaller pkgの作成
 - Apple notarization、staple、Gatekeeper評価
+- Debug app、driver、virtual device、control serviceを配布版と別namespace・別パスでbuild、導入、削除
+- pkg更新時に固定パスのappとdriverをbundle versionでskipせず置換するcomponent設定
 
 仮想出力、物理出力へのmonitor経路、アプリ別の取込み・除外設定、診断画面、CSV記録機能はありません。
 
@@ -32,6 +34,15 @@
 - QuickTimeの収録ウィンドウを閉じて再度開いた後の音声復帰
 - SafariのYouTube・YouTube MusicからMeetへのシステム音声入力
 - ChatGPT LiveがSoundockを使用中のprocess自動除外と、別マイクへ変更した後の取込み復帰
+
+現在の未リリース`0.2.1 (2)` sourceについて次を確認しています。
+
+- 開発チャンネル変更後のhost test、Debug/Release build、app・driver・helperの署名と識別子
+- 配布版と開発版それぞれのMach/XPC control service接続test
+- 検査用pkgの`relocatable=false`、version skipなし、app/driver upgrade対象の生成結果
+- このMacで配布版`0.2.0 (1)`を残したまま開発版`0.2.1 (2)`を導入し、両deviceの同時列挙、
+  各appのdriver検出、System Audio Recording権限、QuickTime実録音を確認
+- 開発版だけを削除・再起動後、開発版deviceが消え、配布版の構成確認と実録音が維持されることを確認
 
 ## 未検証・既知制約
 

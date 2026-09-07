@@ -28,11 +28,24 @@
 このスクリプトはhost test、appとdriverのDebug build、ローカルテスト用ad-hoc署名、署名検証を行います。
 生成物はGit管理外の`.build/`へ出力されます。
 
+System Audio Recording権限をbuild間で安定させたい場合は、KeychainにあるApple Development証明書名を
+`SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY`へ指定できます。未指定時は証明書不要のad-hoc署名です。
+
+```sh
+SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" \
+  ./Scripts/build-local.sh
+```
+
 主要な生成物:
 
-- `.build/app/Build/Products/Debug/Soundock.app`
-- `.build/driver/Build/Products/Debug/SoundockDriver.driver`
-- `.build/control-service/com.kskwtnk.soundock.driver-control`
+- `.build/app/Build/Products/Debug/Soundock Dev.app`
+- `.build/driver/Build/Products/Debug/SoundockDevDriver.driver`
+- `.build/control-service-dev/com.kskwtnk.soundock.driver-control.dev`
+
+Debug buildは、インストール済みの配布版を上書きしない独立した開発チャンネルです。app、driver、
+virtual device、control serviceの識別子と表示名が配布版とは異なります。配布版pkgを入れたまま開発版を
+導入・削除できます。ただし、system audio tapや録音アプリとの組合せを切り分けやすくするため、通常は
+`Soundock`と`Soundock Dev`の一方だけを起動します。
 
 control serviceのプロセス間mappingだけを管理者権限なしで検証する場合は、次を実行します。
 
@@ -40,7 +53,7 @@ control serviceのプロセス間mappingだけを管理者権限なしで検証�
 ./Scripts/test-control-service.sh
 ```
 
-## 開発用driverの導入
+## 開発版の導入
 
 > [!CAUTION]
 > 以下はソースから作ったDebug buildをローカルMacへ入れる開発者向け手順です。
@@ -50,18 +63,40 @@ control serviceのプロセス間mappingだけを管理者権限なしで検証�
 ユーザー自身が明示的に実行します。
 
 ```sh
-sudo ./Scripts/install-driver.sh --apply \
-  .build/driver/Build/Products/Debug/SoundockDriver.driver \
-  .build/control-service/com.kskwtnk.soundock.driver-control
+sudo ./Scripts/install-dev.sh --apply \
+  "$PWD/.build/driver/Build/Products/Debug/SoundockDevDriver.driver" \
+  "$PWD/.build/control-service-dev/com.kskwtnk.soundock.driver-control.dev"
 ```
 
-導入後にMacを再起動します。開発中は`sudo killall coreaudiod`で再読込みできる場合がありますが、
-実行中の音声アプリを中断するため、スクリプトからは実行しません。
+このスクリプトが変更するのは、名前に`Dev`または`.dev`を含むdriver、helper、LaunchDaemonだけです。
+`/Applications/Soundock.app`と配布版driverには触れません。導入後にMacを再起動し、Debug appはbuild先から
+起動します。開発中にcoreaudiodだけを再起動すると音声アプリを中断するため、スクリプトからは行いません。
 
-開発用driverだけを削除する場合:
+導入された配布版と開発版の構成が混在していないことは、次で確認できます。
 
 ```sh
-sudo ./Scripts/uninstall-driver.sh --apply
+./Scripts/verify-installed.sh --release
+./Scripts/verify-installed.sh --dev
+```
+
+### 配布版との両立を実機確認する
+
+1. Soundock、会議・録音アプリを終了し、`./Scripts/verify-installed.sh --release`が成功することを確認する。
+2. `./Scripts/build-local.sh`を実行し、上記の`install-dev.sh`で開発版driver/helperを導入する。
+3. Macを再起動する。
+4. `verify-installed.sh`を`--release`と`--dev`の両方で実行する。
+5. Audio MIDI設定または録音アプリで`Soundock Virtual Device`と`Soundock Dev Virtual Device`の両方を確認する。
+6. 配布版appだけを起動し、前者を選んだQuickTime録音でsystem audioとmicを確認してから終了する。
+7. Debug appだけを起動し、必要なら別のSystem Audio Recording権限を許可し、後者で同じ録音を確認する。
+8. `uninstall-dev.sh`を実行して再起動し、開発版deviceだけが消え、配布版の検出と録音が維持されることを確認する。
+
+合格条件は、各appが同じチャンネルのdriverだけを緑で検出して録音でき、開発版の導入・削除の前後で
+配布版のファイル、署名、device、権限が維持されることです。両appの同時起動はこの確認の対象外です。
+
+開発版だけを削除する場合:
+
+```sh
+sudo ./Scripts/uninstall-dev.sh --apply
 ```
 
 appを含むSoundock一式を削除する場合:
@@ -70,7 +105,8 @@ appを含むSoundock一式を削除する場合:
 sudo ./Scripts/uninstall-soundock.sh --apply
 ```
 
-どちらも実行後にMacを再起動します。
+どちらも実行後にMacを再起動します。旧`install-driver.sh`は、Debug artifactを配布版のパスへ入れる事故を
+防ぐため廃止しました。`uninstall-driver.sh`は互換用に開発版だけを削除します。
 
 ## 文書
 
