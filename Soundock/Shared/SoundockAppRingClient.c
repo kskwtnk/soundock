@@ -1,631 +1,244 @@
 #include "SoundockAppRingClient.h"
-
 #include "SoundockControlProtocol.h"
-#include "SoundockDriverRingEndpoint.h"
-#include "SoundockRingBuffer.h"
-
 #include <dispatch/dispatch.h>
-#include <sched.h>
-#include <stdatomic.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 #include <sys/mman.h>
 #include <xpc/xpc.h>
-
-struct SoundockAppRingClient {
+struct SoundockAppRingClient
+{
     xpc_connection_t connection;
     dispatch_queue_t control_queue;
-    _Atomic(const SoundockDriverRingMapping *) published_system_mapping;
-    _Atomic(const SoundockDriverRingMapping *) published_mixed_mapping;
-    _Atomic(uint64_t) system_callback_gate;
-    _Atomic(uint64_t) mixed_callback_gate;
+    dispatch_group_t cancelled;
+    uint64_t last_generation;
+    SoundockRouteView routes;
     _Atomic(uint32_t) state;
     _Atomic(uint64_t) driver_ready_generation;
-    SoundockDriverRingMapping system_mapping;
-    SoundockDriverRingMapping mixed_mapping;
-    void *system_mapped_address;
-    void *mixed_mapped_address;
-    size_t mapped_size;
-    void *system_fanout_ring;
-    size_t system_fanout_ring_size;
-    uint64_t system_fanout_generation;
 };
-
-#define SOUNDOCK_APP_RING_CLIENT_CLOSED (UINT64_C(1) << 63u)
-#define SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK \
-    (SOUNDOCK_APP_RING_CLIENT_CLOSED - UINT64_C(1))
-
-static void SoundockAppRingClientSendHello(xpc_connection_t connection)
+static void SoundockAppRingClientSendHello(xpc_connection_t c)
 {
-    xpc_object_t hello = xpc_dictionary_create(NULL, NULL, 0u);
-    xpc_dictionary_set_string(hello, SOUNDOCK_CONTROL_KEY_COMMAND, SOUNDOCK_CONTROL_COMMAND_HELLO);
-    xpc_dictionary_set_string(hello, SOUNDOCK_CONTROL_KEY_ROLE, SOUNDOCK_CONTROL_ROLE_APP);
-    xpc_dictionary_set_uint64(
-        hello,
-        SOUNDOCK_CONTROL_KEY_VERSION,
-        SOUNDOCK_CONTROL_PROTOCOL_VERSION
-    );
-    xpc_connection_send_message(connection, hello);
-    xpc_release(hello);
+    xpc_object_t m = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_string(m, SOUNDOCK_CONTROL_KEY_COMMAND, SOUNDOCK_CONTROL_COMMAND_HELLO);
+    xpc_dictionary_set_string(m, SOUNDOCK_CONTROL_KEY_ROLE, SOUNDOCK_CONTROL_ROLE_APP);
+    xpc_dictionary_set_uint64(m, SOUNDOCK_CONTROL_KEY_VERSION, SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+    xpc_connection_send_message(c, m);
+    xpc_release(m);
 }
-
-static void SoundockAppRingClientWaitForQuiescence(_Atomic(uint64_t) *gate)
+static void SoundockAppRingClientRevoke(SoundockAppRingClient *c)
 {
-    while((atomic_load_explicit(gate, memory_order_acquire) &
-           SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK) != 0u)
-    {
-        sched_yield();
-    }
+    SoundockRouteClose(&c->routes);
+    if (c->routes.bank)
+        munmap(c->routes.bank, c->routes.size);
+    c->routes.bank = NULL;
+    c->routes.size = 0;
+    atomic_store(&c->driver_ready_generation, UINT64_MAX);
 }
-
-static void SoundockAppRingClientRevoke(SoundockAppRingClient *client)
+static void SoundockAppRingClientConfigure(SoundockAppRingClient *c, xpc_object_t m)
 {
-    atomic_store_explicit(&client->driver_ready_generation, UINT64_MAX, memory_order_release);
-    (void)atomic_fetch_or_explicit(
-        &client->system_callback_gate,
-        SOUNDOCK_APP_RING_CLIENT_CLOSED,
-        memory_order_acq_rel
-    );
-    (void)atomic_fetch_or_explicit(
-        &client->mixed_callback_gate,
-        SOUNDOCK_APP_RING_CLIENT_CLOSED,
-        memory_order_acq_rel
-    );
-    SoundockAppRingClientWaitForQuiescence(&client->system_callback_gate);
-    SoundockAppRingClientWaitForQuiescence(&client->mixed_callback_gate);
-    atomic_store_explicit(&client->published_system_mapping, NULL, memory_order_release);
-    atomic_store_explicit(&client->published_mixed_mapping, NULL, memory_order_release);
-    if(client->system_mapped_address != NULL)
+    uint64_t announced = xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_GENERATION);
+    if (xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_VERSION) !=
+        SOUNDOCK_CONTROL_PROTOCOL_VERSION)
     {
-        (void)munmap(client->system_mapped_address, client->mapped_size);
+        SoundockAppRingClientRevoke(c);
+        atomic_store(&c->state, kSoundockAppRingClientFailed);
+        return;
     }
-    if(client->mixed_mapped_address != NULL)
+    if (announced && announced <= c->last_generation)
+        return;
+    SoundockAppRingClientRevoke(c);
+    atomic_store(&c->state, kSoundockAppRingClientFailed);
+    xpc_object_t memory = xpc_dictionary_get_value(m, SOUNDOCK_CONTROL_KEY_ROUTES);
+    if (xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_VERSION) !=
+            SOUNDOCK_CONTROL_PROTOCOL_VERSION ||
+        !memory || xpc_get_type(memory) != XPC_TYPE_SHMEM)
+        return;
+    void *address = NULL;
+    size_t size = xpc_shmem_map(memory, &address);
+    uint64_t gen = xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_GENERATION);
+    if (!SoundockRouteBankValidate(address, size, gen) ||
+        size != xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_MAPPED_SIZE) ||
+        ((SoundockRouteBank *)address)->snapshot.revision !=
+            xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_REVISION))
     {
-        (void)munmap(client->mixed_mapped_address, client->mapped_size);
+        if (address)
+            munmap(address, size);
+        return;
     }
-    client->system_mapped_address = NULL;
-    client->mixed_mapped_address = NULL;
-    client->mapped_size = 0u;
-    memset(&client->system_mapping, 0, sizeof(client->system_mapping));
-    memset(&client->mixed_mapping, 0, sizeof(client->mixed_mapping));
+    c->last_generation = gen;
+    c->routes.bank = address;
+    c->routes.size = size;
+    atomic_store_explicit(&c->routes.gate, 0, memory_order_release);
+    atomic_store(&c->driver_ready_generation,
+                 xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION));
+    atomic_store(&c->state, kSoundockAppRingClientConnected);
 }
-
-static void SoundockAppRingClientConfigure(
-    SoundockAppRingClient *client,
-    xpc_object_t event
-)
+static void SoundockAppRingClientHandleEvent(SoundockAppRingClient *c, xpc_object_t m)
 {
-    const uint64_t version = xpc_dictionary_get_uint64(
-        event,
-        SOUNDOCK_CONTROL_KEY_VERSION
-    );
-    const uint64_t generation = xpc_dictionary_get_uint64(
-        event,
-        SOUNDOCK_CONTROL_KEY_GENERATION
-    );
-    const uint64_t announced_size = xpc_dictionary_get_uint64(
-        event,
-        SOUNDOCK_CONTROL_KEY_MAPPED_SIZE
-    );
-    xpc_object_t system_object = xpc_dictionary_get_value(
-        event,
-        SOUNDOCK_CONTROL_KEY_SYSTEM_RING
-    );
-    xpc_object_t mixed_object = xpc_dictionary_get_value(
-        event,
-        SOUNDOCK_CONTROL_KEY_MIXED_RING
-    );
-    if(version != SOUNDOCK_CONTROL_PROTOCOL_VERSION || generation == 0u ||
-       announced_size == 0u || system_object == NULL || mixed_object == NULL ||
-       xpc_get_type(system_object) != XPC_TYPE_SHMEM ||
-       xpc_get_type(mixed_object) != XPC_TYPE_SHMEM)
+    if (xpc_get_type(m) == XPC_TYPE_ERROR)
     {
-        SoundockAppRingClientRevoke(client);
-        atomic_store_explicit(&client->state, kSoundockAppRingClientFailed, memory_order_release);
+        SoundockAppRingClientRevoke(c);
+        atomic_store(&c->state, kSoundockAppRingClientFailed);
         return;
     }
-
-    void *system_address = NULL;
-    void *mixed_address = NULL;
-    const size_t system_size = xpc_shmem_map(system_object, &system_address);
-    const size_t mixed_size = xpc_shmem_map(mixed_object, &mixed_address);
-    if(system_address == NULL || mixed_address == NULL || system_size == 0u ||
-       system_size != announced_size || mixed_size != announced_size)
-    {
-        SoundockAppRingClientRevoke(client);
-        if(system_address != NULL)
-        {
-            (void)munmap(system_address, system_size);
-        }
-        if(mixed_address != NULL)
-        {
-            (void)munmap(mixed_address, mixed_size);
-        }
-        atomic_store_explicit(&client->state, kSoundockAppRingClientFailed, memory_order_release);
+    if (xpc_get_type(m) != XPC_TYPE_DICTIONARY)
         return;
-    }
-
-    SoundockAppRingClientRevoke(client);
-    client->system_mapping.address = system_address;
-    client->system_mapping.mapped_size = system_size;
-    client->system_mapping.generation = generation;
-    client->mixed_mapping.address = mixed_address;
-    client->mixed_mapping.mapped_size = mixed_size;
-    client->mixed_mapping.generation = generation;
-    if(SoundockRingValidate(system_address, system_size, generation) != kSoundockRingStatusOK ||
-       SoundockRingValidate(mixed_address, mixed_size, generation) != kSoundockRingStatusOK ||
-       SoundockRingInitialize(
-           client->system_fanout_ring,
-           client->system_fanout_ring_size,
-           SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES,
-           generation
-       ) != kSoundockRingStatusOK)
-    {
-        (void)munmap(system_address, system_size);
-        (void)munmap(mixed_address, mixed_size);
-        memset(&client->system_mapping, 0, sizeof(client->system_mapping));
-        memset(&client->mixed_mapping, 0, sizeof(client->mixed_mapping));
-        atomic_store_explicit(&client->state, kSoundockAppRingClientFailed, memory_order_release);
+    const char *cmd = xpc_dictionary_get_string(m, SOUNDOCK_CONTROL_KEY_COMMAND);
+    if (!cmd)
         return;
-    }
-    client->system_mapped_address = system_address;
-    client->mixed_mapped_address = mixed_address;
-    client->mapped_size = system_size;
-    client->system_fanout_generation = generation;
-    atomic_store_explicit(
-        &client->published_system_mapping, &client->system_mapping, memory_order_release);
-    atomic_store_explicit(
-        &client->published_mixed_mapping, &client->mixed_mapping, memory_order_release);
-    atomic_store_explicit(&client->system_callback_gate, UINT64_C(0), memory_order_release);
-    atomic_store_explicit(&client->mixed_callback_gate, UINT64_C(0), memory_order_release);
-    xpc_object_t driver_generation = xpc_dictionary_get_value(
-        event, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION);
-    atomic_store_explicit(&client->driver_ready_generation,
-        driver_generation != NULL && xpc_get_type(driver_generation) == XPC_TYPE_UINT64
-            ? xpc_uint64_get_value(driver_generation) : UINT64_MAX, memory_order_release);
-    atomic_store_explicit(&client->state, kSoundockAppRingClientConnected, memory_order_release);
-}
-
-static void SoundockAppRingClientHandleEvent(
-    SoundockAppRingClient *client,
-    xpc_object_t event
-)
-{
-    if(event == XPC_ERROR_CONNECTION_INVALID || event == XPC_ERROR_TERMINATION_IMMINENT)
+    if (!strcmp(cmd, SOUNDOCK_CONTROL_COMMAND_CONFIGURE))
+        SoundockAppRingClientConfigure(c, m);
+    else if (!strcmp(cmd, SOUNDOCK_CONTROL_COMMAND_REVOKE))
     {
-        SoundockAppRingClientRevoke(client);
-        atomic_store_explicit(&client->state, kSoundockAppRingClientFailed, memory_order_release);
-        return;
+        SoundockAppRingClientRevoke(c);
+        atomic_store(&c->state, kSoundockAppRingClientConnecting);
     }
-    if(event == XPC_ERROR_CONNECTION_INTERRUPTED)
+    else if (!strcmp(cmd, SOUNDOCK_CONTROL_COMMAND_DRIVER_STATUS))
     {
-        SoundockAppRingClientRevoke(client);
-        atomic_store_explicit(&client->state, kSoundockAppRingClientConnecting, memory_order_release);
-        SoundockAppRingClientSendHello(client->connection);
-        return;
-    }
-    if(xpc_get_type(event) != XPC_TYPE_DICTIONARY)
-    {
-        return;
-    }
-    const char *command = xpc_dictionary_get_string(
-        event,
-        SOUNDOCK_CONTROL_KEY_COMMAND
-    );
-    if(command == NULL)
-    {
-        return;
-    }
-    if(strcmp(command, SOUNDOCK_CONTROL_COMMAND_DRIVER_STATUS) == 0)
-    {
-        xpc_object_t generation = xpc_dictionary_get_value(event, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION);
-        if(generation != NULL && xpc_get_type(generation) == XPC_TYPE_UINT64)
-        {
-            atomic_store_explicit(&client->driver_ready_generation,
-                xpc_uint64_get_value(generation), memory_order_release);
-        }
-    }
-    else if(strcmp(command, SOUNDOCK_CONTROL_COMMAND_CONFIGURE) == 0)
-    {
-        SoundockAppRingClientConfigure(client, event);
-    }
-    else if(strcmp(command, SOUNDOCK_CONTROL_COMMAND_REVOKE) == 0)
-    {
-        SoundockAppRingClientRevoke(client);
-        atomic_store_explicit(&client->state, kSoundockAppRingClientConnecting, memory_order_release);
+        uint64_t gen = xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION);
+        if (!gen || (c->routes.bank && c->routes.bank->snapshot.generation == gen))
+            atomic_store(&c->driver_ready_generation, gen);
     }
 }
-
 SoundockAppRingClient *SoundockAppRingClientCreate(void)
 {
-    SoundockAppRingClient *client = calloc(1u, sizeof(*client));
-    if(client != NULL)
-    {
-        client->system_fanout_ring_size = SoundockRingRequiredSize(
-            SOUNDOCK_CONTROL_RING_CAPACITY_FRAMES);
-        if(client->system_fanout_ring_size == 0u || posix_memalign(
-            &client->system_fanout_ring,
-            _Alignof(SoundockRingHeader),
-            client->system_fanout_ring_size
-        ) != 0)
+    SoundockAppRingClient *c = calloc(1, sizeof(*c));
+    if (!c)
+        return NULL;
+    SoundockRouteViewInit(&c->routes);
+    atomic_init(&c->state, kSoundockAppRingClientStopped);
+    atomic_init(&c->driver_ready_generation, UINT64_MAX);
+    c->cancelled = dispatch_group_create();
+    c->control_queue =
+        dispatch_queue_create("com.kskwtnk.soundock.app-control-client", DISPATCH_QUEUE_SERIAL);
+    return c;
+}
+bool SoundockAppRingClientStart(SoundockAppRingClient *c)
+{
+    if (!c)
+        return false;
+    // Called by the UI's non-RT poll after failure. Stop drains old events first.
+    if (c->connection)
+        SoundockAppRingClientStop(c);
+    dispatch_sync(c->control_queue, ^{
+        xpc_connection_t connection =
+            xpc_connection_create_mach_service(SOUNDOCK_CONTROL_SERVICE_NAME, c->control_queue,
+                                               XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
+        c->connection = connection;
+        c->last_generation = 0;
+        if (!connection)
         {
-            free(client);
-            return NULL;
+            atomic_store(&c->state, kSoundockAppRingClientFailed);
+            return;
         }
-        atomic_init(&client->published_system_mapping, NULL);
-        atomic_init(&client->published_mixed_mapping, NULL);
-        atomic_init(&client->system_callback_gate, SOUNDOCK_APP_RING_CLIENT_CLOSED);
-        atomic_init(&client->mixed_callback_gate, SOUNDOCK_APP_RING_CLIENT_CLOSED);
-        atomic_init(&client->driver_ready_generation, UINT64_MAX);
-        atomic_init(&client->state, kSoundockAppRingClientStopped);
-    }
-    return client;
-}
-
-bool SoundockAppRingClientStart(SoundockAppRingClient *client)
-{
-    if(client == NULL || client->connection != NULL)
-    {
-        return false;
-    }
-    client->control_queue = dispatch_queue_create(
-        "com.kskwtnk.soundock.app-control-client",
-        DISPATCH_QUEUE_SERIAL
-    );
-    client->connection = xpc_connection_create_mach_service(
-        SOUNDOCK_CONTROL_SERVICE_NAME,
-        client->control_queue,
-        XPC_CONNECTION_MACH_SERVICE_PRIVILEGED
-    );
-    if(client->connection == NULL)
-    {
-        atomic_store_explicit(&client->state, kSoundockAppRingClientFailed, memory_order_release);
-        return false;
-    }
-    atomic_store_explicit(&client->state, kSoundockAppRingClientConnecting, memory_order_release);
-    xpc_connection_set_event_handler(client->connection, ^(xpc_object_t event) {
-        SoundockAppRingClientHandleEvent(client, event);
-    });
-    xpc_connection_activate(client->connection);
-
-    SoundockAppRingClientSendHello(client->connection);
-    return true;
-}
-
-bool SoundockAppRingClientRequestGenerationReset(SoundockAppRingClient *client)
-{
-    if(client == NULL || client->connection == NULL)
-    {
-        return false;
-    }
-    atomic_store_explicit(
-        &client->state, kSoundockAppRingClientConnecting, memory_order_release);
-    dispatch_async(client->control_queue, ^{
-        xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
-        xpc_dictionary_set_string(
-            message, SOUNDOCK_CONTROL_KEY_COMMAND,
-            SOUNDOCK_CONTROL_COMMAND_RESET_GENERATION);
-        xpc_connection_send_message(client->connection, message);
-        xpc_release(message);
-    });
-    return true;
-}
-
-void SoundockAppRingClientStop(SoundockAppRingClient *client)
-{
-    if(client == NULL)
-    {
-        return;
-    }
-    if(client->connection != NULL)
-    {
-        xpc_connection_cancel(client->connection);
-        dispatch_sync(client->control_queue, ^{
-            SoundockAppRingClientRevoke(client);
+        atomic_store(&c->state, kSoundockAppRingClientConnecting);
+        dispatch_group_enter(c->cancelled);
+        xpc_connection_set_event_handler(connection, ^(xpc_object_t m) {
+            if (c->connection == connection)
+                SoundockAppRingClientHandleEvent(c, m);
+            if (m == XPC_ERROR_CONNECTION_INVALID)
+                dispatch_group_leave(c->cancelled);
         });
-        xpc_release(client->connection);
-        client->connection = NULL;
-    }
-    else
-    {
-        SoundockAppRingClientRevoke(client);
-    }
-    atomic_store_explicit(&client->state, kSoundockAppRingClientStopped, memory_order_release);
+        xpc_connection_activate(connection);
+        SoundockAppRingClientSendHello(connection);
+    });
+    return c->connection != NULL;
 }
-
-void SoundockAppRingClientDestroy(SoundockAppRingClient *client)
+bool SoundockAppRingClientRequestGenerationReset(SoundockAppRingClient *c)
 {
-    if(client != NULL)
-    {
-        SoundockAppRingClientStop(client);
-        free(client->system_fanout_ring);
-        free(client);
-    }
-}
-
-uint32_t SoundockAppRingClientReadFrames(
-    void *context,
-    float *destination,
-    uint32_t frame_count
-)
-{
-    SoundockAppRingClient *client = context;
-    if(client == NULL || destination == NULL)
-    {
-        return 0u;
-    }
-    uint64_t gate = atomic_load_explicit(&client->system_callback_gate, memory_order_acquire);
-    if((gate & SOUNDOCK_APP_RING_CLIENT_CLOSED) != 0u ||
-       (gate & SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK) == SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK ||
-       !atomic_compare_exchange_strong_explicit(
-           &client->system_callback_gate,
-           &gate,
-           gate + UINT64_C(1),
-           memory_order_acq_rel,
-           memory_order_acquire
-       ))
-    {
-        return 0u;
-    }
-    const SoundockDriverRingMapping *mapping = atomic_load_explicit(
-        &client->published_system_mapping,
-        memory_order_acquire
-    );
-    uint32_t frames = 0u;
-    if(mapping != NULL)
-    {
-        const SoundockRingResult result = SoundockRingRead(
-            mapping->address,
-            mapping->mapped_size,
-            mapping->generation,
-            destination,
-            frame_count
-        );
-        frames = result.frames;
-        if(frames > 0u)
+    if (!c)
+        return false;
+    __block bool sent = false;
+    dispatch_sync(c->control_queue, ^{
+        // Immediately invalidate the backing bank, including the driver's view.
+        if (c->routes.bank)
+            atomic_store_explicit(&c->routes.bank->valid, 0, memory_order_release);
+        SoundockAppRingClientRevoke(c);
+        atomic_store(&c->state, kSoundockAppRingClientConnecting);
+        if (c->connection)
         {
-            (void)SoundockRingWrite(
-                client->system_fanout_ring,
-                client->system_fanout_ring_size,
-                client->system_fanout_generation,
-                destination,
-                frames
-            );
+            xpc_object_t m = xpc_dictionary_create(NULL, NULL, 0);
+            xpc_dictionary_set_string(m, SOUNDOCK_CONTROL_KEY_COMMAND,
+                                      SOUNDOCK_CONTROL_COMMAND_RESET_GENERATION);
+            xpc_connection_send_message(c->connection, m);
+            xpc_release(m);
+            sent = true;
+        }
+    });
+    return sent;
+}
+void SoundockAppRingClientStop(SoundockAppRingClient *c)
+{
+    if (!c)
+        return;
+    dispatch_sync(c->control_queue, ^{
+        if (c->connection)
+        {
+            xpc_connection_t old = c->connection;
+            c->connection = NULL;
+            xpc_connection_cancel(old);
+            xpc_release(old);
+        }
+        SoundockAppRingClientRevoke(c);
+        atomic_store(&c->state, kSoundockAppRingClientStopped);
+    });
+    // Drain cancellation callbacks before the owner may free the context.
+    dispatch_group_wait(c->cancelled, DISPATCH_TIME_FOREVER);
+}
+void SoundockAppRingClientDestroy(SoundockAppRingClient *c)
+{
+    if (!c)
+        return;
+    SoundockAppRingClientStop(c);
+    dispatch_release(c->control_queue);
+    dispatch_release(c->cancelled);
+    free(c);
+}
+bool SoundockAppRingClientCopyConsumers(SoundockAppRingClient *c, SoundockConsumerSnapshot *out)
+{
+    if (!c || !out)
+        return false;
+    __block bool ok = false;
+    dispatch_sync(c->control_queue, ^{
+        SoundockRouteBank *b = c->routes.bank;
+        if (b && atomic_load_explicit(&b->valid, memory_order_acquire))
+        {
+            *out = b->snapshot;
+            ok = true;
+        }
+    });
+    return ok;
+}
+uint32_t SoundockAppRingClientWriteProcess(SoundockAppRingClient *c, uint64_t gen, int32_t pid,
+                                           const float *in, uint32_t n)
+{
+    return c ? SoundockRouteWriteProcess(&c->routes, gen, pid, in, n) : 0;
+}
+SoundockAppRingClientState SoundockAppRingClientGetState(const SoundockAppRingClient *c)
+{
+    return c ? (SoundockAppRingClientState)atomic_load(&c->state) : kSoundockAppRingClientFailed;
+}
+uint64_t SoundockAppRingClientGetDriverReadyGeneration(const SoundockAppRingClient *c)
+{
+    return c ? atomic_load(&c->driver_ready_generation) : UINT64_MAX;
+}
+SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *c)
+{
+    SoundockAppRingStats s = {0};
+    if (!c || !SoundockRouteEnter(&c->routes))
+        return s;
+    SoundockRouteBank *b = c->routes.bank;
+    if (b && atomic_load_explicit(&b->valid, memory_order_acquire))
+    {
+        s.generation = b->snapshot.generation;
+        for (unsigned i = 0; i < b->snapshot.count; i++)
+        {
+            SoundockRingHeader *h = SoundockRouteRing(b, i);
+            s.fill_frames += SoundockRingFillFrames(h);
+            s.underrun_frames += atomic_load(&h->consumer.underrun_frames);
+            s.overrun_frames += atomic_load(&h->producer.overrun_frames);
+            s.read_frame_index += atomic_load(&h->consumer.read_frame_index);
+            s.write_frame_index += atomic_load(&h->producer.write_frame_index);
         }
     }
-    (void)atomic_fetch_sub_explicit(
-        &client->system_callback_gate, UINT64_C(1), memory_order_release);
-    return frames;
-}
-
-uint32_t SoundockAppRingClientReadSystemForMix(
-    void *context,
-    float *destination,
-    uint32_t frame_count
-)
-{
-    SoundockAppRingClient *client = context;
-    if(client == NULL || destination == NULL)
-    {
-        return 0u;
-    }
-    uint64_t gate = atomic_load_explicit(&client->mixed_callback_gate, memory_order_acquire);
-    if((gate & SOUNDOCK_APP_RING_CLIENT_CLOSED) != 0u ||
-       (gate & SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK) == SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK ||
-       !atomic_compare_exchange_strong_explicit(
-           &client->mixed_callback_gate,
-           &gate,
-           gate + UINT64_C(1),
-           memory_order_acq_rel,
-           memory_order_acquire
-       ))
-    {
-        return 0u;
-    }
-    const SoundockRingResult result = SoundockRingRead(
-        client->system_fanout_ring,
-        client->system_fanout_ring_size,
-        client->system_fanout_generation,
-        destination,
-        frame_count
-    );
-    (void)atomic_fetch_sub_explicit(
-        &client->mixed_callback_gate, UINT64_C(1), memory_order_release);
-    return result.frames;
-}
-
-uint32_t SoundockAppRingClientWriteFrames(
-    void *context,
-    const float *source,
-    uint32_t frame_count
-)
-{
-    SoundockAppRingClient *client = context;
-    if(client == NULL || (frame_count > 0u && source == NULL))
-    {
-        return 0u;
-    }
-    uint64_t gate = atomic_load_explicit(&client->mixed_callback_gate, memory_order_acquire);
-    if((gate & SOUNDOCK_APP_RING_CLIENT_CLOSED) != 0u ||
-       (gate & SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK) == SOUNDOCK_APP_RING_CLIENT_ACTIVE_MASK ||
-       !atomic_compare_exchange_strong_explicit(
-           &client->mixed_callback_gate,
-           &gate,
-           gate + UINT64_C(1),
-           memory_order_acq_rel,
-           memory_order_acquire
-       ))
-    {
-        return 0u;
-    }
-    const SoundockDriverRingMapping *mapping = atomic_load_explicit(
-        &client->published_mixed_mapping,
-        memory_order_acquire
-    );
-    uint32_t frames = 0u;
-    if(mapping != NULL)
-    {
-        const SoundockRingResult result = SoundockRingWrite(
-            mapping->address,
-            mapping->mapped_size,
-            mapping->generation,
-            source,
-            frame_count
-        );
-        frames = result.frames;
-    }
-    (void)atomic_fetch_sub_explicit(
-        &client->mixed_callback_gate, UINT64_C(1), memory_order_release);
-    return frames;
-}
-
-SoundockAppRingClientState SoundockAppRingClientGetState(
-    const SoundockAppRingClient *client
-)
-{
-    if(client == NULL)
-    {
-        return kSoundockAppRingClientFailed;
-    }
-    return (SoundockAppRingClientState)atomic_load_explicit(
-        &client->state,
-        memory_order_acquire
-    );
-}
-
-SoundockAppRingStats SoundockAppRingClientGetStats(SoundockAppRingClient *client)
-{
-    SoundockAppRingStats stats = { 0 };
-    if(client == NULL)
-    {
-        return stats;
-    }
-    uint64_t gate = atomic_load_explicit(&client->system_callback_gate, memory_order_acquire);
-    if((gate & SOUNDOCK_APP_RING_CLIENT_CLOSED) != 0u ||
-       !atomic_compare_exchange_strong_explicit(
-           &client->system_callback_gate,
-           &gate,
-           gate + UINT64_C(1),
-           memory_order_acq_rel,
-           memory_order_acquire
-       ))
-    {
-        return stats;
-    }
-    const SoundockDriverRingMapping *mapping = atomic_load_explicit(
-        &client->published_system_mapping,
-        memory_order_acquire
-    );
-    if(mapping == NULL)
-    {
-        (void)atomic_fetch_sub_explicit(
-            &client->system_callback_gate, UINT64_C(1), memory_order_release);
-        return stats;
-    }
-    const SoundockRingHeader *header = mapping->address;
-    stats.generation = header->metadata.generation;
-    stats.fill_frames = SoundockRingFillFrames(header);
-    stats.underrun_frames = atomic_load_explicit(
-        &header->consumer.underrun_frames,
-        memory_order_relaxed
-    );
-    stats.overrun_frames = atomic_load_explicit(
-        &header->producer.overrun_frames,
-        memory_order_relaxed
-    );
-    stats.write_frame_index = atomic_load_explicit(
-        &header->producer.write_frame_index, memory_order_relaxed);
-    stats.read_frame_index = atomic_load_explicit(
-        &header->consumer.read_frame_index, memory_order_relaxed);
-    stats.discarded_frames = atomic_load_explicit(
-        &header->consumer.discarded_frames, memory_order_relaxed);
-    (void)atomic_fetch_sub_explicit(
-        &client->system_callback_gate, UINT64_C(1), memory_order_release);
-    return stats;
-}
-
-SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *client)
-{
-    SoundockAppRingStats stats = { 0 };
-    if(client == NULL)
-    {
-        return stats;
-    }
-    uint64_t gate = atomic_load_explicit(&client->mixed_callback_gate, memory_order_acquire);
-    if((gate & SOUNDOCK_APP_RING_CLIENT_CLOSED) != 0u ||
-       !atomic_compare_exchange_strong_explicit(
-           &client->mixed_callback_gate,
-           &gate,
-           gate + UINT64_C(1),
-           memory_order_acq_rel,
-           memory_order_acquire
-       ))
-    {
-        return stats;
-    }
-    const SoundockDriverRingMapping *mapping = atomic_load_explicit(
-        &client->published_mixed_mapping, memory_order_acquire);
-    if(mapping != NULL)
-    {
-        const SoundockRingHeader *header = mapping->address;
-        stats.generation = header->metadata.generation;
-        stats.fill_frames = SoundockRingFillFrames(header);
-        stats.underrun_frames = atomic_load_explicit(
-            &header->consumer.underrun_frames, memory_order_relaxed);
-        stats.overrun_frames = atomic_load_explicit(
-            &header->producer.overrun_frames, memory_order_relaxed);
-        stats.write_frame_index = atomic_load_explicit(
-            &header->producer.write_frame_index, memory_order_relaxed);
-        stats.read_frame_index = atomic_load_explicit(
-            &header->consumer.read_frame_index, memory_order_relaxed);
-        stats.discarded_frames = atomic_load_explicit(
-            &header->consumer.discarded_frames, memory_order_relaxed);
-    }
-    (void)atomic_fetch_sub_explicit(
-        &client->mixed_callback_gate, UINT64_C(1), memory_order_release);
-    return stats;
-}
-
-SoundockAppRingStats SoundockAppRingClientGetSystemFanoutStats(
-    SoundockAppRingClient *client
-)
-{
-    SoundockAppRingStats stats = { 0 };
-    if(client == NULL)
-    {
-        return stats;
-    }
-    uint64_t gate = atomic_load_explicit(&client->mixed_callback_gate, memory_order_acquire);
-    if((gate & SOUNDOCK_APP_RING_CLIENT_CLOSED) != 0u ||
-       !atomic_compare_exchange_strong_explicit(
-           &client->mixed_callback_gate,
-           &gate,
-           gate + UINT64_C(1),
-           memory_order_acq_rel,
-           memory_order_acquire
-       ))
-    {
-        return stats;
-    }
-    const SoundockRingHeader *header = client->system_fanout_ring;
-    if(header != NULL)
-    {
-        stats.generation = header->metadata.generation;
-        stats.fill_frames = SoundockRingFillFrames(header);
-        stats.underrun_frames = atomic_load_explicit(
-            &header->consumer.underrun_frames, memory_order_relaxed);
-        stats.overrun_frames = atomic_load_explicit(
-            &header->producer.overrun_frames, memory_order_relaxed);
-    }
-    (void)atomic_fetch_sub_explicit(
-        &client->mixed_callback_gate, UINT64_C(1), memory_order_release);
-    return stats;
-}
-
-uint64_t SoundockAppRingClientGetDriverReadyGeneration(const SoundockAppRingClient *client)
-{
-    return client == NULL ? UINT64_MAX : atomic_load_explicit(
-        &client->driver_ready_generation, memory_order_acquire);
+    SoundockRouteLeave(&c->routes);
+    return s;
 }
