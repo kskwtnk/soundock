@@ -20,13 +20,15 @@ Soundockは、macOSのシステム音声と物理マイクを扱い、最終的�
 
 ## 作業開始時に読むもの
 
-1. `Soundock/docs/IMPLEMENTATION_STATUS.md` — 現在実装済み・未実装・実機検証済みの境界
-2. `Soundock/docs/ROADMAP.md` — Phase 2以降の依存順、成果物、合格条件
-3. 作業対象Phaseの計画書（現在は`Soundock/docs/PHASE2_PLAN.md`）
-4. `Soundock/docs/DESIGN.md` — 採用方式、制約、配布設計
-5. `Soundock/README.md` — ビルド、インストール、アンインストール手順
+1. `Soundock/docs/STATUS.md` — 現在実装済み・未実装・実機検証済みの境界
+2. `Soundock/docs/ROADMAP.md` — 未完了の成果、依存順、合格条件
+3. `Soundock/docs/ARCHITECTURE.md` — 現行構成、データ経路、安全上の不変条件
+4. 作業に関係する`Soundock/docs/adr/` — 採用方式と判断理由
+5. `Soundock/README.md` — ソース構成、ローカルビルド、開発用インストール手順
 
-実装状況が変わる変更では、コードと同じコミットまたは直後の文書コミットで上記文書を更新してください。未検証の機能を「動作する」「完成」と記載しないでください。
+実装状況が変わる変更では、コードと同じコミットまたは直後の文書コミットで`STATUS.md`と必要な
+現行文書を更新してください。未検証の機能を「動作する」「完成」と記載しないでください。
+完了済みの計画書や検証メモはworking treeへ残さず、Git履歴から確認します。
 
 ## 固定した技術判断
 
@@ -34,7 +36,7 @@ Soundockは、macOSのシステム音声と物理マイクを扱い、最終的�
 - GUI/Router EngineはSwift/SwiftUIとCore Audio HAL/AUHALで実装する。
 - 制御面はMach/XPC、音声データ面は共有メモリ上のSPSCリングバッファに分離する。音声サンプルをXPCメッセージ単位で運ばない。
 - Core Audio tapはmacOS 14.2以降の会議アプリ除外などの補助経路であり、仮想デバイスの代替にはしない。
-- Phaseの境界を守る。後続Phaseの機能を先取りして変更範囲と検証範囲を曖昧にしない。
+- `ROADMAP.md`で定めた成果の境界を守り、後続項目を先取りして変更範囲と検証範囲を曖昧にしない。
 
 ## 安定識別子と音声形式
 
@@ -73,7 +75,8 @@ callbackは事前確保メモリ、atomic、時間上限のあるコピー・ミ
 
 通常のローカル検証は`Soundock/Scripts/build-local.sh`を使います。このスクリプトはappとdriverをDebugビルドし、ローカルテスト用のad-hoc署名と署名検証を行います。
 
-Phase 1の確認環境はXcode 26.1.1、macOS 26.1 SDK、Apple Siliconです。これ以外のmacOS、Xcode、Intel Macでの動作を検証済みと推定しないでください。
+現在の確認環境は`Soundock/docs/STATUS.md`を正本とします。記載されていないmacOS、Xcode、
+hardwareでの動作を検証済みと推定しないでください。
 
 HALへのインストール・アンインストールは管理者権限を伴います。エージェントやアプリから`sudo`、`killall coreaudiod`、再起動を自動実行しないでください。必要な場合は手順と影響を示し、ユーザーが明示的に実行します。SIP無効化を開発前提にしないでください。
 
@@ -86,7 +89,7 @@ HALへのインストール・アンインストールは管理者権限を伴�
 - Phase固有の合格条件
 - 既存Phaseの回帰がないこと
 
-実機、OS、署名方式など未検証の条件は最終報告と`IMPLEMENTATION_STATUS.md`へ明記してください。
+実機、OS、署名方式など未検証の条件は最終報告と`STATUS.md`へ明記してください。
 
 ## 配布上の前提
 

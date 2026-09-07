@@ -1,0 +1,18 @@
+# Architecture Decision Records
+
+ADRは、現在または過去の重要な技術判断について「なぜその方式を選んだか」を保存します。
+現在の構成そのものは[ARCHITECTURE.md](../ARCHITECTURE.md)を正本とします。
+
+ADRを追加するのは、device identity、対応OS、配布方式、権限、IPC ABI、realtime安全性など、
+後から変更すると互換性または製品挙動へ影響する判断に限ります。通常の実装詳細や作業記録には使用しません。
+
+## 一覧
+
+- [ADR-0001: 仮想デバイスにAudioServerPlugInを使用する](0001-use-audioserverplugin.md)
+- [ADR-0002: 制御面と音声データ面を分離する](0002-separate-control-and-audio-data.md)
+- [ADR-0003: 入力専用deviceとglobal process tapを使用する](0003-input-only-global-tap.md)
+
+## 形式
+
+各ADRにはstatus、context、decision、consequencesを記載します。採用済みADRの結論が変わる場合は
+本文を書き換えず、新しいADRを追加して`Superseded`を示します。
