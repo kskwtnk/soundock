@@ -33,7 +33,86 @@ static void registry(void)
     s = SoundockRegistrySnapshot(&r);
     assert(s.clients[0].incarnation != old && s.revision > revision);
     assert(SoundockRegistryIO(&r, 100, false));
-    assert(!SoundockRegistryIO(&r, 100, false));
+    const uint64_t stopped_revision = r.revision;
+    assert(SoundockRegistryIO(&r, 100, false));
+    assert(r.revision == stopped_revision);
+    assert(!SoundockRegistryIO(&r, 999, false));
+
+    // A real HAL may add a second IOProc while device IO is already running
+    // without issuing a second StartIO. ProcessInput observation must make that
+    // client active, while a later StartIO remains idempotent and StopIO
+    // balances it once.
+    SoundockClientRegistry observed = {.revision = 1};
+    assert(SoundockRegistryAdd(&observed, 200, 700));
+    assert(SoundockRegistryIO(&observed, 200, true));
+    assert(SoundockRegistryAdd(&observed, 201, 701));
+    assert(SoundockRegistryObserveInputClient(&observed, 201));
+    assert(SoundockRegistrySnapshot(&observed).count == 2);
+    // The observed HAL sequence omits StartIO and sends StopIO directly.
+    assert(SoundockRegistryIO(&observed, 201, false));
+    assert(SoundockRegistrySnapshot(&observed).count == 1);
+
+    // HAL can register all IOProcs before the single StartIO for the device.
+    // Registration alone is not evidence that an IOProc is consuming input:
+    // only the explicit StartIO or a ProcessInput observation activates it.
+    SoundockClientRegistry pending = {.revision = 1};
+    assert(SoundockRegistryAdd(&pending, 300, 800));
+    assert(SoundockRegistryAdd(&pending, 301, 801));
+    assert(SoundockRegistrySnapshot(&pending).count == 0);
+    assert(SoundockRegistryIO(&pending, 300, true));
+    assert(SoundockRegistrySnapshot(&pending).count == 1);
+    assert(SoundockRegistryObserveInputClient(&pending, 301));
+    assert(SoundockRegistrySnapshot(&pending).count == 2);
+    // A later StartIO for the observed client is the same activation.
+    assert(SoundockRegistryIO(&pending, 301, true));
+    assert(SoundockRegistryIO(&pending, 301, false));
+    assert(SoundockRegistrySnapshot(&pending).count == 1);
+
+    // A noisy HAL can leave many live but idle registrations in the roster.
+    // One explicit StartIO must not turn those identities into consumers.
+    SoundockClientRegistry noisy = {.revision = 1};
+    for (unsigned i = 0; i < 22; i++)
+        assert(SoundockRegistryAdd(&noisy, 500 + i, 1800 + (int32_t)i));
+    assert(SoundockRegistryIO(&noisy, 500, true));
+    assert(SoundockRegistrySnapshot(&noisy).count == 1);
+    assert(SoundockRegistryObserveInputClient(&noisy, 501));
+    assert(SoundockRegistrySnapshot(&noisy).count == 2);
+
+    // A device-level stop is the lifecycle boundary for HAL's asymmetric
+    // StartIO/StopIO callbacks. Keep identities for explicit restart, but do
+    // not retain active state from the previous device run.
+    assert(SoundockRegistryDeviceStopped(&pending));
+    assert(SoundockRegistrySnapshot(&pending).count == 0);
+    assert(SoundockRegistryAdd(&pending, 302, 802));
+    assert(SoundockRegistryAdd(&pending, 303, 803));
+    assert(SoundockRegistryIO(&pending, 302, true));
+    assert(SoundockRegistrySnapshot(&pending).count == 1);
+    assert(SoundockRegistryObserveInputClient(&pending, 303));
+    s = SoundockRegistrySnapshot(&pending);
+    assert(s.count == 2);
+    for (unsigned i = 0; i < s.count; i++)
+        assert(s.clients[i].client_id == 302 || s.clients[i].client_id == 303);
+
+    // If a previous HAL run lost its final StopIO, DeviceStarted must clear
+    // its active state. An explicit StartIO for the old identity remains
+    // valid if HAL reuses it without AddDeviceClient.
+    SoundockClientRegistry recovered = {.revision = 1};
+    assert(SoundockRegistryAdd(&recovered, 400, 900));
+    assert(SoundockRegistryIO(&recovered, 400, true));
+    assert(SoundockRegistryDeviceStarted(&recovered));
+    assert(SoundockRegistrySnapshot(&recovered).count == 0);
+    assert(SoundockRegistryAdd(&recovered, 401, 901));
+    assert(SoundockRegistryIO(&recovered, 400, true));
+    assert(SoundockRegistrySnapshot(&recovered).count == 1);
+
+    assert(SoundockRegistryAdd(&observed, 201, 701));
+    assert(SoundockRegistryObserveInputClient(&observed, 201));
+    assert(SoundockRegistrySnapshot(&observed).count == 2);
+    assert(SoundockRegistryIO(&observed, 201, true));
+    assert(SoundockRegistrySnapshot(&observed).count == 2);
+    assert(SoundockRegistryIO(&observed, 201, false));
+    assert(SoundockRegistrySnapshot(&observed).count == 1);
+
     for (unsigned i = 2; i < SOUNDOCK_MAX_CLIENTS; i++)
         assert(SoundockRegistryAdd(&r, 100 + i, 500 + i));
     assert(!SoundockRegistryAdd(&r, 900, 900));

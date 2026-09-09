@@ -17,7 +17,8 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var driverInstalled = false
     @Published private(set) var inputRouterState: AudioInputRouterState = .stopped
     @Published private(set) var microphonePermissionState: MicrophonePermissionState = .notDetermined
-    @Published private(set) var systemAudioCaptureUnavailable = false
+    @Published private(set) var systemAudioCaptureFailureFlags: UInt32 = 0
+    @Published private(set) var systemAudioCaptureLastError: OSStatus = noErr
     @Published private(set) var errorMessage: String?
 
     @Published var selectedInputUID: String {
@@ -264,6 +265,8 @@ final class RouterViewModel: ObservableObject {
         inputRouter.stop()
         SoundockCaptureRoutesStop(captureRoutes)
         hasConfiguredRoutes = false
+        systemAudioCaptureFailureFlags = 0
+        systemAudioCaptureLastError = noErr
         inputRouterState = .stopped
         guard driverInstalled else { return }
         guard SoundockAppRingClientGetState(ringClient) == kSoundockAppRingClientConnected else {
@@ -288,7 +291,8 @@ final class RouterViewModel: ObservableObject {
         }
         do {
             let ready = SoundockCaptureRoutesConfigure(captureRoutes, wantsMicrophone)
-            systemAudioCaptureUnavailable = !ready
+            systemAudioCaptureFailureFlags = SoundockCaptureRoutesGetFailureFlags(captureRoutes)
+            systemAudioCaptureLastError = SoundockCaptureRoutesGetLastError(captureRoutes)
             if SoundockCaptureRoutesProcessCount(captureRoutes) > 0 && wantsMicrophone {
                 guard let device = inputDevices.first(where: { $0.uid == selectedInputUID }),
                       let deviceID = try service.prepareMVPInput(device) else {
@@ -328,6 +332,26 @@ final class RouterViewModel: ObservableObject {
         case .notDetermined: return .notDetermined
         @unknown default: return .restricted
         }
+    }
+
+    var systemAudioCaptureFailureMessage: String? {
+        let flags = systemAudioCaptureFailureFlags
+        if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS != 0 {
+            return "システム音声の入力processを解決できない登録があります。古いHAL登録は自動的に掃除されます。残る場合は対象アプリとSoundock Devを再起動してください。"
+        }
+        if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP != 0 {
+            // There is no public preflight API for kTCCServiceAudioCapture.
+            // Do not use CGPreflightScreenCaptureAccess here: Screen Recording
+            // is a different TCC service and would produce a false warning.
+            return "システム音声tapを開始できません（OSStatus \(systemAudioCaptureLastError)）。システム設定のシステムオーディオ録音許可も確認してください。"
+        }
+        if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION != 0 {
+            return "システム音声用のrouteを作成できません。対象アプリを減らして再試行してください。"
+        }
+        if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING != 0 {
+            return "音声routeの共有メモリを準備できません。Soundock Devを再起動してください。"
+        }
+        return nil
     }
 
     private func selectFallbacksIfNeeded() {

@@ -73,12 +73,8 @@ struct ContentView: View {
         if let microphonePermissionMessage {
             messages.append(microphonePermissionMessage)
         }
-        if model.systemAudioCaptureUnavailable {
-            if #available(macOS 14.2, *) {
-                messages.append("システムオーディオ録音をシステム設定で許可してください。")
-            } else {
-                messages.append("システム音声の取り込みにはmacOS 14.2以降が必要です。")
-            }
+        if let systemAudioCaptureFailureMessage = model.systemAudioCaptureFailureMessage {
+            messages.append(systemAudioCaptureFailureMessage)
         }
 
         switch model.inputRouterState {
@@ -87,7 +83,7 @@ struct ContentView: View {
                 messages.append("マイクのアクセス許可をシステム設定で許可してください。")
             }
         case .unavailable:
-            if !model.systemAudioCaptureUnavailable {
+            if model.systemAudioCaptureFailureMessage == nil {
                 messages.append("オーディオ入力を準備できません。アプリを再起動してください。")
             }
         case .running:
