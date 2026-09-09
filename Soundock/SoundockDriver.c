@@ -17,8 +17,10 @@ A minimal user-space driver.
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
+#include <os/log.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/syslog.h>
 
 #include "Shared/SoundockDriverControlClient.h"
@@ -3926,6 +3928,7 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
+	bool deviceStarted = false;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_StartIO: bad driver reference");
@@ -3944,6 +3947,7 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	{
 		//	We need to start the hardware, which in this case is just anchoring the time line.
 		gDevice_IOIsRunning = 1;
+		deviceStarted = true;
 		gDevice_NumberTimeStamps = 0;
 		gDevice_AnchorSampleTime = 0;
 		gDevice_AnchorHostTime = mach_absolute_time();
@@ -3957,7 +3961,12 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	//	unlock the state lock
 	pthread_mutex_unlock(&gPlugIn_StateMutex);
 	
-	if(theAnswer == 0) SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, true);
+	if(theAnswer == 0)
+	{
+		if(deviceStarted)
+			SoundockDriverControlClientDeviceStarted(&gDevice_ControlClient);
+		SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, true);
+	}
 
 Done:
 	return theAnswer;
@@ -3971,6 +3980,7 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
+	bool deviceStopped = false;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_StopIO: bad driver reference");
@@ -3982,13 +3992,17 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	//	figure out what we need to do
 	if(gDevice_IOIsRunning == 0)
 	{
-		//	underflowing is an error
-		theAnswer = kAudioHardwareIllegalOperationError;
+		// Some HAL versions issue one StopIO per IOProc even when they issued
+		// only one StartIO for the device. The device is already stopped, so
+		// tolerate the extra callback and let the per-client registry consume
+		// it as a no-op instead of leaving a stale route behind.
+		theAnswer = 0;
 	}
 	else if(gDevice_IOIsRunning == 1)
 	{
 		//	We need to stop the hardware, which in this case means that there's nothing to do.
 		gDevice_IOIsRunning = 0;
+		deviceStopped = true;
 	}
 	else
 	{
@@ -3999,7 +4013,13 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	//	unlock the state lock
 	pthread_mutex_unlock(&gPlugIn_StateMutex);
 	
-	if(theAnswer == 0) SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, false);
+	if(theAnswer == 0)
+	{
+		if(deviceStopped)
+			SoundockDriverControlClientDeviceStopped(&gDevice_ControlClient, inClientID);
+		else
+			SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, false);
+	}
 
 Done:
 	return theAnswer;
@@ -4060,8 +4080,8 @@ Done:
 
 static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID, UInt32 inOperationID, Boolean* outWillDo, Boolean* outWillDoInPlace)
 {
-	//	This method returns whether or not the device will do a given IO operation. This device is
-	//	input-only and only serves the App→Driver mixed-audio ring.
+	//	ReadInput clears the native buffer. ProcessInput performs the client-specific ring read
+	//	into the secondary (out-of-place) canonical buffer for that client.
 	
 	#pragma unused(inClientID)
 	
@@ -4078,8 +4098,12 @@ static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDr
 	switch(inOperationID)
 	{
 		case kAudioServerPlugInIOOperationReadInput:
+		case kAudioServerPlugInIOOperationProcessInput:
 			willDo = true;
-			willDoInPlace = true;
+			// ReadInput is required to be in-place. ProcessInput is deliberately
+			// out-of-place: the HAL may reuse ioMainBuffer between clients, while
+			// ioSecondaryBuffer is the per-operation destination.
+			willDoInPlace = inOperationID == kAudioServerPlugInIOOperationReadInput;
 			break;
 			
 	};
@@ -4092,6 +4116,15 @@ static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDr
 	if(outWillDoInPlace != NULL)
 	{
 		*outWillDoInPlace = willDoInPlace;
+	}
+	if(inOperationID == kAudioServerPlugInIOOperationProcessInput)
+	{
+		// WillDoIOOperation is outside the realtime cycle. Keep one explicit
+		// record of the contract the HAL received so a field test can verify
+		// that ProcessInput is actually requested out-of-place per client.
+		os_log_info(OS_LOG_DEFAULT,
+		            "Soundock ProcessInput contract client %u will-do %d in-place %d",
+		            inClientID, willDo, willDoInPlace);
 	}
 
 Done:
@@ -4118,10 +4151,10 @@ Done:
 
 static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, AudioObjectID inStreamObjectID, UInt32 inClientID, UInt32 inOperationID, UInt32 inIOBufferFrameSize, const AudioServerPlugInIOCycleInfo* inIOCycleInfo, void* ioMainBuffer, void* ioSecondaryBuffer)
 {
-	//	This is called to actually perform a given operation. The only operation supported by this
-	//	device is reading the mixed virtual input.
+	//	ReadInput establishes a silent native buffer. ProcessInput then reads the client-specific
+	//	mixed ring into the out-of-place canonical buffer.
 	
-	#pragma unused(inIOCycleInfo, ioSecondaryBuffer)
+	#pragma unused(inIOCycleInfo)
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
@@ -4131,11 +4164,30 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad device ID");
 	FailWithAction(inStreamObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad stream ID");
 
-	//	clear the buffer if this is kAudioServerPlugInIOOperationReadInput
+	// HAL may share the native ReadInput buffer between clients, so per-client delivery is
+	// deliberately performed in ProcessInput instead.
 	if(inOperationID == kAudioServerPlugInIOOperationReadInput)
 	{
-        (void)SoundockRouteRead(&gDevice_ControlClient.routes, inClientID,
-            (float *)ioMainBuffer, inIOBufferFrameSize);
+		if(ioMainBuffer != NULL)
+			memset(ioMainBuffer, 0, (size_t)inIOBufferFrameSize * 2u * sizeof(Float32));
+	}
+	else if(inOperationID == kAudioServerPlugInIOOperationProcessInput)
+	{
+		// This call only publishes an atomic client ID; all registry/XPC work is non-realtime.
+		SoundockDriverControlClientObserveProcessInput(&gDevice_ControlClient, inClientID);
+		// ProcessInput is advertised out-of-place above. Never write the main
+		// buffer here: CoreAudio can share it across input clients. If a broken
+		// host omits the required secondary buffer, fail closed with silence in
+		// the main buffer instead of reintroducing cross-client audio.
+		if(ioSecondaryBuffer != NULL)
+		{
+			(void)SoundockRouteRead(&gDevice_ControlClient.routes, inClientID,
+				(float *)ioSecondaryBuffer, inIOBufferFrameSize);
+		}
+		else if(ioMainBuffer != NULL)
+		{
+			memset(ioMainBuffer, 0, (size_t)inIOBufferFrameSize * 2u * sizeof(Float32));
+		}
 	}
 
 Done:

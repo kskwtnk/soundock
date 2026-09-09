@@ -31,9 +31,17 @@ typedef struct SoundockClientRegistry
     uint64_t next_incarnation;
     uint64_t capacity_rejections;
     SoundockConsumer clients[SOUNDOCK_MAX_CLIENTS];
+    // Non-routing process start tokens used by the non-RT stale-client sweep.
+    // They are kept out of SoundockConsumer so the route-bank ABI stays v3.
+    uint64_t process_start_usec[SOUNDOCK_MAX_CLIENTS];
     uint32_t starts[SOUNDOCK_MAX_CLIENTS];
+    // Some HAL versions call StartIO only for the first IOProc while still
+    // calling ProcessInput for later IOProcs. Track registrations activated
+    // from that realtime observation so a later StartIO can be idempotent.
+    uint8_t implicit_starts[SOUNDOCK_MAX_CLIENTS];
     char bundle_ids[SOUNDOCK_MAX_CLIENTS][256]; // diagnostic copy, never routing authority
 } SoundockClientRegistry;
+
 static inline int SoundockRegistryFind(SoundockClientRegistry *r, uint32_t id)
 {
     if (!id)
@@ -62,7 +70,22 @@ static inline bool SoundockRegistryAdd(SoundockClientRegistry *r, uint32_t id, i
     }
     r->clients[slot] = (SoundockConsumer){id, pid, ++r->next_incarnation};
     r->bundle_ids[slot][0] = 0;
+    r->process_start_usec[slot] = 0;
     r->starts[slot] = 0;
+    r->implicit_starts[slot] = 0;
+    r->revision++;
+    return true;
+}
+// Activate only the client whose ProcessInput callback was observed. Add and
+// a live PID are deliberately insufficient evidence: HAL may register idle or
+// stale clients without ever asking the driver to deliver their input.
+static inline bool SoundockRegistryObserveInputClient(SoundockClientRegistry *r, uint32_t id)
+{
+    int i = SoundockRegistryFind(r, id);
+    if (i < 0 || r->starts[i] || r->implicit_starts[i])
+        return false;
+    r->starts[i] = 1;
+    r->implicit_starts[i] = 1;
     r->revision++;
     return true;
 }
@@ -73,9 +96,50 @@ static inline bool SoundockRegistryRemove(SoundockClientRegistry *r, uint32_t id
         return false;
     memset(&r->clients[i], 0, sizeof(r->clients[i]));
     r->bundle_ids[i][0] = 0;
+    r->process_start_usec[i] = 0;
     r->starts[i] = 0;
+    r->implicit_starts[i] = 0;
     r->revision++;
     return true;
+}
+
+// HAL may stop the device once while issuing StopIO callbacks for several
+// clients. The driver's device-level counter is the authoritative boundary:
+// when it reaches zero, all currently active registrations are no longer
+// delivering audio. Keep identities for a possible later StartIO, but do not
+// infer activity from an old registration.
+static inline bool SoundockRegistryDeviceStopped(SoundockClientRegistry *r)
+{
+    bool changed = false;
+    for (unsigned i = 0; i < SOUNDOCK_MAX_CLIENTS; i++)
+    {
+        if (r->starts[i] || r->implicit_starts[i])
+            changed = true;
+        r->starts[i] = 0;
+        r->implicit_starts[i] = 0;
+    }
+    if (changed)
+        r->revision++;
+    return changed;
+}
+
+// Reconcile a new device-level IO run. This is normally a no-op after a
+// clean DeviceStopped call, but it also clears active entries left by an
+// older driver/HAL sequence that lost its final StopIO. Such entries remain
+// available for an explicit StartIO from HAL, but are not implicitly active.
+static inline bool SoundockRegistryDeviceStarted(SoundockClientRegistry *r)
+{
+    bool changed = false;
+    for (unsigned i = 0; i < SOUNDOCK_MAX_CLIENTS; i++)
+    {
+        if (r->starts[i] || r->implicit_starts[i])
+            changed = true;
+        r->starts[i] = 0;
+        r->implicit_starts[i] = 0;
+    }
+    if (changed)
+        r->revision++;
+    return changed;
 }
 static inline bool SoundockRegistryIO(SoundockClientRegistry *r, uint32_t id, bool start)
 {
@@ -84,15 +148,28 @@ static inline bool SoundockRegistryIO(SoundockClientRegistry *r, uint32_t id, bo
         return false;
     if (start)
     {
+        if (r->implicit_starts[i])
+        {
+            // ProcessInput observation activated this registration while
+            // device IO was already running. A subsequent StartIO is the same
+            // activation.
+            r->implicit_starts[i] = 0;
+            r->revision++;
+            return true;
+        }
         if (r->starts[i] == UINT32_MAX)
             return false;
         r->starts[i]++;
     }
     else
     {
+        // StopIO can be fanned out by HAL after the device-level stop has
+        // already cleared this client's activation. A known inactive client
+        // is therefore an idempotent no-op; unknown client IDs remain errors.
         if (!r->starts[i])
-            return false;
+            return true;
         r->starts[i]--;
+        r->implicit_starts[i] = 0;
     }
     r->revision++;
     return true;

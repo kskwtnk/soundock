@@ -36,6 +36,11 @@ static OSStatus FakeProperty(AudioObjectID object, const AudioObjectPropertyAddr
         *(CFStringRef *)out = CFStringCreateWithFormat(NULL, NULL, CFSTR("fake-%u"), object);
         return noErr;
     }
+    if (a->mSelector == kAudioDevicePropertyDeviceIsAlive)
+    {
+        *(UInt32 *)out = 1u;
+        return noErr;
+    }
     return kAudioHardwareUnknownPropertyError;
 }
 static OSStatus FakeTap(CATapDescription *description, AudioObjectID *id)

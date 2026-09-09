@@ -18,20 +18,40 @@ typedef struct SoundockDriverControlClient {
     xpc_connection_t connection;
     dispatch_queue_t control_queue;
     dispatch_source_t retry_timer;
+    dispatch_source_t prune_timer;
     unsigned retry_delay_seconds;
+    // True while the device-level HAL IO lifecycle is running. A client is
+    // active only after its StartIO or ProcessInput has been observed.
+    bool device_io_running;
+    // Realtime DoIOOperation publishes client IDs here. The control queue
+    // drains them and performs the corresponding registry/XPC update; no
+    // allocation, logging, or dispatch is performed by the audio callback.
+    _Alignas(64) _Atomic(uint32_t) observed_process_input[SOUNDOCK_MAX_CLIENTS];
     bool stopped;
 } SoundockDriverControlClient;
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "observed client IDs must be lock-free");
 
 // Starts the asynchronous control connection. Service absence is non-fatal:
-// the endpoint stays unpublished and ReadInput returns silence until a retry succeeds.
+// the endpoint stays unpublished and input operations return silence until a retry succeeds.
 // Start/Stop are non-realtime operations. The driver owns this client for its
 // process lifetime, including delivery of cancelled XPC/timer events.
 bool SoundockDriverControlClientStart(SoundockDriverControlClient *client);
+
+// Called when the driver's device-level IO counter transitions 0 -> 1.
+// The state is supplied by the HAL lifecycle, never inferred from the roster.
+void SoundockDriverControlClientDeviceStarted(SoundockDriverControlClient *);
 
 // Non-RT registry updates synchronously close old delivery before returning.
 void SoundockDriverControlClientAdd(SoundockDriverControlClient *, uint32_t, int32_t, const char *);
 void SoundockDriverControlClientRemove(SoundockDriverControlClient *, uint32_t);
 void SoundockDriverControlClientIO(SoundockDriverControlClient *, uint32_t, bool);
+// Realtime-safe observation used when HAL omits StartIO for an IOProc. The
+// actual activation and route publication happen on the serialized queue.
+void SoundockDriverControlClientObserveProcessInput(SoundockDriverControlClient *, uint32_t);
+// Called when the driver's device-level IO counter reaches zero. This is a
+// lifecycle boundary, not merely one client's StopIO: HAL may omit StartIO
+// for additional IOProcs but still issue their StopIO callbacks.
+void SoundockDriverControlClientDeviceStopped(SoundockDriverControlClient *, uint32_t);
 void SoundockDriverControlClientStop(SoundockDriverControlClient *client);
 
 #ifdef __cplusplus

@@ -1,6 +1,6 @@
 # Per-client mix-minus architecture
 
-更新: 2026-09-07。変更実装済み・実機未検証。[ADR-0005](adr/0005-per-client-mix-minus.md)を参照。
+更新: 2026-09-09。変更実装済み・実機未検証。[ADR-0005](adr/0005-per-client-mix-minus.md)を参照。
 
 ## 音声経路
 
@@ -9,9 +9,9 @@ app/driver bundle ID、Device/Box/Model UID、48 kHz stereo interleaved Float32�
 仮想output、monitor、アプリ手動指定UI、AECは追加しない。
 
 ```text
-process Aを除外するglobal tap ─ CaptureRoute A ─┬─ ring(client A1) ─ ReadInput(A1)
-                                              └─ ring(client A2) ─ ReadInput(A2)
-process Bを除外するglobal tap ─ CaptureRoute B ─── ring(client B1) ─ ReadInput(B1)
+process Aを除外するglobal tap ─ CaptureRoute A ─┬─ ring(client A1) ─ ProcessInput(A1)
+                                              └─ ring(client A2) ─ ProcessInput(A2)
+process Bを除外するglobal tap ─ CaptureRoute B ─── ring(client B1) ─ ProcessInput(B1)
 physical mic ─ AUHAL 1系統 ─ 各CaptureRouteのmixへ
 ```
 
@@ -54,14 +54,23 @@ Xcode 26.5 / macOS 26.5 SDKのローカルヘッダで確認した。
   CF objectを保持しない。省略・変換失敗はroutingに影響しない。
 - `kAudioServerPlugInHostClientID == 0`は実clientではなくhost要求用。本実装では未知IDと同様に無音。
 - `WillDoIOOperation`はI/O cycle外で呼ばれ、clientによって実施operationを変えられる。
-  本実装は入力`ReadInput`をin-placeで実施する。
+  `ReadInput`はnative bufferをin-placeで無音化し、`ProcessInput`はout-of-placeで
+  secondary canonical bufferへclient別ringを読む。HALがmain bufferを複数clientで共有しても、
+  受信者別のPCMを書き戻さない。
 - `AudioHardware.h`: `kAudioHardwarePropertyTranslatePIDToProcessObject`へqualifierとして`pid_t`を渡し、
   戻ったAudioObjectIDを利用する。該当processなしは成功でも`kAudioObjectUnknown`になり得る。
   `kAudioProcessPropertyPID`を逆照合する。これらのclient HAL APIはappの非RT側でのみ使用する。
 - `CATapDescription.h`: `initStereoGlobalTapButExcludeProcesses:`の要素はPIDではなくprocess AudioObjectID。
   singleton配列でglobal-minus-selfを構成する。process restore / bundle-ID追従は利用しない。
+  private aggregate生成後は `kAudioDevicePropertyDeviceIsAlive` をnon-RTで確認してから
+  IOProcを開始する。生成直後の未準備ストリームを読み込まない。
 
 registryは追加ごとにincarnationを採番し、StartIO/StopIOの参照数を保持する。active一覧だけを送る。
+`AddDeviceClient`はidentity登録だけであり、PIDが生きていることもactiveの根拠にしない。HALが追加IOProcへの
+`StartIO`を省略する場合は、realtimeの`ProcessInput(inClientID)`到達を固定長atomic setへ記録し、
+非RT制御キューがそのclientだけをactive化する。待機登録を一括採用しないため、列挙や古いHAL登録が
+録音経路へ混入しない。device-levelのStartIO/StopIOをライフサイクル境界としてactive状態を管理し、
+HALがプロセス終了時にRemoveDeviceClientを省略した登録は、非RT制御キューの1秒周期PID掃除でrouteから除外する。
 同じclientIDの再利用でもincarnationとrevisionが変わり、古いconfigurationはdriverで拒否される。
 PIDを永続識別子として保存しない。appは構成時と通常1秒の状態pollでprocess objectを再解決する。
 objectの変化・消失が検出されたら無効化して再構成し、生成失敗は5 pollごとに再試行する。
@@ -92,7 +101,7 @@ RTはgateを1回のCASで取得し、client IDを最大64件走査して該当ri
 
 ## Lifecycleとcapacity
 
-Add → 非RT registryへidentityコピー → StartIOでactive → helperへsnapshot → fresh bank →
+Add → 非RT registryへidentityコピー → StartIOまたはProcessInput観測でそのclientだけactive → helperへsnapshot → fresh bank →
 appのprocess解決とtap生成 → client別delivery。準備中は無音。StopIO/Removeではdriverが直ちにgateを閉じる。
 簡潔な停止契約を優先し、1 routeの変更でも全sessionを作り直す。subscriberが0のtapは停止・破棄される。
 変更中は他consumerにも短い無音が生じる。無停止で差分更新する設計は今回採らない。
@@ -109,9 +118,11 @@ AudioServerPlugIn I/O、AUHAL、tap callbackは事前確保メモリ、lock-free
 malloc/free、Swift ARCを伴う生成、Array/Dictionary操作、mutex/semaphore/待機、同期XPC、ログ、file I/O、
 UserDefaults、device列挙・property変更、権限要求、converter/engine生成破棄を置かない。
 registry、process解決、tap/aggregate/IOProc構築、mapping、subscriber構成、drain、unmapは非RT側に置く。
+ProcessInputのclientID観測だけは固定長atomic setへの通知に限定し、registry変更・ログ・XPC公開は
+1秒周期の非RT制御キューで行う。
 AUHAL callbackを止め、さらにC側mic fan-out gateを閉じてdrainしてからCaptureRouteを変更するため、RT側のroute配列は固定される。
 
-ReadInputは最初に全destinationをzero-fillする。未接続、未知client、準備前、generation不一致、revoked、
+ReadInputとProcessInputは最初に全destinationをzero-fillする。未接続、未知client、準備前、generation不一致、revoked、
 underrun、競合したslotは無音。既存のdrop-newest overrunと4096-frame targetのconsumer backlog trimを維持する。
 ASRC、長時間drift補正、任意format、独自AECは追加しない。
 

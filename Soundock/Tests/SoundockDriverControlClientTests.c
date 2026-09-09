@@ -59,7 +59,8 @@ int main(void)
     void *system = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
     void *mixed = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
     assert(system != MAP_FAILED && mixed != MAP_FAILED);
-    SoundockConsumerSnapshot snapshot={.revision=3,.generation=7,.count=1,.clients={{100,500,1}}};
+    const int32_t test_pid = (int32_t)getpid();
+    SoundockConsumerSnapshot snapshot={.revision=3,.generation=7,.count=1,.clients={{100,test_pid,1}}};
     assert(SoundockRouteBankInitialize(mixed,size,snapshot));
     xpc_object_t configuration = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(configuration, SOUNDOCK_CONTROL_KEY_COMMAND, SOUNDOCK_CONTROL_COMMAND_CONFIGURE);
@@ -96,7 +97,7 @@ int main(void)
     xpc_connection_activate(listener);
     test_endpoint = xpc_endpoint_create(listener);
     assert(SoundockDriverControlClientStart(&client));
-    SoundockDriverControlClientAdd(&client,100,500,"test.consumer");
+    SoundockDriverControlClientAdd(&client,100,test_pid,"test.consumer");
     SoundockDriverControlClientIO(&client,100,true);
     wait_for(ready);
     assert(atomic_load(&lookups) >= 2);

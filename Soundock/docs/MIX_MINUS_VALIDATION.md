@@ -8,24 +8,38 @@ macOS 14.2以降、System Audio Recording許可、48 kHz出力、ヘッドホン
 音がmicを介して戻る経路を除くため、最初はmic `None`、通常出力は低音量のヘッドホンにする。
 既存会議・録音と配布版Soundockを終了する。Dev専用のapp/driver/helperを使い、配布版は上書きしない。
 
-リポジトリルートでビルドする。
+リポジトリルートでビルドする。インストールスクリプトの引数は相対パスを拒否するため、`REPO_DIR`は絶対パスで指定する。
 
 ```sh
-Soundock/Scripts/build-local.sh
-sh Soundock/Scripts/build-mix-minus-fixture.sh
+REPO_DIR="/absolute/path/to/soundock"
+cd "$REPO_DIR"
+sh "$REPO_DIR/Soundock/Scripts/build-local.sh"
+sh "$REPO_DIR/Soundock/Scripts/build-mix-minus-fixture.sh"
 ```
 
 以下は**ユーザー自身が実行する管理者操作**。driverとhelperを更新し、Macを再起動する。
 更新中は音声アプリへ影響するため、会議中には実施しない。SIP変更は不要。
 
 ```sh
-sudo Soundock/Scripts/install-dev.sh --apply \
-  Soundock/.build/driver/Build/Products/Debug/SoundockDevDriver.driver \
-  Soundock/.build/control-service-dev/com.kskwtnk.soundock.driver-control.dev
+sudo "$REPO_DIR/Soundock/Scripts/install-dev.sh" --apply \
+  "$REPO_DIR/Soundock/.build/driver/Build/Products/Debug/SoundockDevDriver.driver" \
+  "$REPO_DIR/Soundock/.build/control-service-dev/com.kskwtnk.soundock.driver-control.dev"
 ```
 
-再起動後、今回buildした `Soundock/.build/app/Build/Products/Debug/Soundock Dev.app` を起動する。
+再起動後、今回buildした `"$REPO_DIR/Soundock/.build/app/Build/Products/Debug/Soundock Dev.app"` を起動する。
 v2の公開版appを同時起動しない。Audio MIDI設定でSoundockは入力2chだけ、出力候補なしを確認する。
+
+別ターミナルで、driverのclientライフサイクルとappのroute準備結果を同時に採取する。
+
+```sh
+/usr/bin/log stream --level info --style compact \
+  --predicate 'eventMessage CONTAINS[c] "Soundock registered client" OR eventMessage CONTAINS[c] "Soundock IO action" OR eventMessage CONTAINS[c] "Soundock device IO" OR eventMessage CONTAINS[c] "Soundock observed ProcessInput" OR eventMessage CONTAINS[c] "Soundock pruned" OR eventMessage CONTAINS[c] "Soundock route prepare" OR eventMessage CONTAINS[c] "Soundock tap ready" OR eventMessage CONTAINS[c] "Soundock route process unavailable" OR eventMessage CONTAINS[c] "Soundock route tap unavailable" OR eventMessage CONTAINS[c] "Soundock routes:"'
+```
+
+合格時は、最初のStartIO直後は明示されたclientだけがactiveになり、続いて
+`Soundock observed ProcessInput client ...` が各clientについて出る。最終的に
+`routes: clients 2, processes 2, ready 1 failures 0x0` が観測される。`clients 20+`や
+`failures 0x1`はTCC許可ではなく、古いHAL登録または解決不能PIDを示す。
 
 ## 0 / 1 consumer
 
@@ -46,30 +60,31 @@ fixtureは1 process内で通常出力toneとSoundock入力IOProcを同時に起�
 以下は音を再生するため、ユーザーが明示的に実行する。各processのPIDを標準エラーへ表示する。
 
 ```sh
-Soundock/.build/mix-minus-fixture/consumer 440 1 Soundock/.build/mix-minus-fixture/A &
-Soundock/.build/mix-minus-fixture/consumer 660 1 Soundock/.build/mix-minus-fixture/B &
+"$REPO_DIR/Soundock/.build/mix-minus-fixture/consumer" 440 1 "$REPO_DIR/Soundock/.build/mix-minus-fixture/A" &
+"$REPO_DIR/Soundock/.build/mix-minus-fixture/consumer" 660 1 "$REPO_DIR/Soundock/.build/mix-minus-fixture/B" &
 wait
-python3 Soundock/Scripts/analyze-mix-minus-fixture.py Soundock/.build/mix-minus-fixture/A-0.f32 440 660
-python3 Soundock/Scripts/analyze-mix-minus-fixture.py Soundock/.build/mix-minus-fixture/B-0.f32 660 440
+python3 "$REPO_DIR/Soundock/Scripts/analyze-mix-minus-fixture.py" "$REPO_DIR/Soundock/.build/mix-minus-fixture/A-0.f32" 440 660
+python3 "$REPO_DIR/Soundock/Scripts/analyze-mix-minus-fixture.py" "$REPO_DIR/Soundock/.build/mix-minus-fixture/B-0.f32" 660 440
 ```
 
 A/Bを同様に起動し、さらに以下を同時実行して3 consumersを試す。
 
 ```sh
-Soundock/.build/mix-minus-fixture/consumer 880 1 Soundock/.build/mix-minus-fixture/C &
+"$REPO_DIR/Soundock/.build/mix-minus-fixture/consumer" 880 1 "$REPO_DIR/Soundock/.build/mix-minus-fixture/C" &
 ```
 
 3者の録音は次で判定する（A/Bも上のコマンドで同時に再起動しておく）。
 
 ```sh
-python3 Soundock/Scripts/analyze-mix-minus-fixture.py Soundock/.build/mix-minus-fixture/A-0.f32 440 660 880
-python3 Soundock/Scripts/analyze-mix-minus-fixture.py Soundock/.build/mix-minus-fixture/B-0.f32 660 440 880
-python3 Soundock/Scripts/analyze-mix-minus-fixture.py Soundock/.build/mix-minus-fixture/C-0.f32 880 440 660
+python3 "$REPO_DIR/Soundock/Scripts/analyze-mix-minus-fixture.py" "$REPO_DIR/Soundock/.build/mix-minus-fixture/A-0.f32" 440 660 880
+python3 "$REPO_DIR/Soundock/Scripts/analyze-mix-minus-fixture.py" "$REPO_DIR/Soundock/.build/mix-minus-fixture/B-0.f32" 660 440 880
+python3 "$REPO_DIR/Soundock/Scripts/analyze-mix-minus-fixture.py" "$REPO_DIR/Soundock/.build/mix-minus-fixture/C-0.f32" 880 440 660
 ```
 
 合格: 全出力がPASS。先頭・末尾2秒を除き、self振幅<0.001、cross振幅>0.005。
 全無音は不合格。音量・出力sample rate・権限が前提どおりか確認して記録する。
-実HALがhost ID 0だけでReadInputを要求するなど、client別deliveryが成立しなければ、この設計の実機ゲートは不合格。
+実HALがhost ID 0だけで`ReadInput`/`ProcessInput`を要求する、または`ProcessInput`へclientIDを渡さないなど、
+client別deliveryが成立しなければ、この設計の実機ゲートは不合格。
 その場合に未知IDへ共通mixを返す回避はしない。
 
 ## 同一process複数client

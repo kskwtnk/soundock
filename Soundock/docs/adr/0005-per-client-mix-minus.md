@@ -21,11 +21,19 @@ control protocol/bank ABIを3へ更新し、helper所有のdynamic ring bankを�
 最大64登録client、capacity超過・未準備・不一致は無音。
 変更時は全sessionをrevoke/drainし、fresh memoryとgenerationを配布する。
 
+`AddDeviceClient`はidentity登録だけとし、`StartIO`または実際に到達した
+`ProcessInput(inClientID)`をactive認定の根拠にする。HALが複数IOProcを登録しても、待機登録を
+一括採用しない。`ReadInput`はnative bufferを無音化し、受信者別ringの読み出しはclient IDが
+保持される`ProcessInput`に置く。`ReadInput`はnative main bufferを無音化し、`ProcessInput`は
+out-of-placeのsecondary bufferへclient別ringを書き込む。ProcessInputの到達はrealtime callbackから固定長atomic setへ
+通知し、registry変更・route公開・ログは非RT control queueで行う。
+
 ## Alternatives
 
 - 全consumerの一括除外: local self-loopは防げるが、相互音声共有を満たさない。
 - consumerごとの別device: UIDとユーザー操作を増やし、1 deviceの条件に反する。
 - 1個のSPSCを複数clientでread: read indexの所有権が壊れる。
+- ReadInputだけでclient別配信: HALによってnative input bufferが共有されると、A/Bへ同じPCMが返る。
 - global mixからself信号を減算: 別capture間の遅延・clock・gain差でself成分が残り得る。
 - clientごとにtapとmicを複製: 同じprocessのcaptureを共有できず、mic資源と負荷が増える。
 - 差分route publication: 無音切替を減らせるが、複数producerとmapping reclamationの契約が複雑になる。

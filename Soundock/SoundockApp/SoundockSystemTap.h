@@ -29,6 +29,11 @@ typedef uint32_t (*SoundockSystemTapFrameWriter)(
     uint32_t frame_count
 );
 
+#define SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS (1u << 0)
+#define SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP (1u << 1)
+#define SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION (1u << 2)
+#define SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING (1u << 3)
+
 SoundockSystemTap *SoundockSystemTapCreate(
     SoundockTapRing *ring,
     uint32_t max_callback_frames
@@ -50,6 +55,7 @@ void SoundockSystemTapSetSystemOnlyWriter(
 );
 void SoundockSystemTapStop(SoundockSystemTap *tap);
 SoundockSystemTapState SoundockSystemTapGetState(const SoundockSystemTap *tap);
+OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap);
 
 // Main/non-RT owner. Stop the single AUHAL writer before Stop/Configure/Destroy.
 typedef struct SoundockCaptureRoutes SoundockCaptureRoutes;
@@ -59,6 +65,8 @@ void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *);
 bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *, bool microphone);
 bool SoundockCaptureRoutesChanged(SoundockCaptureRoutes *);
 uint32_t SoundockCaptureRoutesProcessCount(SoundockCaptureRoutes *);
+uint32_t SoundockCaptureRoutesGetFailureFlags(const SoundockCaptureRoutes *);
+OSStatus SoundockCaptureRoutesGetLastError(const SoundockCaptureRoutes *);
 // Single AUHAL callback passes normalized stereo mic here. Fixed routes only.
 uint32_t SoundockCaptureRoutesWriteMicrophone(void *, const float *, uint32_t);
 
