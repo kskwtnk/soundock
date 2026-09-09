@@ -11,7 +11,7 @@
 - `Soundock Virtual Device`を48 kHz、2 ch、interleaved Float32 PCMの入力専用デバイスとして公開
 - macOS 14.2以降でglobal process tapからシステム音声を取得
 - `None`または物理マイクを選択し、システム音声のみ、またはシステム音声とマイクを仮想入力へ供給
-- clientID/PIDをdriverで登録し、process別tapで自分だけを除外、client別の独立ringへ配信（変更実装済み・実機未検証）。`AddDeviceClient`はidentity登録だけとし、`StartIO`または実際の`ProcessInput`到達を観測したclientだけをactiveへ取り込む。終了済みPIDの残留登録は非RTの1秒周期掃除でも除外する。
+- clientID/PIDをdriverで登録し、process別tapで自分だけを除外、client別の独立ringへ配信する変更を実装。2 consumer実機試験では両出力に両toneが入り不合格のため、成立済みとは扱わない。`AddDeviceClient`はidentity登録だけとし、`StartIO`または実際の`ProcessInput`到達を観測したclientだけをactiveへ取り込む。終了済みPIDの残留登録は非RTの1秒周期掃除でも除外する。
 - XPC/Mach control helperを介して共有メモリをappとdriverへ配布
 - 切断・再接続・consumer変更時にgenerationを更新し、古いring内容を次の接続へ渡さない
 - driver未接続、ring underrun、権限不足時にcoreaudiodを止めず無音を供給
@@ -57,13 +57,13 @@
 - macOS 14.2未満ではsystem audioを取得できない
 - System Audio Recordingが未許可ならsystem audioを供給しない
 - マイクが未選択、未許可、または利用不能ならmic audioを供給しない
-- process自身の再生音を他consumerへ共有できない旧制約はper-client mix-minusへ変更実装済み・実機未検証。HALのclient別`ProcessInput`経路は実機未検証。
+- process自身の再生音を他consumerへ共有するper-client mix-minusは、2 consumer実機試験で各出力が同じ2音になり不合格。HALのclient別`ProcessInput`呼出しとbuffer分離、およびprocess tapの実際の除外音声を診断中。
 
 未完了項目の優先順と合格条件は[ロードマップ](ROADMAP.md)を参照してください。
 
 ## Per-client mix-minus（未リリース）
 
- per-client mix-minusへの**変更実装済み・実機未検証**。
+ per-client mix-minusへの変更は実装済みだが、**2 consumer実機試験は不合格・調査中**。
 
 「Soundockを入力として使うprocess自身の再生音を他のconsumerにも共有できない」という旧制約を、
 processごとの除外tapとclientごとのdelivery ringへ変更した。実機で解決済みとは扱わない。
@@ -74,11 +74,17 @@ processごとの除外tapとclientごとのdelivery ringへ変更した。実機
 - registry（StartIOまたはProcessInput観測によるclient単位のactive化と終了済みPIDの掃除を含む）、ring独立性、A/B/C成分、mic、revoke競合、実際のCATapDescriptionとcallbackの模擬HAL test、
   app/driverの匿名XPC再接続と切断drain、helperのrole/revision/generation判定をhost testで確認。
 - `build-local.sh`: host tests、app/driver Debug、helper build、ad-hoc署名検証に成功。
+- realtime callbackではログせず、driver側でoperation/client/main・secondary buffer/frame/call count、tap側でPID別callback/input frames/ring書込みframes/RMS/peakを固定長lock-free atomicへ記録し、非RTの1秒周期で出力する診断を追加。host testと旧構成の実機ログ採取に成功。
+- 追加診断でHALは両clientへ独立したReadInput/ProcessInputとsecondary bufferを渡していることを確認。一方、録音波形は両方とも局所的に660 Hzだったため、processごとに別private aggregate/IOProcを作る構成を廃止し、全process tapを1個のprivate aggregateと1本のIOProcへ統合。non-stacked/stacked双方の実機試験で`buffers 2 channels 4 unmapped 0`とtap別callback/writeは成立したが、両録音が同じ440 Hz優勢となった。複数singleton除外global tapから独立PCMを得る前提は不成立。
 - 一時user LaunchAgentによる署名identifier認証・v3空mapping・generation reset試験に成功。
 - plist/shell構文、bundle ID、Driver factory symbolとfixture buildを確認。
 - 環境: Xcode 26.5 / macOS 26.5 SDK / macOS 26.6.2 / Apple Silicon。従来の26.1 SDK検証とは別。
 
-未検証: 実HALのclient別ReadInput/ProcessInput、0/1/2/3 consumer実音声、同一PID複数IOProc、権限変更、
+実機結果: HALは2 consumerへ別client ID、別ReadInput/ProcessInput、別secondary bufferを提供している。
+旧別aggregate構成、non-stacked単一aggregate、stacked単一aggregateはいずれもA/Bが同じsourceへ収束して不合格。
+単一aggregateは2 tap、2 buffers、4 channels、`unmapped 0`、両tapのcallback/written frames進行まで確認済み。
+
+未検証: 後継routing方式、0/1/3 consumer実音声、同一PID複数IOProc、権限変更、
 process/app/helper再起動、CPU/latency、長時間、他macOS/Intel、今回のDeveloper ID配布。
 物理micとtap間のASRCは未実装。process objectは非RTの通常1秒pollで再解決する。
 全session切替に伴う短い無音は既知の動作である。

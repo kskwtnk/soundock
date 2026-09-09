@@ -1,6 +1,7 @@
 # Per-client mix-minus architecture
 
-更新: 2026-09-09。変更実装済み・実機未検証。[ADR-0005](adr/0005-per-client-mix-minus.md)を参照。
+更新: 2026-09-09。変更実装済み、2 consumer実機試験は不合格・診断中。
+[ADR-0005](adr/0005-per-client-mix-minus.md)を参照。
 
 ## 音声経路
 
@@ -9,13 +10,17 @@ app/driver bundle ID、Device/Box/Model UID、48 kHz stereo interleaved Float32�
 仮想output、monitor、アプリ手動指定UI、AECは追加しない。
 
 ```text
-process Aを除外するglobal tap ─ CaptureRoute A ─┬─ ring(client A1) ─ ProcessInput(A1)
-                                              └─ ring(client A2) ─ ProcessInput(A2)
-process Bを除外するglobal tap ─ CaptureRoute B ─── ring(client B1) ─ ProcessInput(B1)
+process Aを除外するglobal tap ─┐
+process Bを除外するglobal tap ─┴─ stacked private aggregate 1個 / IOProc 1本
+                                  ├─ buffer 0 → CaptureRoute A ─ ring(client A1/A2)
+                                  └─ buffer 1 → CaptureRoute B ─ ring(client B1)
 physical mic ─ AUHAL 1系統 ─ 各CaptureRouteのmixへ
 ```
 
 CaptureRouteは同じPIDのactive client間で共有する。各tapへ渡す除外配列は **そのprocess object 1個のみ**。
+A/B/...のtap UIDを1個のstacked private aggregateのtap listへ順序付きで格納し、aggregate IOProcが
+tapごとのstereo buffer（またはflattened multi-channel buffer）を同じ順序のCaptureRouteへ分配する。
+別々のprivate aggregateをprocessごとに並行駆動しない。
 Aの再生音はA用tapに含まれず、B用tapには含まれる。Bについても対称である。
 通常の他process音声は各tapに含まれる。別PIDのbrowser/helper音声を「同じアプリ」とみなして除外しない。
 保証の粒度は要求どおりprocessであり、ネットワークを経由する外部・多段echo loopは保証対象外。
@@ -62,8 +67,8 @@ Xcode 26.5 / macOS 26.5 SDKのローカルヘッダで確認した。
   `kAudioProcessPropertyPID`を逆照合する。これらのclient HAL APIはappの非RT側でのみ使用する。
 - `CATapDescription.h`: `initStereoGlobalTapButExcludeProcesses:`の要素はPIDではなくprocess AudioObjectID。
   singleton配列でglobal-minus-selfを構成する。process restore / bundle-ID追従は利用しない。
-  private aggregate生成後は `kAudioDevicePropertyDeviceIsAlive` をnon-RTで確認してから
-  IOProcを開始する。生成直後の未準備ストリームを読み込まない。
+private aggregate生成後は `kAudioDevicePropertyDeviceIsAlive` をnon-RTで確認してから
+全tap共通のIOProcを開始する。生成直後の未準備ストリームを読み込まない。
 
 registryは追加ごとにincarnationを採番し、StartIO/StopIOの参照数を保持する。active一覧だけを送る。
 `AddDeviceClient`はidentity登録だけであり、PIDが生きていることもactiveの根拠にしない。HALが追加IOProcへの
@@ -118,8 +123,10 @@ AudioServerPlugIn I/O、AUHAL、tap callbackは事前確保メモリ、lock-free
 malloc/free、Swift ARCを伴う生成、Array/Dictionary操作、mutex/semaphore/待機、同期XPC、ログ、file I/O、
 UserDefaults、device列挙・property変更、権限要求、converter/engine生成破棄を置かない。
 registry、process解決、tap/aggregate/IOProc構築、mapping、subscriber構成、drain、unmapは非RT側に置く。
-ProcessInputのclientID観測だけは固定長atomic setへの通知に限定し、registry変更・ログ・XPC公開は
-1秒周期の非RT制御キューで行う。
+ProcessInputのclientID観測と実HAL診断だけは固定長atomic storageへの通知に限定する。診断は
+operation/client ID、main/secondary buffer address、frame/call countを保持し、registry変更・ログ・XPC公開は
+1秒周期の非RT制御キューで行う。tap callbackもPIDごとのcallback/input frames、ring書込みframes、
+入力RMS/peakだけをlock-free atomicへ加算し、SwiftUI側の既存1秒timerからsnapshotをログ出力する。
 AUHAL callbackを止め、さらにC側mic fan-out gateを閉じてdrainしてからCaptureRouteを変更するため、RT側のroute配列は固定される。
 
 ReadInputとProcessInputは最初に全destinationをzero-fillする。未接続、未知client、準備前、generation不一致、revoked、

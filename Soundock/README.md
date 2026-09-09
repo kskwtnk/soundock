@@ -6,7 +6,11 @@
 
 ## 現在のrouting変更
 
-1個の入力専用device内でprocess別capture/client別deliveryを行うmix-minusへ変更実装済み・実機未検証です。
+1個の入力専用device内でprocess別capture/client別deliveryを行うmix-minusへ変更しています。
+2 consumer実機試験は両出力が同じ2音となり不合格で、HAL callback/bufferとprocess tapを診断中です。
+診断結果を受け、process別tapは維持したまま、全tapを1個のstacked private aggregateと1本のIOProcで取得する
+構成へ変更しましたが、non-stacked/stackedの双方で2 buffers / 4 channelsでも同じPCMへ収束しました。
+複数singleton除外global tapによる方式は実機不成立とし、後継routing方式を再検討中です。
 [ADR-0005](docs/adr/0005-per-client-mix-minus.md)と[検証手順](docs/MIX_MINUS_VALIDATION.md)を参照してください。
 protocol/bank ABIはv3のため、同じチャンネルのapp・driver・helperをまとめて更新します。
 Debugは引き続き以下のDev専用パスと識別子を使用します。

@@ -8,11 +8,20 @@
 
 ## 優先: per-client mix-minusの実機成立確認
 
-process別のself除外tapとclient別の独立SPSC、protocol/bank ABI v3へ変更実装済み・実機未検証。
+process別のself除外tapとclient別の独立SPSC、protocol/bank ABI v3へ変更実装済み。
+2 consumer実機試験はself除外が成立せず不合格。
 [ADR-0005](adr/0005-per-client-mix-minus.md)と[実機検証手順](MIX_MINUS_VALIDATION.md)を正本とする。
 0/1/2/3 consumers、同一PID複数client、権限とlifecycleの試験を通し、AにはB/Cが入りA自身が入らないことを確認する。
 Debugは既存のDevチャンネルを使用し、配布版を上書きしない。全session切替中の短い無音は既知の動作。
 このゲートを満たすまで音声共有の完成・実機確認済みとは扱わない。
+
+2 consumer不合格ログから、HALはclient別ProcessInputと別secondary bufferを提供している一方、両録音の
+局所波形が660 Hzであることを確認。processごとの別private aggregate/IOProcを廃止し、全tapを1 aggregate・
+1 IOProcへ統合し、non-stacked/stackedの双方を実機確認した。どちらも`buffers 2 channels 4 unmapped 0`、
+tap別callback/write、client別secondary bufferが成立したまま両録音が440 Hz優勢となったため、複数singleton除外
+global tapを独立mix-minusとして使う方式は不成立と判定する。これ以上aggregate設定を調整せず、既存の
+BlackHole＋Multi-Output＋GarageBand経路をSoundock内部で再現するloopback方式、base tap＋consumer stem方式、
+per-consumer deviceを別ADRで比較する。実際に成功していたBlackHole入力PCMも比較計測し、AEC依存を推定で決めない。
 
 ## 1. 導入・更新・削除の成立確認
 
