@@ -59,7 +59,14 @@ static OSStatus FakeDestroy(AudioObjectID object)
 }
 static OSStatus FakeAggregate(CFDictionaryRef d, AudioObjectID *id)
 {
-    (void)d;
+    NSDictionary *description = (__bridge NSDictionary *)d;
+    NSNumber *stacked = description[
+        [NSString stringWithUTF8String:kAudioAggregateDeviceIsStackedKey]];
+    NSArray *taps = description[
+        [NSString stringWithUTF8String:kAudioAggregateDeviceTapListKey]];
+    assert(stacked.boolValue);
+    assert(taps.count > 0u);
+    assert(taps.count <= SOUNDOCK_MAX_CLIENTS);
     *id = 3000 + descriptions;
     return noErr;
 }
@@ -88,16 +95,47 @@ static OSStatus FakeIO(AudioObjectID d, AudioDeviceIOProcID p)
 #include "../SoundockApp/SoundockSystemTap.m"
 #undef AudioObjectGetPropertyData
 #include "../Shared/SoundockAppRingClient.c"
-static void simulate(SoundockCaptureRoute *r)
+typedef struct TestTapBufferList
 {
-    float source[8] = {0};
-    for (unsigned j = 0; j < 3; j++)
-        if ((int32_t)(10 + j) != r->pid)
-            source[2 * j] = source[2 * j + 1] = 0.2f;
-    AudioBufferList data = {
-        .mNumberBuffers = 1,
-        .mBuffers = {{.mNumberChannels = 2, .mDataByteSize = sizeof(source), .mData = source}}};
-    assert(SoundockSystemTapIOProc(0, NULL, &data, NULL, NULL, NULL, r->tap) == noErr);
+    UInt32 mNumberBuffers;
+    AudioBuffer mBuffers[SOUNDOCK_MAX_CLIENTS];
+} TestTapBufferList;
+static void simulate(SoundockCaptureRoutes *routes, bool flattened)
+{
+    float sources[SOUNDOCK_MAX_CLIENTS][8] = {{0}};
+    float flat[SOUNDOCK_MAX_CLIENTS * 8] = {0};
+    TestTapBufferList data = {.mNumberBuffers = routes->active_route_count};
+    for (unsigned i = 0; i < routes->active_route_count; i++)
+    {
+        SoundockCaptureRoute *route =
+            &routes->routes[routes->active_route_indices[i]];
+        for (unsigned frame = 0; frame < 3; frame++)
+            if ((int32_t)(10 + frame) != route->pid)
+                sources[i][2 * frame] = sources[i][2 * frame + 1] = 0.2f;
+        data.mBuffers[i] = (AudioBuffer){
+            .mNumberChannels = 2,
+            .mDataByteSize = sizeof(sources[i]),
+            .mData = sources[i]
+        };
+    }
+    if (flattened)
+    {
+        for (unsigned frame = 0; frame < 4; frame++)
+            for (unsigned i = 0; i < routes->active_route_count; i++)
+            {
+                flat[frame * routes->active_route_count * 2 + i * 2] = sources[i][frame * 2];
+                flat[frame * routes->active_route_count * 2 + i * 2 + 1] =
+                    sources[i][frame * 2 + 1];
+            }
+        data.mNumberBuffers = 1;
+        data.mBuffers[0] = (AudioBuffer){
+            .mNumberChannels = routes->active_route_count * 2,
+            .mDataByteSize = routes->active_route_count * sizeof(sources[0]),
+            .mData = flat
+        };
+    }
+    assert(SoundockCaptureRoutesIOProc(
+        0, NULL, (AudioBufferList *)&data, NULL, NULL, NULL, routes) == noErr);
 }
 int main(void)
 {
@@ -123,10 +161,19 @@ int main(void)
             assert(SoundockCaptureRoutesConfigure(routes, mic));
             assert(routes->count == 3);
             for (unsigned i = 0; i < 3; i++)
-            {
                 assert(excluded[descriptions - 3 + i] == 1010 + i);
-                simulate(&routes->routes[i]);
+            simulate(routes, mic != 0);
+            for (unsigned i = 0; i < 3; i++)
+            {
+                SoundockRealtimeSnapshot diagnostic = {0};
+                assert(SoundockSystemTapGetRealtimeSnapshot(
+                    routes->routes[i].tap, &diagnostic));
+                assert(diagnostic.callback_count == 1u);
+                assert(diagnostic.frame_count == 4u);
+                assert(diagnostic.written_frame_count == 4u);
+                assert(fabs(diagnostic.input_peak - 0.2) < 0.000001);
             }
+            SoundockCaptureRoutesLogDiagnostics(routes);
             if (mic)
             {
                 float microphone[8] = {0, 0, 0, 0, 0, 0, 0.2f, 0.2f};
@@ -151,7 +198,7 @@ int main(void)
         assert(descriptions == before);
         SoundockCaptureRoutesDestroy(routes);
         SoundockAppRingClientDestroy(client);
-        puts("Production CATapDescription singleton exclusion, capture sharing, mic fan-out and "
-             "unresolved-process silence passed");
+        puts("Production CATapDescription singleton exclusion, one-aggregate tap buffer mapping, "
+             "capture sharing, mic fan-out and unresolved-process silence passed");
     }
 }

@@ -103,6 +103,23 @@ int main(void)
     assert(atomic_load(&lookups) >= 2);
     assert(atomic_load(&lookup_flags) == XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
 
+    int main_buffer = 1;
+    int secondary_buffer = 2;
+    SoundockDriverControlClientRecordIO(
+        &client, 0x1234u, 100u, &main_buffer, &secondary_buffer, 256u);
+    SoundockDriverControlClientRecordIO(
+        &client, 0x1234u, 100u, &main_buffer, &secondary_buffer, 512u);
+    const uint64_t diagnostic_key = (UINT64_C(0x1234) << 32u) | UINT64_C(100);
+    SoundockIODiagnosticSlot *diagnostic = NULL;
+    for (unsigned i = 0; i < SOUNDOCK_IO_DIAGNOSTIC_SLOTS; ++i)
+        if (atomic_load(&client.io_diagnostics[i].key) == diagnostic_key)
+            diagnostic = &client.io_diagnostics[i];
+    assert(diagnostic != NULL);
+    assert(atomic_load(&diagnostic->main_buffer) == (uintptr_t)&main_buffer);
+    assert(atomic_load(&diagnostic->secondary_buffer) == (uintptr_t)&secondary_buffer);
+    assert(atomic_load(&diagnostic->frame_count) == 512u);
+    assert(atomic_load(&diagnostic->call_count) == 2u);
+
     float source[4] = {0.25f, -0.25f, 0.5f, -0.5f};
     float destination[4] = {0};
     assert(SoundockRingWrite(SoundockRouteRing(mixed,0), SoundockRouteStride(), 7, source, 2).frames == 2);

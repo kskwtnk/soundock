@@ -15,6 +15,7 @@
 static void SoundockDriverControlClientConnect(SoundockDriverControlClient *client);
 static void SoundockDriverControlClientSendConsumers(SoundockDriverControlClient *client);
 static uint32_t SoundockDriverControlClientDrainObserved(SoundockDriverControlClient *client);
+static void SoundockDriverControlClientDrainIODiagnostics(SoundockDriverControlClient *client);
 
 static void SoundockDriverControlClientScheduleRetry(SoundockDriverControlClient *client)
 {
@@ -100,12 +101,62 @@ static uint32_t SoundockDriverControlClientPruneDead(
 static void SoundockDriverControlClientPruneAndPublish(
     SoundockDriverControlClient *client)
 {
+    SoundockDriverControlClientDrainIODiagnostics(client);
     const uint32_t pruned = SoundockDriverControlClientPruneDead(client);
     const uint32_t observed = SoundockDriverControlClientDrainObserved(client);
     if (!pruned && !observed)
         return;
     SoundockDriverControlClientRevoke(client);
     SoundockDriverControlClientSendConsumers(client);
+}
+
+static void SoundockDriverControlClientResetIODiagnostics(
+    SoundockDriverControlClient *client)
+{
+    for (unsigned i = 0; i < SOUNDOCK_IO_DIAGNOSTIC_SLOTS; ++i)
+    {
+        SoundockIODiagnosticSlot *slot = &client->io_diagnostics[i];
+        atomic_store_explicit(&slot->main_buffer, (uintptr_t)0u, memory_order_relaxed);
+        atomic_store_explicit(&slot->secondary_buffer, (uintptr_t)0u, memory_order_relaxed);
+        atomic_store_explicit(&slot->frame_count, 0u, memory_order_relaxed);
+        atomic_store_explicit(&slot->call_count, 0u, memory_order_relaxed);
+        slot->logged_call_count = 0u;
+        atomic_store_explicit(&slot->key, 0u, memory_order_release);
+    }
+    atomic_store_explicit(&client->dropped_io_diagnostics, 0u, memory_order_relaxed);
+}
+
+static void SoundockDriverControlClientDrainIODiagnostics(
+    SoundockDriverControlClient *client)
+{
+    for (unsigned i = 0; i < SOUNDOCK_IO_DIAGNOSTIC_SLOTS; ++i)
+    {
+        SoundockIODiagnosticSlot *slot = &client->io_diagnostics[i];
+        const uint64_t key = atomic_load_explicit(&slot->key, memory_order_acquire);
+        const uint64_t total = atomic_load_explicit(&slot->call_count, memory_order_acquire);
+        if (key == 0u || total == slot->logged_call_count)
+            continue;
+        const uint64_t calls = total - slot->logged_call_count;
+        slot->logged_call_count = total;
+        const uint32_t operation_id = (uint32_t)(key >> 32u);
+        const uint32_t client_id = (uint32_t)key;
+        const uintptr_t main_buffer = atomic_load_explicit(
+            &slot->main_buffer, memory_order_relaxed);
+        const uintptr_t secondary_buffer = atomic_load_explicit(
+            &slot->secondary_buffer, memory_order_relaxed);
+        const uint32_t frame_count = atomic_load_explicit(
+            &slot->frame_count, memory_order_relaxed);
+        os_log_info(OS_LOG_DEFAULT,
+                    "Soundock IO diagnostic operation 0x%x client %u main 0x%llx "
+                    "secondary 0x%llx frames %u calls %llu total %llu",
+                    operation_id, client_id, (unsigned long long)main_buffer,
+                    (unsigned long long)secondary_buffer, frame_count, calls, total);
+    }
+    const uint64_t dropped = atomic_exchange_explicit(
+        &client->dropped_io_diagnostics, 0u, memory_order_acq_rel);
+    if (dropped != 0u)
+        os_log_error(OS_LOG_DEFAULT,
+                     "Soundock IO diagnostic dropped observations %llu", dropped);
 }
 
 // ProcessInput is observed in the realtime callback through a bounded atomic
@@ -287,6 +338,15 @@ bool SoundockDriverControlClientStart(SoundockDriverControlClient *client)
     memset(client, 0, sizeof(*client));
     for (unsigned i = 0; i < SOUNDOCK_MAX_CLIENTS; i++)
         atomic_init(&client->observed_process_input[i], 0u);
+    for (unsigned i = 0; i < SOUNDOCK_IO_DIAGNOSTIC_SLOTS; ++i)
+    {
+        atomic_init(&client->io_diagnostics[i].key, 0u);
+        atomic_init(&client->io_diagnostics[i].main_buffer, (uintptr_t)0u);
+        atomic_init(&client->io_diagnostics[i].secondary_buffer, (uintptr_t)0u);
+        atomic_init(&client->io_diagnostics[i].frame_count, 0u);
+        atomic_init(&client->io_diagnostics[i].call_count, 0u);
+    }
+    atomic_init(&client->dropped_io_diagnostics, 0u);
     SoundockRouteViewInit(&client->routes);
     client->registry.revision = 1;
     client->retry_delay_seconds = 1u;
@@ -334,6 +394,7 @@ void SoundockDriverControlClientStop(SoundockDriverControlClient *client)
     }
     dispatch_sync(client->control_queue, ^{
         client->stopped = true;
+        SoundockDriverControlClientDrainIODiagnostics(client);
         dispatch_source_cancel(client->retry_timer);
         dispatch_release(client->retry_timer);
         client->retry_timer = NULL;
@@ -360,6 +421,7 @@ void SoundockDriverControlClientDeviceStarted(SoundockDriverControlClient *clien
     dispatch_sync(client->control_queue, ^{
         const uint32_t pruned = SoundockDriverControlClientPruneDead(client);
         SoundockDriverControlClientClearObserved(client);
+        SoundockDriverControlClientResetIODiagnostics(client);
         // The HAL lifecycle, not the current roster, determines the run
         // boundary. Clear any active entries left by an older asymmetric stop
         // sequence before the first StartIO of this device run.
@@ -484,6 +546,38 @@ void SoundockDriverControlClientObserveProcessInput(SoundockDriverControlClient 
                 memory_order_release, memory_order_relaxed))
             return;
     }
+}
+
+void SoundockDriverControlClientRecordIO(
+    SoundockDriverControlClient *client, uint32_t operation_id, uint32_t client_id,
+    const void *main_buffer, const void *secondary_buffer, uint32_t frame_count)
+{
+    if (client == NULL || operation_id == 0u)
+        return;
+    const uint64_t key = ((uint64_t)operation_id << 32u) | client_id;
+    const uint32_t start = (operation_id ^ (client_id * UINT32_C(16777619))) %
+                           SOUNDOCK_IO_DIAGNOSTIC_SLOTS;
+    for (unsigned probe = 0; probe < SOUNDOCK_IO_DIAGNOSTIC_SLOTS; ++probe)
+    {
+        SoundockIODiagnosticSlot *slot =
+            &client->io_diagnostics[(start + probe) % SOUNDOCK_IO_DIAGNOSTIC_SLOTS];
+        uint64_t found = atomic_load_explicit(&slot->key, memory_order_relaxed);
+        if (found != key)
+        {
+            if (found != 0u || !atomic_compare_exchange_strong_explicit(
+                    &slot->key, &found, key, memory_order_acq_rel, memory_order_relaxed))
+                continue;
+        }
+        atomic_store_explicit(
+            &slot->main_buffer, (uintptr_t)main_buffer, memory_order_relaxed);
+        atomic_store_explicit(
+            &slot->secondary_buffer, (uintptr_t)secondary_buffer, memory_order_relaxed);
+        atomic_store_explicit(&slot->frame_count, frame_count, memory_order_relaxed);
+        (void)atomic_fetch_add_explicit(&slot->call_count, 1u, memory_order_release);
+        return;
+    }
+    (void)atomic_fetch_add_explicit(
+        &client->dropped_io_diagnostics, 1u, memory_order_relaxed);
 }
 
 void SoundockDriverControlClientDeviceStopped(SoundockDriverControlClient *client, uint32_t id)

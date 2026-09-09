@@ -40,10 +40,6 @@ SoundockSystemTap *SoundockSystemTapCreate(
 );
 void SoundockSystemTapDestroy(SoundockSystemTap *tap);
 
-// Non-RT. The argument is a Core Audio process AudioObjectID, never a PID.
-bool SoundockSystemTapStartExcludingProcess(SoundockSystemTap *, AudioObjectID)
-    API_AVAILABLE(macos(14.2));
-
 // When no physical microphone is selected, the tap is the sole producer for
 // the App→Driver ring. The writer and mixer control are installed only while
 // the tap is stopped, so the callback remains allocation- and lock-free.
@@ -56,6 +52,10 @@ void SoundockSystemTapSetSystemOnlyWriter(
 void SoundockSystemTapStop(SoundockSystemTap *tap);
 SoundockSystemTapState SoundockSystemTapGetState(const SoundockSystemTap *tap);
 OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap);
+bool SoundockSystemTapGetRealtimeSnapshot(
+    const SoundockSystemTap *tap,
+    SoundockRealtimeSnapshot *snapshot
+);
 
 // Main/non-RT owner. Stop the single AUHAL writer before Stop/Configure/Destroy.
 typedef struct SoundockCaptureRoutes SoundockCaptureRoutes;
@@ -67,6 +67,8 @@ bool SoundockCaptureRoutesChanged(SoundockCaptureRoutes *);
 uint32_t SoundockCaptureRoutesProcessCount(SoundockCaptureRoutes *);
 uint32_t SoundockCaptureRoutesGetFailureFlags(const SoundockCaptureRoutes *);
 OSStatus SoundockCaptureRoutesGetLastError(const SoundockCaptureRoutes *);
+// Non-realtime diagnostic drain. Called from the existing one-second UI timer.
+void SoundockCaptureRoutesLogDiagnostics(SoundockCaptureRoutes *);
 // Single AUHAL callback passes normalized stereo mic here. Fixed routes only.
 uint32_t SoundockCaptureRoutesWriteMicrophone(void *, const float *, uint32_t);
 

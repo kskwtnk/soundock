@@ -4164,6 +4164,11 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad device ID");
 	FailWithAction(inStreamObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad stream ID");
 
+	// Capture every HAL delivery shape without logging, allocation, or locking
+	// in the realtime callback. The control queue emits bounded summaries.
+	SoundockDriverControlClientRecordIO(&gDevice_ControlClient, inOperationID,
+		inClientID, ioMainBuffer, ioSecondaryBuffer, inIOBufferFrameSize);
+
 	// HAL may share the native ReadInput buffer between clients, so per-client delivery is
 	// deliberately performed in ProcessInput instead.
 	if(inOperationID == kAudioServerPlugInIOOperationReadInput)

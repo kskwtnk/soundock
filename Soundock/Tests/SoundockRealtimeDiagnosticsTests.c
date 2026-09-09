@@ -60,10 +60,13 @@ int main(void)
     CHECK(SoundockRealtimeObserverGetSnapshot(observer, &snapshot));
     CHECK(snapshot.callback_count == 2u);
     CHECK(snapshot.frame_count == 768u);
+    CHECK(snapshot.written_frame_count == 0u);
     CHECK(snapshot.host_time == 2345u);
     CHECK(fabs(snapshot.sample_time - 304.5) < 0.000001);
     CHECK(snapshot.callback_frames == 512u);
     CHECK(snapshot.timestamp_flags == 1u);
+    CHECK(snapshot.input_rms == 0.0);
+    CHECK(snapshot.input_peak == 0.0);
 
     SoundockRealtimeObserverReset(observer);
     CHECK(SoundockRealtimeObserverGetSnapshot(observer, &snapshot));
@@ -71,6 +74,19 @@ int main(void)
     CHECK(snapshot.frame_count == 0u);
     CHECK(snapshot.host_time == 0u);
     CHECK(snapshot.sample_time == 0.0);
+
+    SoundockRealtimeObserverRecordAudio(
+        observer, 3000u, 10.0, 2u, 3u, 4u, 2.5, 1.0, 2u);
+    SoundockRealtimeObserverRecordAudio(
+        observer, 4000u, 12.0, 1u, 3u, 2u, 0.5, 0.5, 1u);
+    CHECK(SoundockRealtimeObserverGetSnapshot(observer, &snapshot));
+    CHECK(snapshot.callback_count == 2u);
+    CHECK(snapshot.frame_count == 3u);
+    CHECK(snapshot.written_frame_count == 3u);
+    CHECK(fabs(snapshot.input_rms - sqrt(0.5)) < 0.000001);
+    CHECK(fabs(snapshot.input_peak - 1.0) < 0.000001);
+
+    SoundockRealtimeObserverReset(observer);
 
     ObserverStressContext context = { .observer = observer, .failed = false };
     pthread_t writer;

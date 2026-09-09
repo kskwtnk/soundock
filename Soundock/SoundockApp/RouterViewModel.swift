@@ -219,6 +219,7 @@ final class RouterViewModel: ObservableObject {
     }
 
     func refreshRouterStatus() {
+        SoundockCaptureRoutesLogDiagnostics(captureRoutes)
         let currentPermission = selectedInputUID.isEmpty
             ? MicrophonePermissionState.notRequired
             : Self.microphonePermission()
