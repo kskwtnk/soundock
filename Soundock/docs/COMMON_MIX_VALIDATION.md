@@ -49,3 +49,19 @@ FAILの場合は、表示された結果directory、analyzer出力、Soundock画
 6. ChatGPTが自身の返答を再認識せず、会議側も自身の再生音を再送信しないことを確認する
 
 最後の項目は各アプリのecho cancellationに依存します。成立しないアプリは対応済みと扱いません。
+
+## 2026-09-10の実機結果
+
+macOS 26.6.2、Apple Silicon、physical micなし、ヘッドホン使用で2 process fixtureに合格しました。両clientが
+720000 stereo framesを録音し、どちらにも440 Hzと660 Hzが届きました。
+
+| 録音 | 440 Hz | 660 Hz | 判定 |
+|---|---:|---:|---|
+| A | 0.039638 (-28.0 dBFS) | 0.038949 (-28.2 dBFS) | PASS |
+| B | 0.039689 (-28.0 dBFS) | 0.038997 (-28.2 dBFS) | PASS |
+
+結果directoryは`.build/common-mix-results/20260910-175353`です。
+
+MeetとChatGPT Liveでも、physical micと相手側の再生音を双方向に渡せることを確認しました。一方、音声には
+会議用途で許容できない強い歪みがありました。この結果は経路の成立を示しますが、音質、echo cancellation、
+長時間安定性の合格を示しません。

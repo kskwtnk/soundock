@@ -50,3 +50,6 @@ clientごとに異なるmixをclient別ringへ格納し、`ProcessInput` seconda
 - echo cancellationがvirtual inputで機能しないconsumerでは、自己音声の再認識やfeedbackを防げません。
 - 厳密なdigital mix-minusを必須とする場合、consumerごとに別の配送endpointまたはconsumer内部との連携が
   必要であり、今回の単一device・汎用アプリという要件とは両立しません。
+
+2026-09-10に2 process fixtureで両clientへ両toneが届き、MeetとChatGPT Liveでも双方向の音声経路を確認しました。
+ただし実アプリ音声には強い歪みがあり、共通mix方式の音質とecho cancellationは未合格です。

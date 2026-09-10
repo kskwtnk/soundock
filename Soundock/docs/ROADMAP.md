@@ -6,23 +6,49 @@
 利用者への影響が大きい順に記載します。完了した項目は削除し、必要な結果だけを`STATUS.md`または
 `CHANGELOG.md`へ反映します。
 
-## 0. N-process共通mixとecho cancellationの成立確認
+## 0. 音声歪みの原因分離と品質改善
+
+MeetとChatGPT Liveの双方向経路は成立しましたが、会議用途で許容できない強い歪みがあります。gainを先に
+推測調整せず、同じ入力をtap直後、mic mix直後、App→Driver ring、virtual input録音で比較し、最初に壊れる
+段階を特定します。
+
+成果:
+
+- systemのみ、micのみ、system + micを分けた再現fixture
+- 各段階のpeak、clipped sample、無音gap、sample discontinuity、ring fillとunderrun/overrunの記録
+- process tap、physical mic、virtual device間のclock差の測定
+- 特定した原因に限定したgain、buffering、drift補正またはASRC
+
+合格条件:
+
+- どの段階で歪みが発生するかを同じ音源の定量比較で説明できる
+- Meet + ChatGPT Liveで発話が明瞭で、持続的なcrackle、clip、音切れがない
+- callbackのallocation、lock、同期IPC禁止を維持する
+- 音質改善とecho cancellationの効果を混同しない
+
+## 1. N-process共通mixとecho cancellationの成立確認
 
 単一input streamのclient別PCM配送は、legacy IOProcとAUHALを使った6経路の実機probeですべて不成立でした。
 次はactive processごとの包含tapから共通sumを作り、1つのvirtual inputへ
 `physical mic + sum(all active consumer outputs)`を返します。固定されたアプリ名、process数上限、対象・除外UIは
 設けません。各consumer自身の再生成分は、そのconsumerのecho cancellationによる除去を評価します。
 
-成果:
+実装・確認済み:
 
 - 全active consumerを含む1本のtapを使うN-process共通mixer
 - 同一の共通PCMをclient別SPSC ringへfan-outする配送
 - consumer開始・終了、tap失敗、権限変更時の安全なroute再構成
-- ChatGPT Liveと代表的な会議アプリを同時に使う実機fixture
+- 2 process fixtureで両clientへ両toneが届く実HAL試験
+- Meet + ChatGPT Liveへphysical micと相手側再生音を双方向に渡す実機試験
+
+未完了:
+
+- 3 process以上と同一PID複数clientの実HAL試験
+- 対応対象ごとのecho cancellationとfeedback品質判定
 
 合格条件:
 
-- 2 processおよび3 process以上で、全consumerのoutputとphysical micが共通inputへ欠落なく届く
+- 3 process以上でも、全consumerのoutputとphysical micが共通inputへ欠落なく届く
 - ChatGPTと会議アプリが相手のoutputとphysical micを受け取る
 - 各consumerが自分のoutputを再認識せず、持続的なfeedbackを発生させない
 - 対象・除外アプリをSoundock UIで手動指定しない

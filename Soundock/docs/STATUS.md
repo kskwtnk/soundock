@@ -43,15 +43,19 @@ AUHALそれぞれで`ReadInput`、in-place / out-of-place `ProcessInput`を確�
 録音は実質同一でした。したがって、現在のclient別ringと`ProcessInput`配送を製品設計として採用しません。
 
 sourceは、active consumer outputsとphysical micの共通mixを1つのvirtual inputへ流すN-process方式へ変更済みです。
-host testとDebug app/driver buildは合格しています。各consumer自身の再生成分はそのconsumerのecho cancellationに
-委ねるため、実際のChatGPT Liveと会議アプリで検証するまで製品成立とは扱いません。
+host test、Debug app/driver build、2 processの実HAL fixtureに合格しました。fixtureのA/B録音はいずれも720000 framesで、
+440 Hzが約0.0396、660 Hzが約0.0390でした。MeetとChatGPT Liveでもphysical micと相手側の再生音を双方向に
+渡せました。
+
+ただし実アプリの音声には、会議用途で許容できない強い歪みがあります。経路の技術成立は確認できましたが、
+音質とecho cancellationは不合格または未判定であり、製品完成とは扱いません。
 
 ## 未検証・既知制約
 
-- 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback
-- Dev app/driver/helperを使ったN-process共通mixの実音声
+- Meet + ChatGPT Liveで観測した強い音声歪みの発生段階と原因
+- 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback品質
+- 3 process以上、同一PIDの複数client、0/1 processでの共通mix実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応
-- 同一PIDの複数client、0/1/2/3 active processの実HAL挙動
 - physical micを含む実会議の音量、latency、echo、権限取消・再許可
 - 長時間利用時のclock drift、ring underrun/overrun
 - sleep/wake、device抜き差し、app/helper/coreaudiod再起動からの総合復帰
