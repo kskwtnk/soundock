@@ -1,6 +1,7 @@
 // Manual HAL probe for client-specific input delivery. The Debug driver emits
 // a stable two-channel signature derived only from inClientID; no app routing,
 // process tap, helper PCM, or microphone participates in this test.
+#include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -15,8 +16,10 @@
 typedef struct SoundockProbeRecording
 {
     float *samples;
+    float render_scratch[4096u * 2u];
     uint32_t capacity_frames;
     _Atomic(uint32_t) used_frames;
+    AudioUnit unit;
 } SoundockProbeRecording;
 
 static void SoundockProbeCheck(OSStatus status, const char *operation)
@@ -50,25 +53,14 @@ static AudioDeviceID SoundockProbeDevice(void)
     return device;
 }
 
-static OSStatus SoundockProbeCapture(
-    AudioDeviceID device,
-    const AudioTimeStamp *now,
-    const AudioBufferList *input,
-    const AudioTimeStamp *input_time,
-    AudioBufferList *output,
-    const AudioTimeStamp *output_time,
-    void *context)
+static void SoundockProbeStore(
+    SoundockProbeRecording *recording,
+    const AudioBufferList *input)
 {
-    (void)device;
-    (void)now;
-    (void)input_time;
-    (void)output;
-    (void)output_time;
-    SoundockProbeRecording *recording = context;
     if(input == NULL || input->mNumberBuffers != 1u ||
        input->mBuffers[0].mNumberChannels != 2u || input->mBuffers[0].mData == NULL)
     {
-        return noErr;
+        return;
     }
     uint32_t used = atomic_load_explicit(
         &recording->used_frames, memory_order_relaxed);
@@ -84,7 +76,56 @@ static OSStatus SoundockProbeCapture(
         (size_t)frames * 2u * sizeof(float));
     atomic_store_explicit(
         &recording->used_frames, used + frames, memory_order_release);
+}
+
+static OSStatus SoundockProbeLegacyCapture(
+    AudioDeviceID device,
+    const AudioTimeStamp *now,
+    const AudioBufferList *input,
+    const AudioTimeStamp *input_time,
+    AudioBufferList *output,
+    const AudioTimeStamp *output_time,
+    void *context)
+{
+    (void)device;
+    (void)now;
+    (void)input_time;
+    (void)output;
+    (void)output_time;
+    SoundockProbeStore(context, input);
     return noErr;
+}
+
+static OSStatus SoundockProbeAUHALCapture(
+    void *context,
+    AudioUnitRenderActionFlags *flags,
+    const AudioTimeStamp *timestamp,
+    UInt32 bus,
+    UInt32 frames,
+    AudioBufferList *output)
+{
+    (void)bus;
+    (void)output;
+    SoundockProbeRecording *recording = context;
+    if(frames > 4096u || recording->unit == NULL)
+    {
+        return noErr;
+    }
+    AudioBufferList input = {
+        .mNumberBuffers = 1u,
+        .mBuffers = {{
+            .mNumberChannels = 2u,
+            .mDataByteSize = frames * 2u * (UInt32)sizeof(float),
+            .mData = recording->render_scratch
+        }}
+    };
+    const OSStatus status = AudioUnitRender(
+        recording->unit, flags, timestamp, 1u, frames, &input);
+    if(status == noErr)
+    {
+        SoundockProbeStore(recording, &input);
+    }
+    return status;
 }
 
 static int SoundockProbeSetMode(const char *argument)
@@ -142,7 +183,102 @@ static int SoundockProbeSetMode(const char *argument)
     return 0;
 }
 
-static int SoundockProbeRecord(const char *path, const char *seconds_argument)
+static void SoundockProbeRecordLegacy(
+    AudioDeviceID device,
+    SoundockProbeRecording *recording,
+    unsigned seconds)
+{
+    AudioDeviceIOProcID io_proc = NULL;
+    SoundockProbeCheck(
+        AudioDeviceCreateIOProcID(
+            device, SoundockProbeLegacyCapture, recording, &io_proc),
+        "create legacy delivery probe IOProc");
+    SoundockProbeCheck(AudioDeviceStart(device, io_proc), "start legacy delivery probe IOProc");
+    sleep(seconds);
+    SoundockProbeCheck(AudioDeviceStop(device, io_proc), "stop legacy delivery probe IOProc");
+    SoundockProbeCheck(
+        AudioDeviceDestroyIOProcID(device, io_proc),
+        "destroy legacy delivery probe IOProc");
+}
+
+static void SoundockProbeRecordAUHAL(
+    AudioDeviceID device,
+    SoundockProbeRecording *recording,
+    unsigned seconds)
+{
+    AudioComponentDescription description = {
+        kAudioUnitType_Output,
+        kAudioUnitSubType_HALOutput,
+        kAudioUnitManufacturer_Apple,
+        0u,
+        0u
+    };
+    AudioComponent component = AudioComponentFindNext(NULL, &description);
+    if(component == NULL)
+    {
+        fprintf(stderr, "AUHAL component is unavailable\n");
+        exit(1);
+    }
+    SoundockProbeCheck(
+        AudioComponentInstanceNew(component, &recording->unit),
+        "create AUHAL delivery probe unit");
+    UInt32 enabled = 1u;
+    UInt32 disabled = 0u;
+    SoundockProbeCheck(
+        AudioUnitSetProperty(
+            recording->unit, kAudioOutputUnitProperty_EnableIO,
+            kAudioUnitScope_Input, 1u, &enabled, sizeof(enabled)),
+        "enable AUHAL input");
+    SoundockProbeCheck(
+        AudioUnitSetProperty(
+            recording->unit, kAudioOutputUnitProperty_EnableIO,
+            kAudioUnitScope_Output, 0u, &disabled, sizeof(disabled)),
+        "disable AUHAL output");
+    SoundockProbeCheck(
+        AudioUnitSetProperty(
+            recording->unit, kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global, 0u, &device, sizeof(device)),
+        "select Soundock Dev for AUHAL");
+    AudioStreamBasicDescription format = {
+        SOUNDOCK_PROBE_RATE,
+        kAudioFormatLinearPCM,
+        kAudioFormatFlagsNativeFloatPacked,
+        2u * (UInt32)sizeof(float),
+        1u,
+        2u * (UInt32)sizeof(float),
+        2u,
+        8u * (UInt32)sizeof(float),
+        0u
+    };
+    SoundockProbeCheck(
+        AudioUnitSetProperty(
+            recording->unit, kAudioUnitProperty_StreamFormat,
+            kAudioUnitScope_Output, 1u, &format, sizeof(format)),
+        "set AUHAL client format");
+    AURenderCallbackStruct callback = {
+        SoundockProbeAUHALCapture,
+        recording
+    };
+    SoundockProbeCheck(
+        AudioUnitSetProperty(
+            recording->unit, kAudioOutputUnitProperty_SetInputCallback,
+            kAudioUnitScope_Global, 0u, &callback, sizeof(callback)),
+        "set AUHAL input callback");
+    SoundockProbeCheck(AudioUnitInitialize(recording->unit), "initialize AUHAL input");
+    SoundockProbeCheck(AudioOutputUnitStart(recording->unit), "start AUHAL input");
+    sleep(seconds);
+    SoundockProbeCheck(AudioOutputUnitStop(recording->unit), "stop AUHAL input");
+    SoundockProbeCheck(AudioUnitUninitialize(recording->unit), "uninitialize AUHAL input");
+    SoundockProbeCheck(
+        AudioComponentInstanceDispose(recording->unit),
+        "dispose AUHAL input");
+    recording->unit = NULL;
+}
+
+static int SoundockProbeRecord(
+    const char *api,
+    const char *path,
+    const char *seconds_argument)
 {
     char *end = NULL;
     unsigned long seconds = strtoul(seconds_argument, &end, 10);
@@ -162,18 +298,22 @@ static int SoundockProbeRecord(const char *path, const char *seconds_argument)
     atomic_init(&recording.used_frames, 0u);
 
     AudioDeviceID device = SoundockProbeDevice();
-    AudioDeviceIOProcID io_proc = NULL;
-    SoundockProbeCheck(
-        AudioDeviceCreateIOProcID(
-            device, SoundockProbeCapture, &recording, &io_proc),
-        "create delivery probe IOProc");
-    SoundockProbeCheck(AudioDeviceStart(device, io_proc), "start delivery probe IOProc");
-    fprintf(stderr, "PID %d recording client signature for %lu seconds\n", getpid(), seconds);
-    sleep((unsigned)seconds);
-    SoundockProbeCheck(AudioDeviceStop(device, io_proc), "stop delivery probe IOProc");
-    SoundockProbeCheck(
-        AudioDeviceDestroyIOProcID(device, io_proc),
-        "destroy delivery probe IOProc");
+    fprintf(stderr, "PID %d recording %s client signature for %lu seconds\n",
+        getpid(), api, seconds);
+    if(strcmp(api, "legacy") == 0)
+    {
+        SoundockProbeRecordLegacy(device, &recording, (unsigned)seconds);
+    }
+    else if(strcmp(api, "auhal") == 0)
+    {
+        SoundockProbeRecordAUHAL(device, &recording, (unsigned)seconds);
+    }
+    else
+    {
+        fprintf(stderr, "unknown client API: %s\n", api);
+        free(recording.samples);
+        return 1;
+    }
 
     FILE *file = fopen(path, "wb");
     if(file == NULL)
@@ -203,13 +343,13 @@ int main(int argc, char **argv)
     {
         return SoundockProbeSetMode(argv[2]);
     }
-    if(argc == 4 && strcmp(argv[1], "record") == 0)
+    if(argc == 5 && strcmp(argv[1], "record") == 0)
     {
-        return SoundockProbeRecord(argv[2], argv[3]);
+        return SoundockProbeRecord(argv[2], argv[3], argv[4]);
     }
     fprintf(stderr,
         "usage: %s mode off|read-input|process-input-in-place|process-input-out-of-place\n"
-        "       %s record output.f32 seconds\n",
+        "       %s record legacy|auhal output.f32 seconds\n",
         argv[0], argv[0]);
     return 1;
 }

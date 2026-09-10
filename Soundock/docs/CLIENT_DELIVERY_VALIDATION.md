@@ -6,14 +6,17 @@
 特定します。process tap、Soundock appのmix、physical mic、helperからのPCMは使用しません。Debug driverが
 `inClientID`から生成した固有の2 channel信号を直接返すため、失敗箇所をclient配送だけに限定できます。
 
-## 検証する3経路
+## 検証する6経路
 
-1. `ReadInput`のmain bufferへclient固有信号を書く
-2. in-place `ProcessInput`のmain bufferへclient固有信号を書く
-3. out-of-place `ProcessInput`のsecondary bufferへclient固有信号を書く
+2種類のclient APIそれぞれで、3つのdriver I/O経路を確認します。
 
-3は現在の製品routingが採用した経路です。1または2だけが成功した場合は、その経路へclient別ring readを移します。
-すべて失敗した場合に限り、単一device内のclient別PCMがこのHAL構成では成立しないと判断します。
+- legacy `AudioDeviceCreateIOProcID`: tone fixtureと同じ低水準HAL client
+- AUHAL: ChatGPTや会議アプリの一般的なaudio unit入力に近いclient
+
+各APIで`ReadInput` main buffer、in-place `ProcessInput` main buffer、out-of-place `ProcessInput` secondary
+bufferを比較します。最後の経路は現在の製品routingが採用した方式です。legacyがFAILでもAUHALがPASSすれば、
+実アプリ経路を維持できる可能性があります。6経路すべてがFAILした場合に限り、今回のHAL構成では単一device内の
+client別PCMを成立させられないと判断します。
 
 ## 安全性
 
@@ -46,7 +49,13 @@ Macを再起動した後、`Soundock Dev`と`Soundock Dev Virtual Device`を入�
 ```
 
 各経路について、2つの録音のL/R平均値、時間変動、signature間距離を表示します。異なるclient固有値が安定して
-記録された経路だけが`PASS`です。終了行の`Passing modes:`が空なら、単一deviceの3候補すべてが不成立です。
+記録された経路だけが`PASS`です。終了行の`Passing paths:`が空なら、legacy/AUHALの6候補すべてが不成立です。
+
+## 現在の実機結果
+
+2026-09-10、macOS 26.6.2、Apple Siliconでは、legacy clientの3経路がすべてFAILしました。どの経路も
+2録音のsignature間距離が0.0001未満で、時間変動が約0.03以上ありました。これはclient固有値が個別bufferへ
+固定されず、共有結果として観測されたことを示します。AUHAL clientは未確認です。
 
 結果directoryは`.build/client-delivery-probe/results/<timestamp>`です。出力全文とdirectory pathを保存します。
 この検証にSystem Audio Recording、Microphone許可、ヘッドホンは不要です。

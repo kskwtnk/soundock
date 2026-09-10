@@ -39,11 +39,12 @@ Debug/Release分離、上書き導入、公証済みpkgを確認しています�
 
 client registry、route bank、ring独立性、mic/cross mix、revoke競合はhost testで確認済みです。一方、2026-09-10の
 実HAL交差routingでは2 clientの録音が実質同一となり不合格でした。A/Bとも440 Hzが約0.00664、660 Hzが
-約0.04336で、現在のout-of-place `ProcessInput`配送を製品成立とは扱いません。
+約0.04336で、現在のout-of-place `ProcessInput`配送を製品成立とは扱いません。driver固有信号によるlegacy
+IOProc試験も3つのI/O方式すべてが不合格で、AUHAL client経路を次に確認します。
 
 ## 未検証・既知制約
 
-- 単一deviceの`ReadInput`、in-place / out-of-place `ProcessInput`によるclient別固有信号
+- AUHAL clientでの`ReadInput`、in-place / out-of-place `ProcessInput`によるclient別固有信号
 - Dev app/driver/helperを使ったN-process client別交差routingの実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応
 - 同一PIDの複数client、0/1/2/3 active processの実HAL挙動

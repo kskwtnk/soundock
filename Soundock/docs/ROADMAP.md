@@ -15,12 +15,12 @@
 成果:
 
 - 2 clientへ固有信号を返すdriver probe
-- `ReadInput`、in-place `ProcessInput`、out-of-place `ProcessInput`の比較
+- legacy IOProcとAUHALそれぞれでの`ReadInput`、in/out-of-place `ProcessInput`比較
 - client ID、PID、I/O context、録音signatureの対応記録
 
 合格条件:
 
-- 少なくとも1つの公開HAL I/O経路で2 clientの録音signatureが安定して異なる
+- AUHALを含む少なくとも1つの公開HAL I/O経路で2 clientの録音signatureが安定して異なる
 - PASSした経路を製品のclient別ring readに採用する
 - 全経路FAILなら単一deviceでの厳密なclient別PCMを不成立として設計判断をやり直す
 
