@@ -280,11 +280,21 @@ static inline void SoundockRouteViewInit(SoundockRouteView *v)
 }
 static inline bool SoundockRouteEnter(SoundockRouteView *v)
 {
-    uint64_t expected = atomic_load_explicit(&v->gate, memory_order_acquire);
-    if (expected >= SOUNDOCK_GATE_CLOSED - 1)
+    // This is a shared lifetime reference count, not a single-callback lock.
+    // Distinct HAL clients commonly enter at the same host time. A one-shot
+    // compare/exchange spuriously rejected one of those callbacks whenever
+    // both loaded the same count, turning an otherwise valid PCM block into
+    // silence. fetch_add admits every reader in one bounded lock-free step;
+    // Close sets the high bit and waits for all admitted readers to leave.
+    const uint64_t previous = atomic_fetch_add_explicit(
+        &v->gate, UINT64_C(1), memory_order_acq_rel);
+    if((previous & SOUNDOCK_GATE_CLOSED) != 0u ||
+       (previous & ~SOUNDOCK_GATE_CLOSED) == SOUNDOCK_GATE_CLOSED - UINT64_C(1))
+    {
+        atomic_fetch_sub_explicit(&v->gate, UINT64_C(1), memory_order_release);
         return false;
-    return atomic_compare_exchange_strong_explicit(&v->gate, &expected, expected + 1,
-                                                   memory_order_acq_rel, memory_order_acquire);
+    }
+    return true;
 }
 static inline void SoundockRouteLeave(SoundockRouteView *v)
 {

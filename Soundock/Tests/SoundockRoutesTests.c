@@ -183,6 +183,66 @@ static void routing(void)
 }
 static SoundockRouteView concurrent;
 static _Atomic(bool) finish;
+static _Atomic(unsigned) simultaneous_ready;
+static _Atomic(unsigned) simultaneous_attempted;
+static _Atomic(unsigned) simultaneous_succeeded;
+static _Atomic(bool) simultaneous_go;
+#define SIMULTANEOUS_ROUTE_ENTRIES 64u
+static void *independent_entry(void *unused)
+{
+    const uintptr_t index = (uintptr_t)unused;
+    atomic_fetch_add(&simultaneous_ready, 1u);
+    while (!atomic_load(&simultaneous_go))
+        sched_yield();
+    const bool entered = SoundockRouteEnter(&concurrent);
+    float output[2] = {0};
+    bool delivered = false;
+    if (entered)
+    {
+        SoundockRouteBank *bank = concurrent.bank;
+        const SoundockRingResult result = SoundockRingRead(
+            SoundockRouteRing(bank, (unsigned)index),
+            SoundockRouteStride(), bank->snapshot.generation, output, 1u);
+        delivered = result.frames == 1u && output[0] == 0.25f && output[1] == -0.25f;
+    }
+    if (delivered)
+        atomic_fetch_add(&simultaneous_succeeded, 1u);
+    atomic_fetch_add(&simultaneous_attempted, 1u);
+    while (atomic_load(&simultaneous_attempted) != SIMULTANEOUS_ROUTE_ENTRIES)
+        sched_yield();
+    if (entered)
+        SoundockRouteLeave(&concurrent);
+    return NULL;
+}
+static void concurrent_entries(void)
+{
+    SoundockRouteViewInit(&concurrent);
+    SoundockConsumerSnapshot snapshot = {
+        .revision = 1u, .generation = 1u, .count = SIMULTANEOUS_ROUTE_ENTRIES};
+    for (unsigned i = 0; i < SIMULTANEOUS_ROUTE_ENTRIES; i++)
+        snapshot.clients[i] = (SoundockConsumer){1000u + i, 2000 + (int32_t)i, 1u + i};
+    concurrent.bank = make_bank(snapshot);
+    concurrent.size = SoundockRouteBankSize(snapshot.count);
+    atomic_store(&concurrent.gate, 0);
+    const float input[2] = {0.25f, -0.25f};
+    assert(SoundockRouteWriteAll(&concurrent, 1u, input, 1u) == 1u);
+    pthread_t threads[SIMULTANEOUS_ROUTE_ENTRIES];
+    for (unsigned i = 0; i < SIMULTANEOUS_ROUTE_ENTRIES; i++)
+        assert(!pthread_create(&threads[i], NULL, independent_entry, (void *)(uintptr_t)i));
+    while (atomic_load(&simultaneous_ready) != SIMULTANEOUS_ROUTE_ENTRIES)
+        sched_yield();
+    atomic_store(&simultaneous_go, true);
+    for (unsigned i = 0; i < SIMULTANEOUS_ROUTE_ENTRIES; i++)
+        assert(!pthread_join(threads[i], NULL));
+    const unsigned succeeded = atomic_load(&simultaneous_succeeded);
+    printf("simultaneous independent final PCM reads: %u/%u succeeded\n",
+           succeeded, SIMULTANEOUS_ROUTE_ENTRIES);
+    fflush(stdout);
+    assert(succeeded == SIMULTANEOUS_ROUTE_ENTRIES);
+    SoundockRouteClose(&concurrent);
+    free(concurrent.bank);
+    concurrent.bank = NULL;
+}
 static void *reader(void *unused)
 {
     (void)unused;
@@ -219,6 +279,7 @@ int main(void)
 {
     registry();
     routing();
+    concurrent_entries();
     race();
     puts("Client registry, common fan-out, independent rings, generation and revoke race tests "
          "passed");
