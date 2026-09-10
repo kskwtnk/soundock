@@ -330,25 +330,33 @@ static inline uint32_t SoundockRouteRead(SoundockRouteView *v, uint32_t id, floa
     SoundockRouteLeave(v);
     return frames;
 }
-static inline uint32_t SoundockRouteWriteProcess(SoundockRouteView *v, uint64_t gen, int32_t pid,
-                                                 const float *in, uint32_t n)
+// Publishes one common PCM block to every active HAL client ring. There is one
+// realtime producer for this operation: either the process tap (system-only)
+// or the physical-microphone callback (system + microphone).
+static inline uint32_t SoundockRouteWriteAll(SoundockRouteView *v, uint64_t gen,
+                                             const float *in, uint32_t n)
 {
     if (!in || !SoundockRouteEnter(v))
         return 0;
-    uint32_t frames = 0;
+    uint32_t frames = n;
+    bool wrote = false;
     SoundockRouteBank *b = v->bank;
     if (b && b->snapshot.generation == gen && atomic_load_explicit(&b->valid, memory_order_acquire))
         for (unsigned i = 0; i < b->snapshot.count; i++)
-            if (b->snapshot.clients[i].pid == pid)
+        {
+            if (atomic_exchange_explicit(&v->writers[i], true, memory_order_acquire))
             {
-                if (atomic_exchange_explicit(&v->writers[i], true, memory_order_acquire))
-                    continue;
-                frames =
-                    SoundockRingWrite(SoundockRouteRing(b, i), SoundockRouteStride(), gen, in, n)
-                        .frames;
-                atomic_store_explicit(&v->writers[i], false, memory_order_release);
+                frames = 0;
+                continue;
             }
+            const uint32_t current = SoundockRingWrite(
+                SoundockRouteRing(b, i), SoundockRouteStride(), gen, in, n).frames;
+            atomic_store_explicit(&v->writers[i], false, memory_order_release);
+            wrote = true;
+            if (current < frames)
+                frames = current;
+        }
     SoundockRouteLeave(v);
-    return frames;
+    return wrote ? frames : 0;
 }
 #endif

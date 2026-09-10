@@ -11,6 +11,7 @@
 
 static unsigned descriptions;
 static AudioObjectID included_processes[64];
+static unsigned included_process_count;
 static bool fail_resolution;
 
 static OSStatus FakeProperty(
@@ -66,12 +67,15 @@ static OSStatus FakeProperty(
 
 static OSStatus FakeTap(CATapDescription *description, AudioObjectID *identifier)
 {
-    assert(description.processes.count == 1u);
+    assert(description.processes.count > 0u);
+    assert(description.processes.count <= 64u);
     assert(description.isPrivate);
     assert(!description.isExclusive);
     assert(description.isMixdown);
     assert(!description.isMono);
-    included_processes[descriptions] = description.processes[0].unsignedIntValue;
+    included_process_count = (unsigned)description.processes.count;
+    for(unsigned index = 0u; index < included_process_count; ++index)
+        included_processes[index] = description.processes[index].unsignedIntValue;
     *identifier = ++descriptions + 2000u;
     return noErr;
 }
@@ -141,13 +145,11 @@ static void InstallSnapshot(
     atomic_store(&client->routes.gate, 0u);
 }
 
-static void SimulateStem(SoundockCaptureRoute *route)
+static void SimulateCommonSystem(SoundockCaptureRoutes *routes)
 {
     float source[8] = { 0 };
-    const unsigned frame = (unsigned)(route->pid - 10);
-    assert(frame < 2u);
-    source[2u * frame] = 0.2f;
-    source[2u * frame + 1u] = 0.2f;
+    source[0] = 0.2f;
+    source[1] = 0.2f;
     AudioBufferList data = {
         .mNumberBuffers = 1u,
         .mBuffers = {{
@@ -157,30 +159,22 @@ static void SimulateStem(SoundockCaptureRoute *route)
         }}
     };
     assert(SoundockSystemTapIOProc(
-        0u, NULL, &data, NULL, NULL, NULL, route->tap) == noErr);
+        0u, NULL, &data, NULL, NULL, NULL, routes->common.tap) == noErr);
 }
 
-static void AssertCrossMix(
+static void AssertCommonMix(
     SoundockAppRingClient *client,
+    const uint32_t *client_ids,
+    unsigned client_count,
     bool microphone)
 {
-    const uint32_t client_ids[] = { 100u, 101u, 102u };
-    const int32_t client_pids[] = { 10, 11, 10 };
-    for(unsigned index = 0u; index < 3u; ++index)
+    for(unsigned index = 0u; index < client_count; ++index)
     {
         float output[8] = { 0 };
         assert(SoundockRouteRead(
             &client->routes, client_ids[index], output, 4u) == 4u);
-        if(client_pids[index] == 10)
-        {
-            assert(output[0] == 0.0f);
-            assert(output[2] == 0.1f);
-        }
-        else
-        {
-            assert(output[0] == 0.1f);
-            assert(output[2] == 0.0f);
-        }
+        assert(output[0] == 0.1f);
+        assert(output[2] == 0.0f);
         assert(output[4] == 0.0f);
         assert(output[6] == (microphone ? 0.1f : 0.0f));
     }
@@ -203,6 +197,7 @@ int main(void)
             }
         };
         InstallSnapshot(client, pair);
+        const uint32_t pair_client_ids[] = { 100u, 101u, 102u };
         SoundockCaptureRoutes *routes = SoundockCaptureRoutesCreate(client);
         assert(routes != NULL);
 
@@ -211,19 +206,17 @@ int main(void)
             const unsigned before = descriptions;
             assert(SoundockCaptureRoutesConfigure(routes, microphone != 0u));
             assert(routes->count == 2u);
-            assert(descriptions == before + 2u);
-            assert(included_processes[before] == 1010u);
-            assert(included_processes[before + 1u] == 1011u);
-            assert(routes->routes[0].peer_pid == 11);
-            assert(routes->routes[1].peer_pid == 10);
-            SimulateStem(&routes->routes[0]);
-            SimulateStem(&routes->routes[1]);
+            assert(descriptions == before + 1u);
+            assert(included_process_count == 2u);
+            assert(included_processes[0] == 1010u);
+            assert(included_processes[1] == 1011u);
+            SimulateCommonSystem(routes);
             if(microphone != 0u)
             {
                 float mic[8] = { 0, 0, 0, 0, 0, 0, 0.2f, 0.2f };
                 assert(SoundockCaptureRoutesWriteMicrophone(routes, mic, 4u) == 4u);
             }
-            AssertCrossMix(client, microphone != 0u);
+            AssertCommonMix(client, pair_client_ids, 3u, microphone != 0u);
         }
 
         fail_resolution = true;
@@ -233,7 +226,7 @@ int main(void)
         assert(descriptions == before_failed_resolution);
         float mic[8] = { 0.5f };
         float output[8] = { 0 };
-        assert(SoundockCaptureRoutesWriteMicrophone(routes, mic, 4u) == 4u);
+        assert(SoundockCaptureRoutesWriteMicrophone(routes, mic, 4u) == 0u);
         assert(SoundockRouteRead(&client->routes, 100u, output, 4u) == 0u);
         fail_resolution = false;
 
@@ -246,14 +239,18 @@ int main(void)
         InstallSnapshot(client, single);
         const unsigned before_single = descriptions;
         assert(SoundockCaptureRoutesConfigure(routes, false));
-        assert(routes->count == 1u && routes->routes[0].running);
-        assert(descriptions == before_single);
-        assert(SoundockRouteRead(&client->routes, 200u, output, 4u) == 0u);
+        assert(routes->count == 1u && routes->common.running);
+        assert(descriptions == before_single + 1u);
+        assert(included_process_count == 1u && included_processes[0] == 1010u);
+        SimulateCommonSystem(routes);
+        const uint32_t single_client_id[] = { 200u };
+        AssertCommonMix(client, single_client_id, 1u, false);
         assert(SoundockCaptureRoutesConfigure(routes, true));
+        SimulateCommonSystem(routes);
         float single_mic[8] = { 0.2f, 0.2f, 0, 0, 0, 0, 0, 0 };
         assert(SoundockCaptureRoutesWriteMicrophone(routes, single_mic, 4u) == 4u);
         assert(SoundockRouteRead(&client->routes, 200u, output, 4u) == 4u);
-        assert(output[0] == 0.1f && output[2] == 0.0f);
+        assert(output[0] == 0.2f && output[2] == 0.0f);
 
         SoundockConsumerSnapshot too_many = {
             .revision = 3u,
@@ -266,18 +263,24 @@ int main(void)
             }
         };
         InstallSnapshot(client, too_many);
-        const unsigned before_limit = descriptions;
-        assert(!SoundockCaptureRoutesConfigure(routes, true));
+        const unsigned before_three = descriptions;
+        assert(SoundockCaptureRoutesConfigure(routes, true));
         assert(routes->count == 3u);
-        assert((SoundockCaptureRoutesGetFailureFlags(routes) &
-                SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS_LIMIT) != 0u);
-        assert(descriptions == before_limit);
-        assert(SoundockCaptureRoutesWriteMicrophone(routes, mic, 4u) == 4u);
-        assert(SoundockRouteRead(&client->routes, 300u, output, 4u) == 0u);
+        assert(SoundockCaptureRoutesGetFailureFlags(routes) == 0u);
+        assert(descriptions == before_three + 1u);
+        assert(included_process_count == 3u);
+        assert(included_processes[0] == 1010u);
+        assert(included_processes[1] == 1011u);
+        assert(included_processes[2] == 1012u);
+        SimulateCommonSystem(routes);
+        float three_mic[8] = { 0, 0, 0, 0, 0, 0, 0.2f, 0.2f };
+        assert(SoundockCaptureRoutesWriteMicrophone(routes, three_mic, 4u) == 4u);
+        const uint32_t three_client_ids[] = { 300u, 301u, 302u };
+        AssertCommonMix(client, three_client_ids, 3u, true);
 
         SoundockCaptureRoutesDestroy(routes);
         SoundockAppRingClientDestroy(client);
-        puts("Production inclusive CATapDescription, two-process cross mix, mic fan-out, "
-             "single-process mic and process-limit silence passed");
+        puts("Production inclusive CATapDescription, N-process common mix, mic fan-out, "
+             "single-process self mix and unresolved-process silence passed");
     }
 }

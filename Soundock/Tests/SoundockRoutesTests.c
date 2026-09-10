@@ -131,41 +131,35 @@ static void routing(void)
     v.bank = bank;
     v.size = SoundockRouteBankSize(s.count);
     atomic_store(&v.gate, 0);
-    // Disjoint deterministic blocks verify PID-targeted delivery and independent
-    // client rings. Inclusive tap cross-routing is tested in CaptureRoutesTests.
+    // Every independent client ring receives the same common block.
     for (unsigned mic = 0; mic < 2; mic++)
     {
-        for (unsigned excluded = 0; excluded < 3; excluded++)
-        {
-            float system[10] = {0}, microphone[10] = {0}, mixed[10];
-            for (unsigned j = 0; j < 4; j++)
-                if (j != excluded)
-                    system[2 * j] = system[2 * j + 1] = 0.2f;
-            microphone[8] = microphone[9] = 0.2f;
-            SoundockMixerConfiguration config = {0.5f, 0.5f, true, mic != 0};
-            SoundockMixerProcess(&config, system, 5, microphone, 5, mixed, 5);
-            assert(SoundockRouteWriteProcess(&v, 8, 10 + (int32_t)excluded * 10, mixed, 5) == 5);
-        }
+        float system[10] = {0}, microphone[10] = {0}, mixed[10];
+        for (unsigned j = 0; j < 3; j++)
+            system[2 * j] = system[2 * j + 1] = 0.2f;
+        microphone[8] = microphone[9] = 0.2f;
+        SoundockMixerConfiguration config = {0.5f, 0.5f, true, mic != 0};
+        SoundockMixerProcess(&config, system, 5, microphone, 5, mixed, 5);
+        assert(SoundockRouteWriteAll(&v, 8, mixed, 5) == 5);
         for (unsigned i = 0; i < 4; i++)
         {
             float out[14];
             memset(out, 0x7f, sizeof(out));
             assert(SoundockRouteRead(&v, 100 + i, out, 7) == 5);
-            unsigned self = i == 3 ? 0 : i;
             for (unsigned j = 0; j < 3; j++)
-                assert(out[2 * j] == (j == self ? 0 : 0.1f));
-            assert(out[6] == 0.1f && out[8] == (mic ? 0.1f : 0));
+                assert(out[2 * j] == 0.1f);
+            assert(out[6] == 0.0f && out[8] == (mic ? 0.1f : 0));
             assert(out[10] == 0 && out[13] == 0);
         }
     }
     float tone[2] = {0.25f, 0.5f}, out[2];
-    assert(SoundockRouteWriteProcess(&v, 8, 10, tone, 1) == 1);
+    assert(SoundockRouteWriteAll(&v, 8, tone, 1) == 1);
     assert(SoundockRouteRead(&v, 100, out, 1) == 1);
     assert(SoundockRingFillFrames(SoundockRouteRing(bank, 3)) == 1); // independent index
     assert(SoundockRouteRead(&v, 103, out, 1) == 1);
-    assert(SoundockRouteWriteProcess(&v, 7, 10, tone, 1) == 0);
+    assert(SoundockRouteWriteAll(&v, 7, tone, 1) == 0);
     assert(SoundockRouteRead(&v, 999, out, 1) == 0 && out[0] == 0);
-    assert(SoundockRouteWriteProcess(&v, 8, 10, tone, 1) == 1);
+    assert(SoundockRouteWriteAll(&v, 8, tone, 1) == 1);
     atomic_store(&bank->valid, 0);
     assert(SoundockRouteRead(&v, 100, out, 1) == 0 && out[0] == 0);
     SoundockRouteClose(&v);
@@ -175,10 +169,9 @@ static void routing(void)
     atomic_store(&v.gate, 0);
     assert(SoundockRouteRead(&v, 100, out, 1) == 0 && out[0] == 0);
     float *full=calloc(SOUNDOCK_ROUTE_FRAMES*2,sizeof(float));assert(full);
-    assert(SoundockRouteWriteProcess(&v,9,10,full,SOUNDOCK_ROUTE_FRAMES)==SOUNDOCK_ROUTE_FRAMES);
-    assert(SoundockRouteWriteProcess(&v,9,10,tone,1)==0); // drop newest independently
-    assert(SoundockRouteWriteProcess(&v,9,20,tone,1)==1);
-    assert(SoundockRouteRead(&v,101,out,1)==1&&out[0]==tone[0]);free(full);
+    assert(SoundockRouteWriteAll(&v,9,full,SOUNDOCK_ROUTE_FRAMES)==SOUNDOCK_ROUTE_FRAMES);
+    assert(SoundockRouteWriteAll(&v,9,tone,1)==0); // all full: drop newest independently
+    assert(SoundockRouteRead(&v,101,out,1)==1&&out[0]==0);free(full);
     assert(!SoundockRouteBankValidate(v.bank,v.size,8));
     v.bank->abi=2;assert(!SoundockRouteBankValidate(v.bank,v.size,9));v.bank->abi=3;
     SoundockRouteClose(&v);
@@ -227,6 +220,6 @@ int main(void)
     registry();
     routing();
     race();
-    puts("Client registry, PID-targeted delivery, independent rings, generation and revoke race tests "
+    puts("Client registry, common fan-out, independent rings, generation and revoke race tests "
          "passed");
 }

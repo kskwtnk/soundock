@@ -33,8 +33,6 @@ typedef uint32_t (*SoundockSystemTapFrameWriter)(
 #define SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP (1u << 1)
 #define SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION (1u << 2)
 #define SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING (1u << 3)
-#define SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS_LIMIT (1u << 4)
-#define SOUNDOCK_CAPTURE_ROUTE_PROCESS_LIMIT 2u
 
 SoundockSystemTap *SoundockSystemTapCreate(
     SoundockTapRing *ring,
@@ -42,9 +40,10 @@ SoundockSystemTap *SoundockSystemTapCreate(
 );
 void SoundockSystemTapDestroy(SoundockSystemTap *tap);
 
-// Non-RT. Captures only the specified Core Audio process AudioObjectID.
-// The argument is never a PID.
-bool SoundockSystemTapStartIncludingProcess(SoundockSystemTap *, AudioObjectID)
+// Non-RT. Captures a stereo mix of only the specified Core Audio process
+// AudioObjectIDs. The arguments are never PIDs.
+bool SoundockSystemTapStartIncludingProcesses(
+    SoundockSystemTap *, const AudioObjectID *, uint32_t)
     API_AVAILABLE(macos(14.2));
 
 // When no physical microphone is selected, the tap is the sole producer for
@@ -70,7 +69,7 @@ bool SoundockCaptureRoutesChanged(SoundockCaptureRoutes *);
 uint32_t SoundockCaptureRoutesProcessCount(SoundockCaptureRoutes *);
 uint32_t SoundockCaptureRoutesGetFailureFlags(const SoundockCaptureRoutes *);
 OSStatus SoundockCaptureRoutesGetLastError(const SoundockCaptureRoutes *);
-// Single AUHAL callback passes normalized stereo mic here. Fixed routes only.
+// Single AUHAL callback passes normalized stereo mic here.
 uint32_t SoundockCaptureRoutesWriteMicrophone(void *, const float *, uint32_t);
 
 #ifdef __cplusplus

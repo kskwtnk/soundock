@@ -50,14 +50,14 @@ int main(void) {
     assert(SoundockAppRingClientStart(app));wait_state(app,kSoundockAppRingClientConnected);
     SoundockConsumerSnapshot snapshot;assert(SoundockAppRingClientCopyConsumers(app,&snapshot)&&snapshot.count==2);
     float tone[2]={0.25f,0.5f},out[2];
-    assert(SoundockAppRingClientWriteProcess(app,snapshot.generation,200,tone,1)==1);
+    assert(SoundockAppRingClientWriteAll(app,snapshot.generation,tone,1)==1);
     assert(SoundockRouteRead(&app->routes,100,out,1)==1&&out[0]==tone[0]);
     assert(SoundockRouteRead(&app->routes,101,out,1)==1&&out[0]==tone[0]);
     uint64_t old=snapshot.generation;
-    SoundockAppRingClientStop(app);assert(SoundockAppRingClientWriteProcess(app,old,200,tone,1)==0);
+    SoundockAppRingClientStop(app);assert(SoundockAppRingClientWriteAll(app,old,tone,1)==0);
     assert(SoundockAppRingClientStart(app));wait_state(app,kSoundockAppRingClientConnected);
     assert(SoundockAppRingClientCopyConsumers(app,&snapshot)&&snapshot.generation!=old);
-    assert(SoundockAppRingClientWriteProcess(app,old,200,tone,1)==0);
+    assert(SoundockAppRingClientWriteAll(app,old,tone,1)==0);
     assert(SoundockRouteRead(&app->routes,100,out,1)==0&&out[0]==0);
     SoundockAppRingClientDestroy(app);xpc_connection_cancel(listener);xpc_release(listener);xpc_release(endpoint);
     puts("App initial failure, reconnect, real XPC mapping, fan-out, stale writer and cancellation drain passed");return 0;

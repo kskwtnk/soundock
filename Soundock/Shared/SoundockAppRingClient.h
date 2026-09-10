@@ -30,7 +30,7 @@ typedef struct SoundockAppRingStats {
 
 // Non-RT coherent metadata copy; false while disconnected or revoked.
 bool SoundockAppRingClientCopyConsumers(SoundockAppRingClient *, SoundockConsumerSnapshot *);
-uint32_t SoundockAppRingClientWriteProcess(SoundockAppRingClient *, uint64_t, int32_t, const float *, uint32_t);
+uint32_t SoundockAppRingClientWriteAll(SoundockAppRingClient *, uint64_t, const float *, uint32_t);
 
 SoundockAppRingClient *SoundockAppRingClientCreate(void);
 bool SoundockAppRingClientStart(SoundockAppRingClient *client);

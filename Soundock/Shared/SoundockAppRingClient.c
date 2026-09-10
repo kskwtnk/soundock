@@ -207,10 +207,10 @@ bool SoundockAppRingClientCopyConsumers(SoundockAppRingClient *c, SoundockConsum
     });
     return ok;
 }
-uint32_t SoundockAppRingClientWriteProcess(SoundockAppRingClient *c, uint64_t gen, int32_t pid,
-                                           const float *in, uint32_t n)
+uint32_t SoundockAppRingClientWriteAll(SoundockAppRingClient *c, uint64_t gen,
+                                       const float *in, uint32_t n)
 {
-    return c ? SoundockRouteWriteProcess(&c->routes, gen, pid, in, n) : 0;
+    return c ? SoundockRouteWriteAll(&c->routes, gen, in, n) : 0;
 }
 SoundockAppRingClientState SoundockAppRingClientGetState(const SoundockAppRingClient *c)
 {

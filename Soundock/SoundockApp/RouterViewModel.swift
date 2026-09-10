@@ -298,7 +298,8 @@ final class RouterViewModel: ObservableObject {
                       let deviceID = try service.prepareMVPInput(device) else {
                     throw AudioInputRouterError.unsupportedFormat("48 kHz入力が必要です。")
                 }
-                // AUHAL emits only normalized microphone PCM. C mixes/fans out to fixed routes.
+                // AUHAL emits normalized microphone PCM. C adds the common
+                // active-consumer mix and fans identical PCM out to all clients.
                 updateMixerSources(systemEnabled: false, microphoneEnabled: true)
                 try inputRouter.start(deviceUID: selectedInputUID,
                     writer: SoundockCaptureRoutesWriteMicrophone,
@@ -346,13 +347,10 @@ final class RouterViewModel: ObservableObject {
             return "システム音声tapを開始できません（OSStatus \(systemAudioCaptureLastError)）。システム設定のシステムオーディオ録音許可も確認してください。"
         }
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION != 0 {
-            return "システム音声用のrouteを作成できません。対象アプリを減らして再試行してください。"
+            return "システム音声用のrouteを作成できません。Soundock Devを再起動してください。"
         }
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING != 0 {
             return "音声routeの共有メモリを準備できません。Soundock Devを再起動してください。"
-        }
-        if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS_LIMIT != 0 {
-            return "Soundock入力を使っているアプリが3つ以上あります。会議アプリとChatGPT以外の入力利用を停止してください。"
         }
         return nil
     }

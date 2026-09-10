@@ -4195,8 +4195,8 @@ static void SoundockDriver_FillClientDeliveryProbe(
 
 static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID, UInt32 inOperationID, Boolean* outWillDo, Boolean* outWillDoInPlace)
 {
-	//	ReadInput clears the native buffer. ProcessInput performs the client-specific ring read
-	//	into the secondary (out-of-place) canonical buffer for that client.
+	//	ReadInput clears the native buffer. ProcessInput reads the client's copy
+	//	of the common mix into its secondary canonical buffer.
 	
 	#pragma unused(inClientID)
 	
@@ -4275,8 +4275,8 @@ Done:
 
 static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, AudioObjectID inStreamObjectID, UInt32 inClientID, UInt32 inOperationID, UInt32 inIOBufferFrameSize, const AudioServerPlugInIOCycleInfo* inIOCycleInfo, void* ioMainBuffer, void* ioSecondaryBuffer)
 {
-	//	ReadInput establishes a silent native buffer. ProcessInput then reads the client-specific
-	//	mixed ring into the out-of-place canonical buffer.
+	//	ReadInput establishes a silent native buffer. ProcessInput then reads the
+	//	client's identical copy of the common mix into the canonical buffer.
 	
 	#pragma unused(inIOCycleInfo)
 	
@@ -4288,13 +4288,12 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad device ID");
 	FailWithAction(inStreamObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad stream ID");
 
-	// HAL may share the native ReadInput buffer between clients, so per-client delivery is
-	// deliberately performed in ProcessInput instead.
+	// HAL may share the native ReadInput buffer between clients. ProcessInput is
+	// retained for active-client observation and isolated SPSC consumption; all
+	// client rings contain the same common PCM.
 	#if DEBUG
 	const UInt32 probeMode = atomic_load_explicit(
 		&gDevice_ClientDeliveryProbeMode, memory_order_acquire);
-	#else
-	const UInt32 probeMode = kSoundockClientDeliveryProbeOff;
 	#endif
 	if(inOperationID == kAudioServerPlugInIOOperationReadInput)
 	{
@@ -4327,8 +4326,7 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 		SoundockDriverControlClientObserveProcessInput(&gDevice_ControlClient, inClientID);
 		// ProcessInput is advertised out-of-place above. Never write the main
 		// buffer here: CoreAudio can share it across input clients. If a broken
-		// host omits the required secondary buffer, fail closed with silence in
-		// the main buffer instead of reintroducing cross-client audio.
+		// host omits the required secondary buffer, fail closed with silence.
 		if(ioSecondaryBuffer != NULL)
 		{
 			(void)SoundockRouteRead(&gDevice_ControlClient.routes, inClientID,
