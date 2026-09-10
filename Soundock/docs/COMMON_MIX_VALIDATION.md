@@ -62,6 +62,7 @@ macOS 26.6.2、Apple Silicon、physical micなし、ヘッドホン使用で2 pr
 
 結果directoryは`.build/common-mix-results/20260910-175353`です。
 
-MeetとChatGPT Liveでも、physical micと相手側の再生音を双方向に渡せることを確認しました。一方、音声には
-会議用途で許容できない強い歪みがありました。この結果は経路の成立を示しますが、音質、echo cancellation、
-長時間安定性の合格を示しません。
+MeetとChatGPT Liveでも、physical micと相手側の再生音を双方向に渡せることを確認しました。Meet単独では
+physical micとbrowser再生音の品質に明白な問題はありませんでした。一方、ChatGPTを起動した時点、または
+GPT-Liveが発話を開始した時点から、音声が強く歪みました。どちらが正確な開始条件かは未判定です。この結果は
+経路の成立を示しますが、音質、echo cancellation、長時間安定性の合格を示しません。

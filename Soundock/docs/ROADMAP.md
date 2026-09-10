@@ -10,7 +10,8 @@
 
 MeetとChatGPT Liveの双方向経路は成立しましたが、会議用途で許容できない強い歪みがあります。gainを先に
 推測調整せず、同じ入力をtap直後、mic mix直後、App→Driver ring、virtual input録音で比較し、最初に壊れる
-段階を特定します。
+段階を特定します。Meet単独ではphysical micとbrowser再生音が正常で、ChatGPT起動またはGPT-Live発話開始付近から
+劣化したという実機結果を、再現条件の基準にします。
 
 成果:
 
@@ -18,6 +19,14 @@ MeetとChatGPT Liveの双方向経路は成立しましたが、会議用途で�
 - 各段階のpeak、clipped sample、無音gap、sample discontinuity、ring fillとunderrun/overrunの記録
 - process tap、physical mic、virtual device間のclock差の測定
 - 特定した原因に限定したgain、buffering、drift補正またはASRC
+
+最初の検証順序:
+
+1. Meetだけを起動し、physical micとbrowser再生音が正常な基準録音を取る
+2. ChatGPTを起動するがLiveを開始せず、route/client変更時点の録音とring統計を取る
+3. GPT-Liveを開始して待機させ、input開始時点の録音とring統計を取る
+4. GPT-Liveに発話させ、output開始の前後を同じ録音内で比較する
+5. 最初に劣化した段階で、tap直後、mic mix直後、App→Driver ring、virtual inputを比較する
 
 合格条件:
 

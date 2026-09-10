@@ -47,12 +47,14 @@ host test、Debug app/driver build、2 processの実HAL fixtureに合格しま�
 440 Hzが約0.0396、660 Hzが約0.0390でした。MeetとChatGPT Liveでもphysical micと相手側の再生音を双方向に
 渡せました。
 
-ただし実アプリの音声には、会議用途で許容できない強い歪みがあります。経路の技術成立は確認できましたが、
-音質とecho cancellationは不合格または未判定であり、製品完成とは扱いません。
+Meet単独ではphysical micとbrowser再生音の品質に明白な問題はありませんでした。ChatGPTを起動した時点、または
+GPT-Liveが発話を開始した時点から、会議用途で許容できない強い歪みが発生しました。劣化開始の正確な境界は
+未判定です。経路の技術成立は確認できましたが、音質とecho cancellationは不合格または未判定であり、
+製品完成とは扱いません。
 
 ## 未検証・既知制約
 
-- Meet + ChatGPT Liveで観測した強い音声歪みの発生段階と原因
+- ChatGPT起動またはGPT-Live発話開始付近で発生する強い音声歪みの正確な開始条件と原因
 - 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback品質
 - 3 process以上、同一PIDの複数client、0/1 processでの共通mix実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応
