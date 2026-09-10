@@ -51,11 +51,25 @@ Macを再起動した後、`Soundock Dev`と`Soundock Dev Virtual Device`を入�
 各経路について、2つの録音のL/R平均値、時間変動、signature間距離を表示します。異なるclient固有値が安定して
 記録された経路だけが`PASS`です。終了行の`Passing paths:`が空なら、legacy/AUHALの6候補すべてが不成立です。
 
-## 現在の実機結果
+## 実機結果
 
-2026-09-10、macOS 26.6.2、Apple Siliconでは、legacy clientの3経路がすべてFAILしました。どの経路も
-2録音のsignature間距離が0.0001未満で、時間変動が約0.03以上ありました。これはclient固有値が個別bufferへ
-固定されず、共有結果として観測されたことを示します。AUHAL clientは未確認です。
+2026-09-10、macOS 26.6.2、Apple Siliconで6経路すべてがFAILしました。
 
-結果directoryは`.build/client-delivery-probe/results/<timestamp>`です。出力全文とdirectory pathを保存します。
-この検証にSystem Audio Recording、Microphone許可、ヘッドホンは不要です。
+| client API | driver I/O経路 | A deviation | B deviation | A/B separation |
+|---|---|---:|---:|---:|
+| legacy | `ReadInput` | 0.037285 | 0.037335 | 0.000084 |
+| legacy | in-place `ProcessInput` | 0.032051 | 0.032081 | 0.000081 |
+| legacy | out-of-place `ProcessInput` | 0.039117 | 0.039109 | 0.000087 |
+| AUHAL | `ReadInput` | 0.016123 | 0.016151 | 0.000013 |
+| AUHAL | in-place `ProcessInput` | 0.021146 | 0.021111 | 0.000027 |
+| AUHAL | out-of-place `ProcessInput` | 0.046343 | 0.046349 | 0.000434 |
+
+合格には各録音のdeviationが0.001未満、A/B separationが0.001超である必要があります。全経路でA/B差より
+録音内の変動が大幅に大きく、2 clientは安定した別signatureではなく、実質同じ時間変化するPCMを受けました。
+この結果により、同じ48 kHz stereo形式を使う複数clientへ、1つのAudioServerPlugIn input streamから
+`inClientID`ごとに異なるPCMを返す設計は不成立と判断します。
+
+確認結果は`.build/client-delivery-probe/results/20260910-154704`に保存しました。
+
+今後の再検証結果は`.build/client-delivery-probe/results/<timestamp>`へ出力されます。この検証に
+System Audio Recording、Microphone許可、ヘッドホンは不要です。

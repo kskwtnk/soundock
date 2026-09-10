@@ -6,36 +6,27 @@
 利用者への影響が大きい順に記載します。完了した項目は削除し、必要な結果だけを`STATUS.md`または
 `CHANGELOG.md`へ反映します。
 
-## 0. 単一deviceのclient別配送経路確定
+## 0. N-process共通mixとecho cancellationの成立確認
 
-同じSoundock virtual inputを使うprocessへ、それぞれ異なるPCMを返せるHAL I/O段階を実機で確定します。
-2026-09-10の交差routing試験では2つの録音が実質同一となり、現在のout-of-place `ProcessInput`方式は
-不合格でした。tapやmixを外したDebug driver固有信号で原因を配送段階だけに限定します。
+単一input streamのclient別PCM配送は、legacy IOProcとAUHALを使った6経路の実機probeですべて不成立でした。
+次はactive processごとの包含tapから共通sumを作り、1つのvirtual inputへ
+`physical mic + sum(all active consumer outputs)`を返します。固定されたアプリ名、process数上限、対象・除外UIは
+設けません。各consumer自身の再生成分は、そのconsumerのecho cancellationによる除去を評価します。
 
 成果:
 
-- 2 clientへ固有信号を返すdriver probe
-- legacy IOProcとAUHALそれぞれでの`ReadInput`、in/out-of-place `ProcessInput`比較
-- client ID、PID、I/O context、録音signatureの対応記録
+- 全active consumerを含む1本のtapを使うN-process共通mixer
+- 同一の共通PCMをclient別SPSC ringへfan-outする配送
+- consumer開始・終了、tap失敗、権限変更時の安全なroute再構成
+- ChatGPT Liveと代表的な会議アプリを同時に使う実機fixture
 
 合格条件:
 
-- AUHALを含む少なくとも1つの公開HAL I/O経路で2 clientの録音signatureが安定して異なる
-- PASSした経路を製品のclient別ring readに採用する
-- 全経路FAILなら単一deviceでの厳密なclient別PCMを不成立として設計判断をやり直す
-
-## 1. N-process交差routing実機確認
-
-配送経路の合格後、active processごとの包含tapから共通sumを作り、各clientには自身のstemだけを引いた
-`mic + sum(all stems) - own stem`を返します。固定されたアプリ名や2 process上限は設けません。
-
-合格条件:
-
-- consumer AにはBのtoneだけ、consumer BにはAのtoneだけが規定閾値で届く
-- 3 process以上でも各clientへ自身以外のstemだけが届く
-- 同一PIDの複数clientは同じmixを独立して受け取る
-- ChatGPTと会議アプリが互いのoutputとphysical micを受け取り、自身のoutputを受け取らない
+- 2 processおよび3 process以上で、全consumerのoutputとphysical micが共通inputへ欠落なく届く
+- ChatGPTと会議アプリが相手のoutputとphysical micを受け取る
+- 各consumerが自分のoutputを再認識せず、持続的なfeedbackを発生させない
 - 対象・除外アプリをSoundock UIで手動指定しない
+- 合格しないconsumerを対応済みと扱わず、Soundock単独の厳密なmix-minusとも表現しない
 
 ## 2. 導入・更新・削除の成立確認
 

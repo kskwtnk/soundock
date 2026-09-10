@@ -1,0 +1,52 @@
+# ADR-0006: 単一input streamのclient別PCM配送を採用しない
+
+- Status: Accepted
+- Date: 2026-09-10
+- Supersedes: ADR-0005のclient別HAL配送に関する前提
+
+## Context
+
+任意数のconsumerへ厳密なmix-minusを渡すには、consumer `i`ごとに次の異なる信号が必要です。
+
+```text
+destination[i] = physical mic + sum(process stem[j], j != i)
+```
+
+包含process tapからprocessごとの独立stemを取得できることは実機で確認済みです。一方、1つの
+AudioServerPlugIn input streamから、同じ48 kHz stereo形式を使う複数HAL clientへ異なるPCMを返せるかは
+未確定でした。製品交差routingでは2 clientの録音が同一となったため、tap、app mix、helper、shared memoryを
+外し、Debug driverが`inClientID`由来の定数を直接書くprobeで配送段階だけを検査しました。
+
+macOS 26.6.2、Apple Siliconでlegacy IOProcとAUHALの双方について、`ReadInput`、in-place
+`ProcessInput`、out-of-place `ProcessInput`の6経路を確認しました。すべての経路で2 clientの録音は実質同一で、
+client固有の定数にはなりませんでした。
+
+## Decision
+
+1つのAudioServerPlugIn input stream内で`inClientID`ごとにPCMを書き分ける方式を採用しません。
+clientごとに異なるmixをclient別ringへ格納し、`ProcessInput` secondary bufferで書き分ける追加調整による
+製品成立を見込みません。SPSCのproducer/consumer所有権を守るためのclient別ringは維持できますが、全ringへ
+同じ共通PCMを書きます。
+
+包含process tapによる独立stem取得は有効な部品として維持します。ただし、そのstemから作った異なるmixを
+単一streamの各clientへ厳密に配送できるとは扱いません。
+
+次方式は、次の制約を明示したうえで別の技術ゲートとして評価します。
+
+- 1つのvirtual inputへ`physical mic + sum(active consumer outputs)`という共通mixを配送する
+- active consumerはSoundock inputの利用状況から自動検出し、アプリ選択・除外UIを設けない
+- 各consumer自身の再生成分の除去は、そのconsumerが持つecho cancellationに委ねる
+- ChatGPT Liveと代表的な会議アプリで、自己音声の再入力とfeedbackが許容範囲になる場合だけ採用する
+
+これは任意数のconsumerと単一deviceを両立できますが、Soundockだけで行うsample-exactなmix-minusでは
+ありません。
+
+## Consequences
+
+- 1 device、1 input選択、固定アプリ名なしという利用体験を維持できます。
+- process数に応じたdevice追加や、役割名を埋め込んだdeviceは導入しません。
+- 同じstreamを受ける全consumerへPCMが共通であるというHALの実挙動に沿った構成になります。
+- 自己音声除去の品質はChatGPTと会議アプリのecho cancellation実装に依存します。
+- echo cancellationがvirtual inputで機能しないconsumerでは、自己音声の再認識やfeedbackを防げません。
+- 厳密なdigital mix-minusを必須とする場合、consumerごとに別の配送endpointまたはconsumer内部との連携が
+  必要であり、今回の単一device・汎用アプリという要件とは両立しません。

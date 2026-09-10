@@ -58,11 +58,11 @@ stem-660: 660 Hz > 0.005、440 Hz < 0.001
 ## 合格後の次段階
 
 1. Zoom、ChatGPT、Safari/Chrome上のMeetで、virtual input clientのprocessとoutput processの対応を記録する。
-2. processごとのstemを、受信先以外へ加算するclient別ringへ接続する。
-3. fixtureでAがBだけ、BがAだけを受信することを確認してからphysical micを追加する。
-4. ヘッドホンで実会議を確認し、その後にclock drift、speaker利用時の音響echoを評価する。
+2. 全active processを1本の包含tapで共通mixにし、全clientへ同じPCMを配送する。
+3. fixtureで全clientが全toneを受信することを確認してからphysical micを追加する。
+4. ヘッドホンで各アプリのecho cancellationを確認し、その後にclock driftとspeaker利用時の音響echoを評価する。
 
-包含tapが不成立ならglobal mixからの減算へは進まず、役割固定の2つのfull-duplex virtual deviceを比較対象にします。
+単一input streamのclient別PCM配送は別probeで不成立となったため、独立stemをclient別mix-minusには使用しません。
 
 ## 2026-09-10の実機結果
 

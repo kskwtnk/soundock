@@ -13,6 +13,7 @@ ADRを追加するのは、device identity、対応OS、配布方式、権限、
 - [ADR-0003: 入力専用deviceとglobal process tapを使用する](0003-input-only-global-tap.md)
 - [ADR-0004: Debug開発版を配布版から分離する](0004-separate-development-installation.md)
 - [ADR-0005: 包含process tapによる独立stemを使用する](0005-inclusive-process-stems.md)
+- [ADR-0006: 単一input streamのclient別PCM配送を採用しない](0006-reject-per-client-pcm-on-one-input-stream.md)
 
 ## 形式
 

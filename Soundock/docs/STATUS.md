@@ -20,13 +20,13 @@ Debug/Release分離、上書き導入、公証済みpkgを確認しています�
 
 ## 未リリースsource
 
-会議アプリとChatGPTが同じSoundock inputを使い、互いのoutputとphysical micを受け取るclient別routingを
+会議アプリとChatGPTが同じSoundock inputを使い、全active consumerのoutputとphysical micを受け取る共通mixを
 検証中です。
 
 - driverがclient ID、PID、incarnation、active I/Oを追跡
 - helperがprotocol/bank ABI v3のclient別SPSC ringを配布
-- driverがout-of-place `ProcessInput`のsecondary bufferへclient別ringを配送
-- appがactive processごとの包含tapを作る実験的な2 process交差routing
+- appが全active processを含む1本のtapを自動構成し、process数に依存しない共通mixを生成
+- 共通mixを全client ringへfan-outし、driverが同じPCMをout-of-place `ProcessInput`へ配送
 - process/client変更時は全bankをrevokeし、新generationの空ringへ切替
 - Debug driverが`ReadInput`とin/out-of-place `ProcessInput`を比較するclient固有信号probe
 
@@ -37,15 +37,19 @@ Debug/Release分離、上書き導入、公証済みpkgを確認しています�
 660 stem: expected 0.100000、440 rejected 0.000000、576000 frames
 ```
 
-client registry、route bank、ring独立性、mic/cross mix、revoke競合はhost testで確認済みです。一方、2026-09-10の
-実HAL交差routingでは2 clientの録音が実質同一となり不合格でした。A/Bとも440 Hzが約0.00664、660 Hzが
-約0.04336で、現在のout-of-place `ProcessInput`配送を製品成立とは扱いません。driver固有信号によるlegacy
-IOProc試験も3つのI/O方式すべてが不合格で、AUHAL client経路を次に確認します。
+client registry、route bank、ring独立性、common mix、mic mix、revoke競合はhost testで確認済みです。一方、2026-09-10の
+実HAL交差routingでは2 clientの録音が実質同一となり不合格でした。さらにdriver固有信号を使い、legacy IOProcと
+AUHALそれぞれで`ReadInput`、in-place / out-of-place `ProcessInput`を確認しましたが、6経路すべてで2 clientの
+録音は実質同一でした。したがって、現在のclient別ringと`ProcessInput`配送を製品設計として採用しません。
+
+sourceは、active consumer outputsとphysical micの共通mixを1つのvirtual inputへ流すN-process方式へ変更済みです。
+host testとDebug app/driver buildは合格しています。各consumer自身の再生成分はそのconsumerのecho cancellationに
+委ねるため、実際のChatGPT Liveと会議アプリで検証するまで製品成立とは扱いません。
 
 ## 未検証・既知制約
 
-- AUHAL clientでの`ReadInput`、in-place / out-of-place `ProcessInput`によるclient別固有信号
-- Dev app/driver/helperを使ったN-process client別交差routingの実音声
+- 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback
+- Dev app/driver/helperを使ったN-process共通mixの実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応
 - 同一PIDの複数client、0/1/2/3 active processの実HAL挙動
 - physical micを含む実会議の音量、latency、echo、権限取消・再許可
@@ -57,5 +61,5 @@ IOProc試験も3つのI/O方式すべてが不合格で、AUHAL client経路を�
 - speaker利用時の音響echoと独自AEC
 
 実機fixtureの手順と結果は[PROCESS_STEM_VALIDATION.md](PROCESS_STEM_VALIDATION.md)を参照してください。
-製品経路の次の実機手順は[CROSS_ROUTE_VALIDATION.md](CROSS_ROUTE_VALIDATION.md)を参照してください。
+製品経路の次の実機手順は[COMMON_MIX_VALIDATION.md](COMMON_MIX_VALIDATION.md)を参照してください。
 その前提となる配送probeは[CLIENT_DELIVERY_VALIDATION.md](CLIENT_DELIVERY_VALIDATION.md)を参照してください。

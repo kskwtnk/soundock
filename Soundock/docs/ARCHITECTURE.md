@@ -6,18 +6,16 @@
 動作と実機検証境界は[STATUS.md](STATUS.md)、方式の判断理由は[ADR](adr/README.md)を参照してください。
 
 > [!WARNING]
-> 現在の2 process交差routingは実HAL試験でclient別に分離されず、不合格です。以下はsourceに存在する
-> 実験実装の説明であり、採用済み製品設計ではありません。まず`ReadInput`とin/out-of-place `ProcessInput`を
-> 独立probeで比較し、合格した配送経路を使ってprocess数に依存しないN-way routingへ置き換えます。
+> 単一input streamのclient別PCM配送は実機probeで不成立でした。現在のsourceは全clientへ同じPCMを渡す
+> N-process共通mixへ変更済みですが、自己音声除去は各consumerのecho cancellationに依存します。実際の
+> ChatGPT Liveと会議アプリで確認するまで、採用済み製品設計または完成機能とは扱いません。
 
 ## システム構成
 
 ```text
-meeting output ─ inclusive process tap ─ stem M ─┐
-                                                 ├─ mic + other stem ─ client別ring ─ ChatGPT input
-ChatGPT output ─ inclusive process tap ─ stem G ─┤
-                                                 └─ mic + other stem ─ client別ring ─ meeting input
-physical mic ─ AUHAL 1系統 ──────────────────────┘
+active consumer outputs ─ 1 inclusive process tap ─┐
+                                                    ├─ common mix ─ identical client rings ─ virtual input
+physical mic ───────────── AUHAL 1系統 ─────────────┘
 
 Soundock.app ── XPC/Mach ── system control helper ── XPC/Mach ── SoundockDriver.driver
 ```
@@ -25,10 +23,9 @@ Soundock.app ── XPC/Mach ── system control helper ── XPC/Mach ──
 Soundockは入力専用の`Soundock Virtual Device`を1台だけ公開します。通常の物理output先、仮想output、
 物理outputへのmonitor経路、対象・除外アプリを選ぶUIはありません。
 
-activeなvirtual-input consumerをprocess単位でまとめます。0 processではtapなし、1 processではphysical micだけ、
-2 processでは互いのoutput stemとphysical micを交差配信します。3つ以上の異なるactive processは、意図しない
-音声共有とfeedbackを避けるため全routeを準備失敗として無音にします。同一PIDの複数clientは同じmixを
-独立したringから読みます。
+activeなvirtual-input consumerをprocess単位でまとめます。0 processではtapを作らず、1 process以上では全processを
+含む1本のprivate tapを作ります。process数に2件の上限はありません。同一PIDの複数clientを含む全clientへ、
+同じ共通mixを独立したSPSC ringから渡します。
 
 ## Soundock.app
 
@@ -36,17 +33,15 @@ activeなvirtual-input consumerをprocess単位でまとめます。0 processで
 - Soundock自身、Virtual device、Aggregate deviceを物理入力候補から除外する
 - AUHAL 1系統で選択したphysical micを取得する
 - Soundock inputを実際に開始したclientのPIDをdriverから受け取る
-- PIDをCore Audio process objectへ解決し、各processだけを包含するprivate stereo tapを作る
-- process stemとmicを48 kHz stereo Float32へ正規化し、受信先自身のstemを含まないmixを作る
+- PIDをCore Audio process objectへ解決し、全active processを包含するprivate stereo tapを1本作る
+- active processの共通mixとmicを48 kHz stereo Float32へ正規化し、同じPCMを全client ringへfan-outする
 - 権限、process変更、tap/aggregate構築、mapping変更を非realtime側で処理する
 
-各包含tapは専用のprivate aggregateとIOProcを持ちます。これは2つのtone processを同時取得した実機fixtureで、
-期待tone 0.100000、相手tone 0.000000として独立性を確認した構成です。global tapや
-`initStereoGlobalTapButExcludeProcesses:`は製品routeに使いません。
+包含tapは専用のprivate aggregateとIOProcを1つ持ちます。包含方向は2つのtone processを別々に取得した実機fixtureで
+確認済みです。global tapや`initStereoGlobalTapButExcludeProcesses:`は製品routeに使いません。
 
-physical micが`None`の場合、source processのtap callbackが相手processのclient ringへ直接書きます。
-mic選択時は各tapがローカルSPSCへ書き、AUHAL callbackが相手processのstemを読み、同じmic blockとmixして
-destination processのclient ringへ書きます。
+physical micが`None`の場合、tap callbackが共通mixを全client ringへ直接書きます。mic選択時はtapがローカルSPSCへ
+書き、AUHAL callbackが同じsystem blockとmic blockをmixして全client ringへ書きます。いずれもproducerは1つです。
 
 ## SoundockDriver.driver
 
@@ -54,8 +49,8 @@ destination processのclient ringへ書きます。
 - 48 kHz、2 ch、32-bit Float32、interleaved、1 frame/packetを提示する
 - `AddDeviceClient`でclient ID、PID、incarnationを非RT registryへ登録する
 - `StartIO`または実際の`ProcessInput(inClientID)`到達をactiveの根拠にする
-- `ReadInput`のnative bufferは無音化し、client IDを保持するout-of-place `ProcessInput`のsecondary bufferへ
-  client専用ringを読む
+- `ReadInput`のnative bufferは無音化し、out-of-place `ProcessInput`のsecondary bufferへ対応するclient ringを読む。
+  ringのPCMは全clientで同一とする
 - 未接続、未知client、route準備中、ABI/generation不一致、underrunでは無音を維持する
 - coreaudiod内からCore Audio client HAL APIを呼ばない
 
@@ -65,7 +60,8 @@ HALが終了processの`RemoveDeviceClient`を省略した場合は、driverの�
 ## 制御面と共有memory
 
 control protocol version 3は、active client snapshotとclient数分のSPSC ringを持つdynamic route bankを使います。
-旧version 2の2 mappingとは音声互換性がないため、app、driver、helperを同時に更新します。
+ringは別々ですが、appは同一の共通mixを全ringへ書きます。旧version 2の2 mappingとは音声互換性がないため、
+app、driver、helperを同時に更新します。
 
 bankは最大64 client、各ringは16384 stereo framesです。headerにはrevision、generation、client ID、PID、
 incarnation、valid atomicを持ちます。helperは認証済みdriverのsnapshotからfresh bankを作り、appとdriverへ
