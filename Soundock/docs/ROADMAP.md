@@ -1,10 +1,29 @@
 # ロードマップ
 
-更新日: 2026-09-07
+更新日: 2026-09-10
 
 現在の実装と検証済み範囲は[STATUS.md](STATUS.md)を参照してください。この文書には未完了の成果だけを、
 利用者への影響が大きい順に記載します。完了した項目は削除し、必要な結果だけを`STATUS.md`または
 `CHANGELOG.md`へ反映します。
+
+## 0. 会議アプリとChatGPTの独立process stem確認
+
+同じSoundock virtual inputを使う会議アプリとChatGPTへ、互いのoutputとphysical micを交差配信する前提を
+実機で確定します。global除外tapは使用せず、指定processだけを包含するtapを評価します。
+
+成果:
+
+- 2つのtone processを同時に包含tapで取得する独立fixture
+- Zoom、ChatGPT、Safari/Chrome Meetのinput clientとoutput processの対応記録
+- 合格後に限り、client別ringと`ProcessInput`配送を含む製品routing設計
+
+合格条件:
+
+- 440 Hz stemに660 Hzが、660 Hz stemに440 Hzが規定閾値以上混入しない
+- ChatGPT入力がphysical micと会議outputを含み、ChatGPT自身のoutputを含まない
+- 会議入力がphysical micとChatGPT outputを含み、会議自身のoutputを含まない
+- 対象・除外アプリをSoundock UIで手動指定しない
+- 実機ゲート前にdriver、helper、control protocolの互換性を変更しない
 
 ## 1. 導入・更新・削除の成立確認
 

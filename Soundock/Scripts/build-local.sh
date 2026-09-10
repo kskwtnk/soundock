@@ -10,6 +10,8 @@ SIGN_IDENTITY=${SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY:--}
 "$SCRIPT_DIR/test-mixer.sh"
 "$SCRIPT_DIR/test-realtime-diagnostics.sh"
 "$SCRIPT_DIR/test-app-state.sh"
+SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY="$SIGN_IDENTITY" \
+  /bin/sh "$SCRIPT_DIR/test-process-stem-probe.sh"
 SOUNDOCK_SIGN_IDENTITY="$SIGN_IDENTITY" "$SCRIPT_DIR/build-control-service.sh" --dev
 
 xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \

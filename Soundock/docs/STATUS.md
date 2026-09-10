@@ -1,6 +1,6 @@
 # 実装状況
 
-更新日: 2026-09-07
+更新日: 2026-09-10
 最新リリース: `0.2.0`
 
 この文書は現在の実装と検証境界だけを示します。リリースごとの変更は
@@ -21,6 +21,18 @@
 - pkg更新時に固定パスのappとdriverをbundle versionでskipせず置換するcomponent設定
 
 仮想出力、物理出力へのmonitor経路、アプリ別の取込み・除外設定、診断画面、CSV記録機能はありません。
+
+## 未リリースの検証コード
+
+- 2つのtone processを起動し、各processだけを包含するCore Audio tapを別々に同時取得する
+  `Soundock Process Stem Probe.app`を追加
+- 440 Hz/660 Hzの混入を定量判定する解析スクリプトと自動testを追加
+- 検証用appは製品のapp、driver、helper、control protocolを変更せず、`.build/`内だけで動作
+
+build、署名、解析器testに加え、macOS 26.6.2、Apple Silicon、48 kHz通常出力で2つの包含tapを同時実行し、
+各tapが期待tone 0.100000、相手tone 0.000000、576000 framesを取得することを確認しました。製品routingは
+まだ従来のinput-only global tapのままです。手順、結果、次の未検証範囲は
+[包含process tapの独立stem検証](PROCESS_STEM_VALIDATION.md)を参照してください。
 
 ## 検証済み
 

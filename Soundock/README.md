@@ -28,6 +28,15 @@
 このスクリプトはhost test、appとdriverのDebug build、ローカルテスト用ad-hoc署名、署名検証を行います。
 生成物はGit管理外の`.build/`へ出力されます。
 
+会議アプリとChatGPTの交差routingに先立つ包含process tapの実機検証は、製品driverを変更せず次で実行します。
+
+```sh
+./Scripts/run-process-stem-probe.sh
+```
+
+低音量のヘッドホンと48 kHzの通常出力が必要です。詳細と合否基準は
+[包含process tapの独立stem検証](docs/PROCESS_STEM_VALIDATION.md)を参照してください。
+
 System Audio Recording権限をbuild間で安定させたい場合は、KeychainにあるApple Development証明書名を
 `SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY`へ指定できます。未指定時は証明書不要のad-hoc署名です。
 
