@@ -1018,11 +1018,7 @@ static OSStatus	SoundockDriver_GetPlugInPropertyDataSize(AudioServerPlugInDriver
 			break;
 			
 		case kAudioObjectPropertyCustomPropertyInfoList:
-			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo)
-#if DEBUG
-				* 2u
-#endif
-				;
+			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
 			break;
 			
 		case kPlugIn_CustomPropertyID:
@@ -1218,24 +1214,11 @@ static OSStatus	SoundockDriver_GetPlugInPropertyData(AudioServerPlugInDriverRef 
 			//	describe the type of data used by any custom properties. For this example,
 			//	the plug-in supports a single property whose data type is a CFString and
 			//	whose qualifier is a CFString.
-			FailWithAction(inDataSize < sizeof(AudioServerPlugInCustomPropertyInfo)
-#if DEBUG
-				* 2u
-#endif
-				, theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: not enough space for the return value of kAudioObjectPropertyCustomPropertyInfoList");
+			FailWithAction(inDataSize < sizeof(AudioServerPlugInCustomPropertyInfo), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: not enough space for the return value of kAudioObjectPropertyCustomPropertyInfoList");
 			((AudioServerPlugInCustomPropertyInfo*)outData)->mSelector = kPlugIn_CustomPropertyID;
 			((AudioServerPlugInCustomPropertyInfo*)outData)->mPropertyDataType = kAudioServerPlugInCustomPropertyDataTypeCFString;
 			((AudioServerPlugInCustomPropertyInfo*)outData)->mQualifierDataType = kAudioServerPlugInCustomPropertyDataTypeCFPropertyList;
 			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
-#if DEBUG
-			((AudioServerPlugInCustomPropertyInfo*)outData)[1].mSelector =
-				SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY;
-			((AudioServerPlugInCustomPropertyInfo*)outData)[1].mPropertyDataType =
-				kAudioServerPlugInCustomPropertyDataTypeCFString;
-			((AudioServerPlugInCustomPropertyInfo*)outData)[1].mQualifierDataType =
-				kAudioServerPlugInCustomPropertyDataTypeNone;
-			*outDataSize += sizeof(AudioServerPlugInCustomPropertyInfo);
-#endif
 			break;
 			
 		case kPlugIn_CustomPropertyID:
@@ -1834,6 +1817,7 @@ static Boolean	SoundockDriver_HasDeviceProperty(AudioServerPlugInDriverRef inDri
 		case kAudioDevicePropertyIcon:
 		case kAudioDevicePropertyStreams:
 #if DEBUG
+		case kAudioObjectPropertyCustomPropertyInfoList:
 		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
 #endif
 			theAnswer = true;
@@ -1908,6 +1892,10 @@ static OSStatus	SoundockDriver_IsDevicePropertySettable(AudioServerPlugInDriverR
 			break;
 
 #if DEBUG
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			*outIsSettable = false;
+			break;
+
 		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
 			*outIsSettable = true;
 			break;
@@ -2081,6 +2069,10 @@ static OSStatus	SoundockDriver_GetDevicePropertyDataSize(AudioServerPlugInDriver
 			break;
 
 #if DEBUG
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
+			break;
+
 		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
 			*outDataSize = sizeof(CFStringRef);
 			break;
@@ -2512,6 +2504,17 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 			break;
 
 #if DEBUG
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			FailWithAction(inDataSize < sizeof(AudioServerPlugInCustomPropertyInfo), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the custom property list");
+			((AudioServerPlugInCustomPropertyInfo*)outData)->mSelector =
+				SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY;
+			((AudioServerPlugInCustomPropertyInfo*)outData)->mPropertyDataType =
+				kAudioServerPlugInCustomPropertyDataTypeCFString;
+			((AudioServerPlugInCustomPropertyInfo*)outData)->mQualifierDataType =
+				kAudioServerPlugInCustomPropertyDataTypeNone;
+			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
+			break;
+
 		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
 			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the delivery probe mode");
 			{

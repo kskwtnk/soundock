@@ -107,8 +107,15 @@ static int SoundockProbeSetMode(const char *argument)
         SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY,
         kAudioObjectPropertyScopeGlobal,
         kAudioObjectPropertyElementMain
-    };
-    AudioDeviceID device = SoundockProbeDevice();
+	};
+	AudioDeviceID device = SoundockProbeDevice();
+	if(!AudioObjectHasProperty(device, &address))
+	{
+		fprintf(stderr,
+			"Soundock Dev driver does not publish the client delivery probe property.\n");
+		CFRelease(mode);
+		return 1;
+	}
 	SoundockProbeCheck(
 		AudioObjectSetPropertyData(
 			device, &address, 0u, NULL, sizeof(CFStringRef), &mode),
