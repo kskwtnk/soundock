@@ -90,6 +90,14 @@ AudioServerPlugIn I/O、AUHAL、tap callbackは、事前確保memory、lock-free
 callbackは未知client、consumer不在、overrun、underrun、競合、切断時もblockせず、無音化または安全なdropで
 継続します。同じclientのcallback重複はslot gateで片方を無音化し、SPSCのproducer/consumer所有権を守ります。
 
+bank mappingのlifetime gateは同時callbackを排他しません。lock-free参照countとして全clientの並行readを受け入れ、
+非RTのrevokeだけがgateを閉じて既存参照をdrainします。別clientの同時callbackをCAS競合でsilenceへ変換しては
+なりません。同一clientの重複だけをclient別slot gateで拒否します。
+
+Debug buildで`SOUNDOCK_DEBUG_DIAGNOSTICS_PATH`が明示された場合だけ、非RT timerが1秒ごとの統計をJSONLへ
+追記します。callback内では事前確保observerへ固定回数のatomic更新を行い、ログ、allocation、lock、file I/Oを
+行いません。記録対象はlevel/count/timestamp/ring/client metadataだけで、PCM sampleは保存しません。
+
 ## 識別子と開発チャンネル
 
 | 対象 | 配布版 | Debug開発版 |

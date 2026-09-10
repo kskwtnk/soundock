@@ -20,6 +20,19 @@ MeetとChatGPT Liveの双方向経路は成立しましたが、会議用途で�
 - process tap、physical mic、virtual device間のclock差の測定
 - 特定した原因に限定したgain、buffering、drift補正またはASRC
 
+sourceで完了:
+
+- 複数HAL callbackがroute参照countのone-shot CASで競合し、一部の最終PCM blockがsilenceになる原因を再現
+- 64 concurrent client fixtureを修正前62/64 callback参照、修正後64/64最終PCM readへ改善
+- route lifetime gateだけをlock-free参照countへ変更し、gain、buffer容量、limiter、AECは未変更
+- 音声を保存せず各段階を1秒間隔で比較するDebug診断fixtureを追加
+
+実機で未完了:
+
+- 下記状態遷移を通した修正後の段階別timeline取得
+- Meet + GPT-Liveの明瞭度、crackle、音切れ、発話終了後の復帰判定
+- process tap、physical mic、virtual deviceの実効clock rateとring fillが発散しないことの確認
+
 最初の検証順序:
 
 1. Meetだけを起動し、physical micとbrowser再生音が正常な基準録音を取る

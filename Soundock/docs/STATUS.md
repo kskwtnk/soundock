@@ -52,9 +52,20 @@ GPT-Liveが発話を開始した時点から、会議用途で許容できない
 未判定です。経路の技術成立は確認できましたが、音質とecho cancellationは不合格または未判定であり、
 製品完成とは扱いません。
 
+source診断では、driver側のroute lifetime gateが同時callbackを共有参照として受け入れず、one-shot CASの競合を
+mapping無効と同じsilenceへ変換していたことを特定しました。64本の異なるclient callbackを同時に入れるhost fixtureで、
+修正前は62/64 callbackだけが参照を取得し、失敗した2 blockは実装上silenceになりました。gateをlock-freeな
+参照countへ修正後は3回連続64/64で、
+既存のgeneration/revoke競合試験にも合格しています。Meet単独の1 consumerでは生じにくく、ChatGPT参加後の
+複数consumerで顕在化する実機症状と一致します。gain、buffer容量、limiter、AECは変更していません。
+
+Debug sourceには、process tap直後、physical mic正規化直後、共通mix、tap→mic ring、App→Driver ring、
+virtual input最終PCMを同じ時刻で集計する明示起動式fixtureを追加しました。音声sampleは保存しません。
+実機へ更新したdriver/helperを導入した後の状態別結果は未取得であり、この修正を実機合格または完成とは扱いません。
+
 ## 未検証・既知制約
 
-- ChatGPT起動またはGPT-Live発話開始付近で発生する強い音声歪みの正確な開始条件と原因
+- ChatGPT起動またはGPT-Live発話開始付近で発生する強い音声歪みについて、callback競合修正後の正確な開始条件と実機再現有無
 - 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback品質
 - 3 process以上、同一PIDの複数client、0/1 processでの共通mix実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応

@@ -66,3 +66,39 @@ MeetとChatGPT Liveでも、physical micと相手側の再生音を双方向に�
 physical micとbrowser再生音の品質に明白な問題はありませんでした。一方、ChatGPTを起動した時点、または
 GPT-Liveが発話を開始した時点から、音声が強く歪みました。どちらが正確な開始条件かは未判定です。この結果は
 経路の成立を示しますが、音質、echo cancellation、長時間安定性の合格を示しません。
+
+## Meet + GPT-Live音質診断
+
+Debug sourceは、明示的に次を実行したときだけ段階別統計を保存します。通常利用時には動作せず、診断中も
+音声sampleは保存しません。最終virtual inputを測る無音outputの診断clientが1つ追加されるため、結果のactive
+client数にはMeet、ChatGPTに加えてこのclientが含まれます。
+
+前提:
+
+- 上記のDebug app、driver、helperを同じcommitからbuild済み
+- 開発版driver/helperをユーザー自身で導入し、Macを再起動済み
+- `Soundock Dev Virtual Device`が表示され、SoundockとSoundock Devを終了済み
+- ヘッドホンを使用し、各アプリのinputだけを`Soundock Dev Virtual Device`へ設定
+
+リポジトリ直下で実行します。
+
+```sh
+cd /Users/watanuki.keisuke/Repositories/soundock
+/bin/sh ./Soundock/Scripts/run-live-quality-diagnostics.sh
+```
+
+画面の指示に従い、systemのみ、micのみ、system + mic、Meetのみ、ChatGPT起動、GPT-Live待機、GPT-Live発話中、
+発話終了後、ChatGPT停止後を各10秒保持します。結果directoryの`timeline.jsonl`は同じwall-clock上の生統計、
+`summary.txt`は段階別の差分です。
+
+主な判定:
+
+- `process_tap`で先にpeak/RMSやlarge-deltaが増えた場合は、Soundock内部配送より前のfeedback/AEC側を疑う
+- `process_tap`と`common_mix`が連続なのに`virtual-input`だけsilent frame、timestamp gap、ring underrunが増えた場合は内部配送不良
+- clip/NaN/Infは、最初にcounterが増えた段階を原因境界とする
+- `app_to_driver_rings`のfillが一方向に発散する場合だけclock drift対策を検討する
+- `process_pids`の`duplicate-process`はfalseであること。同一PIDの複数clientは1つのprocess tap対象へまとめられる
+- GPT出力終了またはChatGPT停止後に新たなunderrun/overrun、timestamp gap、長い無音が継続せず、聴感も戻ること
+
+echo cancellationの成否は、tap直後ですでに自己音声が増幅しているかと、Soundock内部のring/最終PCM不連続を
+分けて判断します。このfixtureの数字だけでAEC対応済みとは判定しません。
