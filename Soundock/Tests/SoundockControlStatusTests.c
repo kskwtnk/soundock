@@ -47,11 +47,11 @@ static void TestAppStatus(void)
     xpc_dictionary_set_uint64(config, SOUNDOCK_CONTROL_KEY_VERSION, SOUNDOCK_CONTROL_PROTOCOL_VERSION);
     xpc_dictionary_set_uint64(config, SOUNDOCK_CONTROL_KEY_GENERATION, gState.generation);
     xpc_dictionary_set_uint64(config, SOUNDOCK_CONTROL_KEY_MAPPED_SIZE, gState.mapped_size);
-    xpc_dictionary_set_value(config, SOUNDOCK_CONTROL_KEY_SYSTEM_RING, gState.system_ring_object);
-    xpc_dictionary_set_value(config, SOUNDOCK_CONTROL_KEY_MIXED_RING, gState.mixed_ring_object);
+    xpc_dictionary_set_value(config, SOUNDOCK_CONTROL_KEY_ROUTES, gState.mixed_ring_object);
+    xpc_dictionary_set_uint64(config,SOUNDOCK_CONTROL_KEY_REVISION,gState.consumers.revision);
     SoundockAppRingClientHandleEvent(app, config); // old helper: no status field
     assert(SoundockAppRingClientGetState(app) == kSoundockAppRingClientConnected);
-    assert(SoundockAppRingClientGetDriverReadyGeneration(app) == UINT64_MAX);
+    assert(SoundockAppRingClientGetDriverReadyGeneration(app) == 0);
     xpc_dictionary_set_uint64(config, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION, 0);
     SoundockAppRingClientHandleEvent(app, config);
     assert(SoundockAppRingClientGetDriverReadyGeneration(app) == 0);
@@ -72,6 +72,7 @@ int main(void)
 {
     gState.app = TestPeer();
     gState.driver = TestPeer();
+    gState.consumers=(SoundockConsumerSnapshot){.revision=1,.count=2,.clients={{100,500,1},{101,500,2}}};
     assert(SoundockCreateRing());
     assert(gState.driver_ready_generation == 0);
     TestAppStatus();
@@ -97,15 +98,23 @@ int main(void)
     assert(reported_generation == gState.generation && status_messages == 2);
 
     float stale[2] = {0.5f, -0.5f};
-    assert(SoundockRingWrite(gState.mixed_ring, gState.mapped_size, gState.generation, stale, 1).frames == 1);
+    assert(SoundockRingWrite(SoundockRouteRing(gState.mixed_ring,0), SoundockRouteStride(), gState.generation, stale, 1).frames == 1);
     const uint64_t before_replacement = gState.generation;
     xpc_connection_t replaced_driver = gState.driver;
     xpc_retain(replaced_driver);
     xpc_connection_t replacement = TestPeer();
     SoundockRegisterPeer(replacement, SOUNDOCK_CONTROL_ROLE_DRIVER);
     xpc_release(replacement);
+    assert(gState.mixed_ring==NULL);
+    xpc_object_t roster=xpc_dictionary_create(NULL,NULL,0);
+    SoundockConsumerSnapshot snapshot={.revision=2,.count=2,.clients={{100,500,3},{101,500,4}}};
+    xpc_dictionary_set_string(roster,SOUNDOCK_CONTROL_KEY_COMMAND,SOUNDOCK_CONTROL_COMMAND_CONSUMERS);
+    xpc_dictionary_set_uint64(roster,SOUNDOCK_CONTROL_KEY_VERSION,SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+    xpc_dictionary_set_data(roster,SOUNDOCK_CONTROL_KEY_CONSUMERS,&snapshot,sizeof(snapshot));
+    SoundockHandleMessage(gState.driver,roster);
+    xpc_release(roster);
     assert(gState.generation > before_replacement && gState.driver_ready_generation == 0);
-    assert(SoundockRingFillFrames(gState.mixed_ring) == 0);
+    assert(SoundockRingFillFrames(SoundockRouteRing(gState.mixed_ring,0)) == 0);
     SoundockHandleMessage(replaced_driver, (xpc_object_t)XPC_ERROR_CONNECTION_INVALID);
     assert(gState.driver != NULL && gState.mixed_ring != NULL);
     SoundockHandleMessage(replaced_driver, ready);
@@ -124,7 +133,36 @@ int main(void)
     SoundockHandleMessage(departed_driver, ready); // stale peer cannot mark a new driver ready
     assert(gState.driver_ready_generation == 0 && status_messages == 2);
     assert(gState.mixed_ring == NULL);
+    // App reconnect retains the driver's current identity roster but never PCM.
+    gState.driver=xpc_retain(departed_driver);
+    gState.consumers=(SoundockConsumerSnapshot){.revision=9,.count=1,.clients={{200,600,8}}};
+    assert(SoundockCreateRing());
+    uint64_t before_app=gState.generation;
+    xpc_connection_t old_app=xpc_retain(gState.app);
+    SoundockHandleMessage(old_app,(xpc_object_t)XPC_ERROR_CONNECTION_INVALID);
+    assert(!gState.app&&!gState.mixed_ring);
+    gState.app=TestPeer();assert(SoundockCreateRing());
+    assert(gState.generation!=before_app);
+    assert(SoundockRingFillFrames(SoundockRouteRing(gState.mixed_ring,0))==0);
+    xpc_connection_cancel(old_app);xpc_release(old_app);
+    assert(!SoundockRoleAllowed(gState.app,"invalid-role"));
+    xpc_object_t bad=xpc_dictionary_create(NULL,NULL,0);
+    xpc_dictionary_set_string(bad,SOUNDOCK_CONTROL_KEY_COMMAND,SOUNDOCK_CONTROL_COMMAND_CONSUMERS);
+    xpc_dictionary_set_uint64(bad,SOUNDOCK_CONTROL_KEY_VERSION,3);
+    SoundockConsumerSnapshot incoming={.revision=10,.count=1,.clients={{201,601,9}}};
+    xpc_dictionary_set_data(bad,SOUNDOCK_CONTROL_KEY_CONSUMERS,&incoming,sizeof(incoming));
+    SoundockHandleMessage(gState.app,bad);assert(gState.consumers.revision==9);
+    xpc_dictionary_set_uint64(bad,SOUNDOCK_CONTROL_KEY_VERSION,2);
+    SoundockHandleMessage(gState.driver,bad);assert(gState.consumers.revision==9);
+    xpc_dictionary_set_uint64(bad,SOUNDOCK_CONTROL_KEY_VERSION,3);
+    incoming.revision=8;xpc_dictionary_set_data(bad,SOUNDOCK_CONTROL_KEY_CONSUMERS,&incoming,sizeof(incoming));
+    SoundockHandleMessage(gState.driver,bad);assert(gState.consumers.revision==9);
+    xpc_release(bad);
     SoundockDestroyRing();
+    gState.generation=0;assert(SoundockCreateRing()); // fresh helper session seed
+    assert(gState.generation!=before_app);
+    SoundockDestroyRing();
+    SoundockReleaseConnection(&gState.driver);
     xpc_connection_cancel(departed_driver);
     xpc_release(departed_driver);
     xpc_connection_cancel(gState.app);

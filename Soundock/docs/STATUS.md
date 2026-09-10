@@ -1,60 +1,71 @@
 # 実装状況
 
-更新日: 2026-09-07
+更新日: 2026-09-10
 最新リリース: `0.2.0`
 
 この文書は現在の実装と検証境界だけを示します。リリースごとの変更は
-[変更履歴](../CHANGELOG.md)、実装過程はGit履歴にあります。
+[変更履歴](../CHANGELOG.md)、未完了項目は[ROADMAP.md](ROADMAP.md)を参照してください。
 
-## 実装済み
+## リリース済み0.2.0
 
-- `Soundock Virtual Device`を48 kHz、2 ch、interleaved Float32 PCMの入力専用デバイスとして公開
-- macOS 14.2以降でglobal process tapからシステム音声を取得
-- `None`または物理マイクを選択し、システム音声のみ、またはシステム音声とマイクを仮想入力へ供給
-- Soundockを入力として使用中のCore Audio processを検出し、そのprocessの再生音をtapから自動除外
-- XPC/Mach control helperを介して共有メモリをappとdriverへ配布
-- 切断・再接続・consumer変更時にgenerationを更新し、古いring内容を次の接続へ渡さない
-- driver未接続、ring underrun、権限不足時にcoreaudiodを止めず無音を供給
-- Developer ID署名済みapp、driver、helperを含むinstaller pkgの作成
-- Apple notarization、staple、Gatekeeper評価
-- Debug app、driver、virtual device、control serviceを配布版と別namespace・別パスでbuild、導入、削除
-- pkg更新時に固定パスのappとdriverをbundle versionでskipせず置換するcomponent設定
+- `Soundock Virtual Device`を48 kHz、2 ch、interleaved Float32 PCMの入力専用deviceとして公開
+- global process tapのsystem audioと、`None`または選択したphysical micを1つの共通ringへmix
+- Soundock inputを使用中のprocessをglobal tapから自動除外
+- XPC/Mach helperを介したshared memory配布とgeneration切替
+- Developer ID署名済みapp/driver/helperを含むnotarize・staple済みinstaller pkg
 
-仮想出力、物理出力へのmonitor経路、アプリ別の取込み・除外設定、診断画面、CSV記録機能はありません。
+macOS 26.6.2、Apple SiliconでQuickTime実録音、Safari/Meet、ChatGPT Liveの自己process除外、
+Debug/Release分離、上書き導入、公証済みpkgを確認しています。詳細なリリース実績は
+[CHANGELOG.md](../CHANGELOG.md)に保持します。
 
-## 検証済み
+## 未リリースsource
 
-`0.2.0`について次を確認しています。
+会議アプリとChatGPTが同じSoundock inputを使い、全active consumerのoutputとphysical micを受け取る共通mixを
+検証中です。
 
-- Xcode 26.1.1、macOS 26.6.2、macOS 26.1 SDK、Apple Siliconでhost test、
-  app/driverのDebug・Release build、ad-hoc署名検証
-- Developer ID署名済みpkgの署名、Apple notarization、staple、ticket、Gatekeeper評価
-- 別Macへの上書き導入と再起動
-- QuickTimeでシステム音声と物理マイクを同時に実録音
-- QuickTimeの収録ウィンドウを閉じて再度開いた後の音声復帰
-- SafariのYouTube・YouTube MusicからMeetへのシステム音声入力
-- ChatGPT LiveがSoundockを使用中のprocess自動除外と、別マイクへ変更した後の取込み復帰
+- driverがclient ID、PID、incarnation、active I/Oを追跡
+- helperがprotocol/bank ABI v3のclient別SPSC ringを配布
+- appが全active processを含む1本のtapを自動構成し、process数に依存しない共通mixを生成
+- 共通mixを全client ringへfan-outし、driverが同じPCMをout-of-place `ProcessInput`へ配送
+- process/client変更時は全bankをrevokeし、新generationの空ringへ切替
+- Debug driverが`ReadInput`とin/out-of-place `ProcessInput`を比較するclient固有信号probe
 
-現在の未リリース`0.2.1 (2)` sourceについて次を確認しています。
+包含tapの前提は、macOS 26.6.2、Apple Silicon、48 kHz通常出力の実機fixtureで確認済みです。
 
-- 開発チャンネル変更後のhost test、Debug/Release build、app・driver・helperの署名と識別子
-- 配布版と開発版それぞれのMach/XPC control service接続test
-- 検査用pkgの`relocatable=false`、version skipなし、app/driver upgrade対象の生成結果
-- このMacで配布版`0.2.0 (1)`を残したまま開発版`0.2.1 (2)`を導入し、両deviceの同時列挙、
-  各appのdriver検出、System Audio Recording権限、QuickTime実録音を確認
-- 開発版だけを削除・再起動後、開発版deviceが消え、配布版の構成確認と実録音が維持されることを確認
+```text
+440 stem: expected 0.100000、660 rejected 0.000000、576000 frames
+660 stem: expected 0.100000、440 rejected 0.000000、576000 frames
+```
+
+client registry、route bank、ring独立性、common mix、mic mix、revoke競合はhost testで確認済みです。一方、2026-09-10の
+実HAL交差routingでは2 clientの録音が実質同一となり不合格でした。さらにdriver固有信号を使い、legacy IOProcと
+AUHALそれぞれで`ReadInput`、in-place / out-of-place `ProcessInput`を確認しましたが、6経路すべてで2 clientの
+録音は実質同一でした。したがって、現在のclient別ringと`ProcessInput`配送を製品設計として採用しません。
+
+sourceは、active consumer outputsとphysical micの共通mixを1つのvirtual inputへ流すN-process方式へ変更済みです。
+host test、Debug app/driver build、2 processの実HAL fixtureに合格しました。fixtureのA/B録音はいずれも720000 framesで、
+440 Hzが約0.0396、660 Hzが約0.0390でした。MeetとChatGPT Liveでもphysical micと相手側の再生音を双方向に
+渡せました。
+
+Meet単独ではphysical micとbrowser再生音の品質に明白な問題はありませんでした。ChatGPTを起動した時点、または
+GPT-Liveが発話を開始した時点から、会議用途で許容できない強い歪みが発生しました。劣化開始の正確な境界は
+未判定です。経路の技術成立は確認できましたが、音質とecho cancellationは不合格または未判定であり、
+製品完成とは扱いません。
 
 ## 未検証・既知制約
 
+- ChatGPT起動またはGPT-Live発話開始付近で発生する強い音声歪みの正確な開始条件と原因
+- 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback品質
+- 3 process以上、同一PIDの複数client、0/1 processでの共通mix実音声
+- ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応
+- physical micを含む実会議の音量、latency、echo、権限取消・再許可
+- 長時間利用時のclock drift、ring underrun/overrun
+- sleep/wake、device抜き差し、app/helper/coreaudiod再起動からの総合復帰
 - clean machineでの新規導入、更新、アンインストール
-- 長時間利用時のclock drift、音切れ、ring underrun/overrun
-- sleep/wake、物理機器の頻繁な抜き差し、helperまたはcoreaudiod再起動からの総合復帰
-- Intel Mac
-- macOS 13、14、15および検証環境以外のmacOS 26
-- Bluetooth、AirPlay、各種USB audio interface
-- macOS 14.2未満ではsystem audioを取得できない
-- System Audio Recordingが未許可ならsystem audioを供給しない
-- マイクが未選択、未許可、または利用不能ならmic audioを供給しない
-- 自動除外はprocess単位のため、Soundockを入力として使うprocess自身の再生音は同時に共有できない
+- Intel Mac、macOS 13/14/15、Bluetooth、AirPlay、各種USB audio interface
+- macOS 14.2未満ではprocess stemを取得できない
+- speaker利用時の音響echoと独自AEC
 
-未完了項目の優先順と合格条件は[ロードマップ](ROADMAP.md)を参照してください。
+実機fixtureの手順と結果は[PROCESS_STEM_VALIDATION.md](PROCESS_STEM_VALIDATION.md)を参照してください。
+製品経路の次の実機手順は[COMMON_MIX_VALIDATION.md](COMMON_MIX_VALIDATION.md)を参照してください。
+その前提となる配送probeは[CLIENT_DELIVERY_VALIDATION.md](CLIENT_DELIVERY_VALIDATION.md)を参照してください。

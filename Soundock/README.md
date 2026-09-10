@@ -28,6 +28,21 @@
 このスクリプトはhost test、appとdriverのDebug build、ローカルテスト用ad-hoc署名、署名検証を行います。
 生成物はGit管理外の`.build/`へ出力されます。
 
+active consumerだけを包含できることの実機検証は、製品driverを変更せず次で実行します。
+
+```sh
+./Scripts/run-process-stem-probe.sh
+```
+
+低音量のヘッドホンと48 kHzの通常出力が必要です。詳細と合否基準は
+[包含process tapの独立stem検証](docs/PROCESS_STEM_VALIDATION.md)を参照してください。
+
+開発版app/driver/helperを導入した後のN-process共通mix検証は、
+[共通mixの実機検証](docs/COMMON_MIX_VALIDATION.md)に従います。この試験はSoundock Dev Virtual Deviceを
+実際の入力として使うため、上記probeとは別に開発版の導入とMacの再起動が必要です。
+
+[単一deviceのclient別配送検証](docs/CLIENT_DELIVERY_VALIDATION.md)は、却下したclient別PCM方式の実機根拠です。
+
 System Audio Recording権限をbuild間で安定させたい場合は、KeychainにあるApple Development証明書名を
 `SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY`へ指定できます。未指定時は証明書不要のad-hoc署名です。
 
@@ -114,6 +129,8 @@ sudo ./Scripts/uninstall-soundock.sh --apply
 - [実装状況](docs/STATUS.md) — 現在動く範囲、検証済み環境、既知制約
 - [現行アーキテクチャ](docs/ARCHITECTURE.md) — 現在の構成と不変条件
 - [ロードマップ](docs/ROADMAP.md) — 未完了の成果と優先順
+- [単一deviceのclient別配送検証](docs/CLIENT_DELIVERY_VALIDATION.md) — HAL I/O段階を分離する手順
+- [N-process共通mixの実機検証](docs/COMMON_MIX_VALIDATION.md) — 開発版の共通音声配送を判定する手順
 - [リリース手順](docs/RELEASING.md) — maintainer向け署名・pkg・公証手順
 - [ADR](docs/adr/README.md) — 重要な技術判断とその理由
 - [変更履歴](CHANGELOG.md) — リリースごとの利用者影響

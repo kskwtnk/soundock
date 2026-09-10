@@ -17,11 +17,13 @@ A minimal user-space driver.
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
+#include <os/log.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/syslog.h>
 
-#include "Shared/SoundockDriverRingEndpoint.h"
+#include "Shared/SoundockClientDeliveryProbe.h"
 #include "Shared/SoundockDriverControlClient.h"
 
 //==================================================================================================
@@ -162,9 +164,11 @@ static Float64								gDevice_HostTicksPerFrame		= 0.0;
 static UInt64								gDevice_NumberTimeStamps		= 0;
 static Float64								gDevice_AnchorSampleTime		= 0.0;
 static UInt64								gDevice_AnchorHostTime			= 0;
-static SoundockDriverRingEndpoint			gDevice_OutputRingEndpoint		= { 0 };
-static SoundockDriverRingEndpoint			gDevice_InputRingEndpoint		= { 0 };
 static SoundockDriverControlClient			gDevice_ControlClient			= { 0 };
+#if DEBUG
+static _Atomic(UInt32)						gDevice_ClientDeliveryProbeMode =
+											kSoundockClientDeliveryProbeOff;
+#endif
 
 static bool									gStream_Input_IsActive			= true;
 static bool									gStream_Output_IsActive			= true;
@@ -454,15 +458,8 @@ static OSStatus	SoundockDriver_Initialize(AudioServerPlugInDriverRef inDriver, A
 	Float64 theHostClockFrequency = (Float64)theTimeBaseInfo.denom / (Float64)theTimeBaseInfo.numer;
 	theHostClockFrequency *= 1000000000.0;
 	gDevice_HostTicksPerFrame = theHostClockFrequency / gDevice_SampleRate;
-	// Keep both control-plane mappings for the Phase 3 ABI. The system/output
-	// ring is no longer consumed by a HAL output stream.
-	SoundockDriverRingEndpointInitialize(&gDevice_OutputRingEndpoint);
-	SoundockDriverRingEndpointInitialize(&gDevice_InputRingEndpoint);
-	(void)SoundockDriverControlClientStart(
-		&gDevice_ControlClient,
-		&gDevice_OutputRingEndpoint,
-		&gDevice_InputRingEndpoint
-	);
+	// The v3 control client publishes a fresh bank of per-client input rings.
+	(void)SoundockDriverControlClientStart(&gDevice_ControlClient);
 	
 Done:
 	return theAnswer;
@@ -507,13 +504,7 @@ Done:
 
 static OSStatus	SoundockDriver_AddDeviceClient(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, const AudioServerPlugInClientInfo* inClientInfo)
 {
-	//	This method is used to inform the driver about a new client that is using the given device.
-	//	This allows the device to act differently depending on who the client is. This driver does
-	//	not need to track the clients using the device, so we just check the arguments and return
-	//	successfully.
-	
-	#pragma unused(inClientInfo)
-	
+    // Register identity on the non-RT serialized control queue.
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	
@@ -521,24 +512,32 @@ static OSStatus	SoundockDriver_AddDeviceClient(AudioServerPlugInDriverRef inDriv
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_AddDeviceClient: bad driver reference");
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_AddDeviceClient: bad device ID");
 
+	if(inClientInfo) {
+        // Copy the optional bundle identity while HAL owns mBundleID; no retained
+        // CF object reaches RT. Truncation affects diagnostics only, never routing.
+        char bundle[256] = {0};
+        if(inClientInfo->mBundleID) (void)CFStringGetCString(inClientInfo->mBundleID,
+            bundle, sizeof(bundle), kCFStringEncodingUTF8);
+        bundle[sizeof(bundle)-1] = 0;
+        SoundockDriverControlClientAdd(&gDevice_ControlClient,
+            inClientInfo->mClientID, inClientInfo->mProcessID, bundle);
+    }
+
 Done:
 	return theAnswer;
 }
 
 static OSStatus	SoundockDriver_RemoveDeviceClient(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, const AudioServerPlugInClientInfo* inClientInfo)
 {
-	//	This method is used to inform the driver about a client that is no longer using the given
-	//	device. This driver does not track clients, so we just check the arguments and return
-	//	successfully.
-	
-	#pragma unused(inClientInfo)
-	
+    // Removing identity revokes delivery before this call returns.
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_RemoveDeviceClient: bad driver reference");
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_RemoveDeviceClient: bad device ID");
+
+	if(inClientInfo) SoundockDriverControlClientRemove(&gDevice_ControlClient, inClientInfo->mClientID);
 
 Done:
 	return theAnswer;
@@ -1817,6 +1816,10 @@ static Boolean	SoundockDriver_HasDeviceProperty(AudioServerPlugInDriverRef inDri
 		case kAudioDevicePropertyZeroTimeStampPeriod:
 		case kAudioDevicePropertyIcon:
 		case kAudioDevicePropertyStreams:
+#if DEBUG
+		case kAudioObjectPropertyCustomPropertyInfoList:
+		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
+#endif
 			theAnswer = true;
 			break;
 			
@@ -1887,6 +1890,16 @@ static OSStatus	SoundockDriver_IsDevicePropertySettable(AudioServerPlugInDriverR
 		case kAudioDevicePropertyIcon:
 			*outIsSettable = false;
 			break;
+
+#if DEBUG
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			*outIsSettable = false;
+			break;
+
+		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
+			*outIsSettable = true;
+			break;
+#endif
 		
 		case kAudioDevicePropertyNominalSampleRate:
 			*outIsSettable = true;
@@ -2054,6 +2067,16 @@ static OSStatus	SoundockDriver_GetDevicePropertyDataSize(AudioServerPlugInDriver
 		case kAudioDevicePropertyIcon:
 			*outDataSize = sizeof(CFURLRef);
 			break;
+
+#if DEBUG
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
+			break;
+
+		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
+			*outDataSize = sizeof(CFStringRef);
+			break;
+#endif
 
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;
@@ -2479,6 +2502,36 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 				*outDataSize = sizeof(CFURLRef);
 			}
 			break;
+
+#if DEBUG
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			FailWithAction(inDataSize < sizeof(AudioServerPlugInCustomPropertyInfo), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the custom property list");
+			((AudioServerPlugInCustomPropertyInfo*)outData)->mSelector =
+				SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY;
+			((AudioServerPlugInCustomPropertyInfo*)outData)->mPropertyDataType =
+				kAudioServerPlugInCustomPropertyDataTypeCFString;
+			((AudioServerPlugInCustomPropertyInfo*)outData)->mQualifierDataType =
+				kAudioServerPlugInCustomPropertyDataTypeNone;
+			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
+			break;
+
+		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
+			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the delivery probe mode");
+			{
+				const UInt32 mode = atomic_load_explicit(
+					&gDevice_ClientDeliveryProbeMode, memory_order_acquire);
+				CFStringRef value = CFSTR("off");
+				if(mode == kSoundockClientDeliveryProbeReadInput)
+					value = CFSTR("read-input");
+				else if(mode == kSoundockClientDeliveryProbeProcessInputInPlace)
+					value = CFSTR("process-input-in-place");
+				else if(mode == kSoundockClientDeliveryProbeProcessInputOutOfPlace)
+					value = CFSTR("process-input-out-of-place");
+				*((CFStringRef*)outData) = value;
+				*outDataSize = sizeof(CFStringRef);
+			}
+			break;
+#endif
 			
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;
@@ -2537,6 +2590,39 @@ static OSStatus	SoundockDriver_SetDevicePropertyData(AudioServerPlugInDriverRef 
 				dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ gPlugIn_Host->RequestDeviceConfigurationChange(gPlugIn_Host, kObjectID_Device, theNewSampleRate, NULL); });
 			}
 			break;
+
+#if DEBUG
+		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
+			FailWithAction(inDataSize != sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_SetDevicePropertyData: wrong delivery probe mode size");
+			FailWithAction(inData == NULL || *((CFStringRef const*)inData) == NULL,
+				theAnswer = kAudioHardwareIllegalOperationError, Done,
+				"SoundockDriver_SetDevicePropertyData: missing delivery probe mode");
+			{
+				const CFStringRef value = *((CFStringRef const*)inData);
+				UInt32 mode = kSoundockClientDeliveryProbeModeCount;
+				if(CFStringCompare(value, CFSTR("off"), 0) == kCFCompareEqualTo)
+					mode = kSoundockClientDeliveryProbeOff;
+				else if(CFStringCompare(value, CFSTR("read-input"), 0) == kCFCompareEqualTo)
+					mode = kSoundockClientDeliveryProbeReadInput;
+				else if(CFStringCompare(value, CFSTR("process-input-in-place"), 0) == kCFCompareEqualTo)
+					mode = kSoundockClientDeliveryProbeProcessInputInPlace;
+				else if(CFStringCompare(value, CFSTR("process-input-out-of-place"), 0) == kCFCompareEqualTo)
+					mode = kSoundockClientDeliveryProbeProcessInputOutOfPlace;
+				FailWithAction(mode >= kSoundockClientDeliveryProbeModeCount,
+					theAnswer = kAudioHardwareIllegalOperationError, Done,
+					"SoundockDriver_SetDevicePropertyData: invalid delivery probe mode");
+				pthread_mutex_lock(&gDevice_IOMutex);
+				const bool running = gDevice_IOIsRunning != 0u;
+				pthread_mutex_unlock(&gDevice_IOMutex);
+				FailWithAction(running, theAnswer = kAudioHardwareIllegalOperationError,
+					Done, "SoundockDriver_SetDevicePropertyData: delivery probe changed while IO runs");
+				atomic_store_explicit(
+					&gDevice_ClientDeliveryProbeMode, mode, memory_order_release);
+				*outNumberPropertiesChanged = 1u;
+				outChangedAddresses[0] = *inAddress;
+			}
+			break;
+#endif
 		
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;
@@ -3931,10 +4017,10 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	//	So, work only needs to be done when the first client starts. All subsequent starts simply
 	//	increment the counter.
 	
-	#pragma unused(inClientID)
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
+	bool deviceStarted = false;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_StartIO: bad driver reference");
@@ -3953,6 +4039,7 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	{
 		//	We need to start the hardware, which in this case is just anchoring the time line.
 		gDevice_IOIsRunning = 1;
+		deviceStarted = true;
 		gDevice_NumberTimeStamps = 0;
 		gDevice_AnchorSampleTime = 0;
 		gDevice_AnchorHostTime = mach_absolute_time();
@@ -3966,6 +4053,13 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	//	unlock the state lock
 	pthread_mutex_unlock(&gPlugIn_StateMutex);
 	
+	if(theAnswer == 0)
+	{
+		if(deviceStarted)
+			SoundockDriverControlClientDeviceStarted(&gDevice_ControlClient);
+		SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, true);
+	}
+
 Done:
 	return theAnswer;
 }
@@ -3975,10 +4069,10 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	//	This call tells the device that the client has stopped IO. The driver can stop the hardware
 	//	once all clients have stopped.
 	
-	#pragma unused(inClientID)
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
+	bool deviceStopped = false;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_StopIO: bad driver reference");
@@ -3990,13 +4084,17 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	//	figure out what we need to do
 	if(gDevice_IOIsRunning == 0)
 	{
-		//	underflowing is an error
-		theAnswer = kAudioHardwareIllegalOperationError;
+		// Some HAL versions issue one StopIO per IOProc even when they issued
+		// only one StartIO for the device. The device is already stopped, so
+		// tolerate the extra callback and let the per-client registry consume
+		// it as a no-op instead of leaving a stale route behind.
+		theAnswer = 0;
 	}
 	else if(gDevice_IOIsRunning == 1)
 	{
 		//	We need to stop the hardware, which in this case means that there's nothing to do.
 		gDevice_IOIsRunning = 0;
+		deviceStopped = true;
 	}
 	else
 	{
@@ -4007,6 +4105,14 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	//	unlock the state lock
 	pthread_mutex_unlock(&gPlugIn_StateMutex);
 	
+	if(theAnswer == 0)
+	{
+		if(deviceStopped)
+			SoundockDriverControlClientDeviceStopped(&gDevice_ControlClient, inClientID);
+		else
+			SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, false);
+	}
+
 Done:
 	return theAnswer;
 }
@@ -4064,10 +4170,33 @@ Done:
 	return theAnswer;
 }
 
+#if DEBUG
+static void SoundockDriver_FillClientDeliveryProbe(
+	UInt32 inClientID,
+	UInt32 inIOBufferFrameSize,
+	void* outBuffer)
+{
+	if(outBuffer == NULL)
+		return;
+	// Knuth's multiplicative hash spreads neighboring HAL client IDs. The two
+	// channel DC values let the offline analyzer identify whether each IO
+	// context received a distinct result without allocation, locks, or logging.
+	const UInt32 signature = inClientID * UINT32_C(2654435761);
+	const Float32 left = 0.05f + 0.15f * (Float32)(signature & 0xffffu) / 65535.0f;
+	const Float32 right = 0.05f + 0.15f * (Float32)(signature >> 16u) / 65535.0f;
+	Float32* frames = outBuffer;
+	for(UInt32 frame = 0; frame < inIOBufferFrameSize; ++frame)
+	{
+		frames[2u * frame] = left;
+		frames[2u * frame + 1u] = right;
+	}
+}
+#endif
+
 static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID, UInt32 inOperationID, Boolean* outWillDo, Boolean* outWillDoInPlace)
 {
-	//	This method returns whether or not the device will do a given IO operation. This device is
-	//	input-only and only serves the App→Driver mixed-audio ring.
+	//	ReadInput clears the native buffer. ProcessInput reads the client's copy
+	//	of the common mix into its secondary canonical buffer.
 	
 	#pragma unused(inClientID)
 	
@@ -4081,11 +4210,24 @@ static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDr
 	//	figure out if we support the operation
 	bool willDo = false;
 	bool willDoInPlace = true;
+#if DEBUG
+	const UInt32 probeMode = atomic_load_explicit(
+		&gDevice_ClientDeliveryProbeMode, memory_order_acquire);
+#else
+	const UInt32 probeMode = kSoundockClientDeliveryProbeOff;
+#endif
 	switch(inOperationID)
 	{
 		case kAudioServerPlugInIOOperationReadInput:
 			willDo = true;
 			willDoInPlace = true;
+			break;
+		case kAudioServerPlugInIOOperationProcessInput:
+			willDo = probeMode != kSoundockClientDeliveryProbeReadInput;
+			// Normal routing and probe mode 3 use a distinct secondary result.
+			// Probe mode 2 tests whether the main canonical buffer is client-local.
+			willDoInPlace =
+				probeMode == kSoundockClientDeliveryProbeProcessInputInPlace;
 			break;
 			
 	};
@@ -4098,6 +4240,15 @@ static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDr
 	if(outWillDoInPlace != NULL)
 	{
 		*outWillDoInPlace = willDoInPlace;
+	}
+	if(inOperationID == kAudioServerPlugInIOOperationProcessInput)
+	{
+		// WillDoIOOperation is outside the realtime cycle. Keep one explicit
+		// record of the contract the HAL received so a field test can verify
+		// that ProcessInput is actually requested out-of-place per client.
+		os_log_info(OS_LOG_DEFAULT,
+		            "Soundock ProcessInput contract client %u will-do %d in-place %d",
+		            inClientID, willDo, willDoInPlace);
 	}
 
 Done:
@@ -4124,10 +4275,10 @@ Done:
 
 static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, AudioObjectID inStreamObjectID, UInt32 inClientID, UInt32 inOperationID, UInt32 inIOBufferFrameSize, const AudioServerPlugInIOCycleInfo* inIOCycleInfo, void* ioMainBuffer, void* ioSecondaryBuffer)
 {
-	//	This is called to actually perform a given operation. The only operation supported by this
-	//	device is reading the mixed virtual input.
+	//	ReadInput establishes a silent native buffer. ProcessInput then reads the
+	//	client's identical copy of the common mix into the canonical buffer.
 	
-	#pragma unused(inClientID, inIOCycleInfo, ioSecondaryBuffer)
+	#pragma unused(inIOCycleInfo)
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
@@ -4137,15 +4288,54 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad device ID");
 	FailWithAction(inStreamObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad stream ID");
 
-	//	clear the buffer if this is kAudioServerPlugInIOOperationReadInput
+	// HAL may share the native ReadInput buffer between clients. ProcessInput is
+	// retained for active-client observation and isolated SPSC consumption; all
+	// client rings contain the same common PCM.
+	#if DEBUG
+	const UInt32 probeMode = atomic_load_explicit(
+		&gDevice_ClientDeliveryProbeMode, memory_order_acquire);
+	#endif
 	if(inOperationID == kAudioServerPlugInIOOperationReadInput)
 	{
-		(void)SoundockDriverRingEndpointReadWithSilenceAndTargetFill(
-			&gDevice_InputRingEndpoint,
-			(float *)ioMainBuffer,
-			inIOBufferFrameSize,
-			4096u
-		);
+		#if DEBUG
+		if(probeMode == kSoundockClientDeliveryProbeReadInput)
+			SoundockDriver_FillClientDeliveryProbe(
+				inClientID, inIOBufferFrameSize, ioMainBuffer);
+		else
+		#endif
+		if(ioMainBuffer != NULL)
+			memset(ioMainBuffer, 0, (size_t)inIOBufferFrameSize * 2u * sizeof(Float32));
+	}
+	else if(inOperationID == kAudioServerPlugInIOOperationProcessInput)
+	{
+		#if DEBUG
+		if(probeMode == kSoundockClientDeliveryProbeProcessInputInPlace)
+		{
+			SoundockDriver_FillClientDeliveryProbe(
+				inClientID, inIOBufferFrameSize, ioMainBuffer);
+			return noErr;
+		}
+		if(probeMode == kSoundockClientDeliveryProbeProcessInputOutOfPlace)
+		{
+			SoundockDriver_FillClientDeliveryProbe(
+				inClientID, inIOBufferFrameSize, ioSecondaryBuffer);
+			return noErr;
+		}
+		#endif
+		// This call only publishes an atomic client ID; all registry/XPC work is non-realtime.
+		SoundockDriverControlClientObserveProcessInput(&gDevice_ControlClient, inClientID);
+		// ProcessInput is advertised out-of-place above. Never write the main
+		// buffer here: CoreAudio can share it across input clients. If a broken
+		// host omits the required secondary buffer, fail closed with silence.
+		if(ioSecondaryBuffer != NULL)
+		{
+			(void)SoundockRouteRead(&gDevice_ControlClient.routes, inClientID,
+				(float *)ioSecondaryBuffer, inIOBufferFrameSize);
+		}
+		else if(ioMainBuffer != NULL)
+		{
+			memset(ioMainBuffer, 0, (size_t)inIOBufferFrameSize * 2u * sizeof(Float32));
+		}
 	}
 
 Done:

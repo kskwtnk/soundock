@@ -1,0 +1,225 @@
+#include "SoundockMixer.h"
+#include "SoundockRoutes.h"
+#include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+static SoundockRouteBank *make_bank(SoundockConsumerSnapshot s)
+{
+    void *b = NULL;
+    assert(!posix_memalign(&b, 128, SoundockRouteBankSize(s.count)));
+    assert(SoundockRouteBankInitialize(b, SoundockRouteBankSize(s.count), s));
+    return b;
+}
+static void registry(void)
+{
+    SoundockClientRegistry r = {.revision = 1};
+    assert(SoundockRegistrySnapshot(&r).count == 0);
+    assert(!SoundockRegistryRemove(&r, 99));
+    assert(!SoundockRegistryAdd(&r, 0, 10));
+    assert(SoundockRegistryAdd(&r, 100, 500));
+    assert(SoundockRegistrySnapshot(&r).count == 0);
+    assert(SoundockRegistryIO(&r, 100, true));
+    assert(SoundockRegistrySnapshot(&r).count == 1);
+    assert(SoundockRegistryAdd(&r, 101, 500));
+    assert(SoundockRegistryIO(&r, 101, true));
+    SoundockConsumerSnapshot s = SoundockRegistrySnapshot(&r);
+    assert(s.count == 2 && s.clients[0].pid == s.clients[1].pid);
+    uint64_t old = s.clients[0].incarnation, revision = s.revision;
+    assert(SoundockRegistryRemove(&r, 100));
+    assert(!SoundockRegistryRemove(&r, 100));
+    assert(SoundockRegistryAdd(&r, 100, 501));
+    assert(SoundockRegistryIO(&r, 100, true));
+    s = SoundockRegistrySnapshot(&r);
+    assert(s.clients[0].incarnation != old && s.revision > revision);
+    assert(SoundockRegistryIO(&r, 100, false));
+    const uint64_t stopped_revision = r.revision;
+    assert(SoundockRegistryIO(&r, 100, false));
+    assert(r.revision == stopped_revision);
+    assert(!SoundockRegistryIO(&r, 999, false));
+
+    // A real HAL may add a second IOProc while device IO is already running
+    // without issuing a second StartIO. ProcessInput observation must make that
+    // client active, while a later StartIO remains idempotent and StopIO
+    // balances it once.
+    SoundockClientRegistry observed = {.revision = 1};
+    assert(SoundockRegistryAdd(&observed, 200, 700));
+    assert(SoundockRegistryIO(&observed, 200, true));
+    assert(SoundockRegistryAdd(&observed, 201, 701));
+    assert(SoundockRegistryObserveInputClient(&observed, 201));
+    assert(SoundockRegistrySnapshot(&observed).count == 2);
+    // The observed HAL sequence omits StartIO and sends StopIO directly.
+    assert(SoundockRegistryIO(&observed, 201, false));
+    assert(SoundockRegistrySnapshot(&observed).count == 1);
+
+    // HAL can register all IOProcs before the single StartIO for the device.
+    // Registration alone is not evidence that an IOProc is consuming input:
+    // only the explicit StartIO or a ProcessInput observation activates it.
+    SoundockClientRegistry pending = {.revision = 1};
+    assert(SoundockRegistryAdd(&pending, 300, 800));
+    assert(SoundockRegistryAdd(&pending, 301, 801));
+    assert(SoundockRegistrySnapshot(&pending).count == 0);
+    assert(SoundockRegistryIO(&pending, 300, true));
+    assert(SoundockRegistrySnapshot(&pending).count == 1);
+    assert(SoundockRegistryObserveInputClient(&pending, 301));
+    assert(SoundockRegistrySnapshot(&pending).count == 2);
+    // A later StartIO for the observed client is the same activation.
+    assert(SoundockRegistryIO(&pending, 301, true));
+    assert(SoundockRegistryIO(&pending, 301, false));
+    assert(SoundockRegistrySnapshot(&pending).count == 1);
+
+    // A noisy HAL can leave many live but idle registrations in the roster.
+    // One explicit StartIO must not turn those identities into consumers.
+    SoundockClientRegistry noisy = {.revision = 1};
+    for (unsigned i = 0; i < 22; i++)
+        assert(SoundockRegistryAdd(&noisy, 500 + i, 1800 + (int32_t)i));
+    assert(SoundockRegistryIO(&noisy, 500, true));
+    assert(SoundockRegistrySnapshot(&noisy).count == 1);
+    assert(SoundockRegistryObserveInputClient(&noisy, 501));
+    assert(SoundockRegistrySnapshot(&noisy).count == 2);
+
+    // A device-level stop is the lifecycle boundary for HAL's asymmetric
+    // StartIO/StopIO callbacks. Keep identities for explicit restart, but do
+    // not retain active state from the previous device run.
+    assert(SoundockRegistryDeviceStopped(&pending));
+    assert(SoundockRegistrySnapshot(&pending).count == 0);
+    assert(SoundockRegistryAdd(&pending, 302, 802));
+    assert(SoundockRegistryAdd(&pending, 303, 803));
+    assert(SoundockRegistryIO(&pending, 302, true));
+    assert(SoundockRegistrySnapshot(&pending).count == 1);
+    assert(SoundockRegistryObserveInputClient(&pending, 303));
+    s = SoundockRegistrySnapshot(&pending);
+    assert(s.count == 2);
+    for (unsigned i = 0; i < s.count; i++)
+        assert(s.clients[i].client_id == 302 || s.clients[i].client_id == 303);
+
+    // If a previous HAL run lost its final StopIO, DeviceStarted must clear
+    // its active state. An explicit StartIO for the old identity remains
+    // valid if HAL reuses it without AddDeviceClient.
+    SoundockClientRegistry recovered = {.revision = 1};
+    assert(SoundockRegistryAdd(&recovered, 400, 900));
+    assert(SoundockRegistryIO(&recovered, 400, true));
+    assert(SoundockRegistryDeviceStarted(&recovered));
+    assert(SoundockRegistrySnapshot(&recovered).count == 0);
+    assert(SoundockRegistryAdd(&recovered, 401, 901));
+    assert(SoundockRegistryIO(&recovered, 400, true));
+    assert(SoundockRegistrySnapshot(&recovered).count == 1);
+
+    assert(SoundockRegistryAdd(&observed, 201, 701));
+    assert(SoundockRegistryObserveInputClient(&observed, 201));
+    assert(SoundockRegistrySnapshot(&observed).count == 2);
+    assert(SoundockRegistryIO(&observed, 201, true));
+    assert(SoundockRegistrySnapshot(&observed).count == 2);
+    assert(SoundockRegistryIO(&observed, 201, false));
+    assert(SoundockRegistrySnapshot(&observed).count == 1);
+
+    for (unsigned i = 2; i < SOUNDOCK_MAX_CLIENTS; i++)
+        assert(SoundockRegistryAdd(&r, 100 + i, 500 + i));
+    assert(!SoundockRegistryAdd(&r, 900, 900));
+    assert(r.capacity_rejections == 1);
+}
+static void routing(void)
+{
+    SoundockConsumerSnapshot s = {
+        .revision = 1,
+        .generation = 8,
+        .count = 4,
+        .clients = {{100, 10, 1}, {101, 20, 2}, {102, 30, 3}, {103, 10, 4}}};
+    SoundockRouteBank *bank = make_bank(s);
+    SoundockRouteView v;
+    SoundockRouteViewInit(&v);
+    v.bank = bank;
+    v.size = SoundockRouteBankSize(s.count);
+    atomic_store(&v.gate, 0);
+    // Every independent client ring receives the same common block.
+    for (unsigned mic = 0; mic < 2; mic++)
+    {
+        float system[10] = {0}, microphone[10] = {0}, mixed[10];
+        for (unsigned j = 0; j < 3; j++)
+            system[2 * j] = system[2 * j + 1] = 0.2f;
+        microphone[8] = microphone[9] = 0.2f;
+        SoundockMixerConfiguration config = {0.5f, 0.5f, true, mic != 0};
+        SoundockMixerProcess(&config, system, 5, microphone, 5, mixed, 5);
+        assert(SoundockRouteWriteAll(&v, 8, mixed, 5) == 5);
+        for (unsigned i = 0; i < 4; i++)
+        {
+            float out[14];
+            memset(out, 0x7f, sizeof(out));
+            assert(SoundockRouteRead(&v, 100 + i, out, 7) == 5);
+            for (unsigned j = 0; j < 3; j++)
+                assert(out[2 * j] == 0.1f);
+            assert(out[6] == 0.0f && out[8] == (mic ? 0.1f : 0));
+            assert(out[10] == 0 && out[13] == 0);
+        }
+    }
+    float tone[2] = {0.25f, 0.5f}, out[2];
+    assert(SoundockRouteWriteAll(&v, 8, tone, 1) == 1);
+    assert(SoundockRouteRead(&v, 100, out, 1) == 1);
+    assert(SoundockRingFillFrames(SoundockRouteRing(bank, 3)) == 1); // independent index
+    assert(SoundockRouteRead(&v, 103, out, 1) == 1);
+    assert(SoundockRouteWriteAll(&v, 7, tone, 1) == 0);
+    assert(SoundockRouteRead(&v, 999, out, 1) == 0 && out[0] == 0);
+    assert(SoundockRouteWriteAll(&v, 8, tone, 1) == 1);
+    atomic_store(&bank->valid, 0);
+    assert(SoundockRouteRead(&v, 100, out, 1) == 0 && out[0] == 0);
+    SoundockRouteClose(&v);
+    free(bank);
+    s.generation = 9;
+    v.bank = make_bank(s);
+    atomic_store(&v.gate, 0);
+    assert(SoundockRouteRead(&v, 100, out, 1) == 0 && out[0] == 0);
+    float *full=calloc(SOUNDOCK_ROUTE_FRAMES*2,sizeof(float));assert(full);
+    assert(SoundockRouteWriteAll(&v,9,full,SOUNDOCK_ROUTE_FRAMES)==SOUNDOCK_ROUTE_FRAMES);
+    assert(SoundockRouteWriteAll(&v,9,tone,1)==0); // all full: drop newest independently
+    assert(SoundockRouteRead(&v,101,out,1)==1&&out[0]==0);free(full);
+    assert(!SoundockRouteBankValidate(v.bank,v.size,8));
+    v.bank->abi=2;assert(!SoundockRouteBankValidate(v.bank,v.size,9));v.bank->abi=3;
+    SoundockRouteClose(&v);
+    free(v.bank);
+    s.count = 0;
+    bank = make_bank(s);
+    assert(SoundockRouteBankValidate(bank, SoundockRouteBankSize(0), 9));
+    free(bank);
+}
+static SoundockRouteView concurrent;
+static _Atomic(bool) finish;
+static void *reader(void *unused)
+{
+    (void)unused;
+    float out[128];
+    while (!atomic_load(&finish))
+        SoundockRouteRead(&concurrent, 100, out, 64);
+    return NULL;
+}
+static void race(void)
+{
+    SoundockConsumerSnapshot s = {
+        .revision = 1, .generation = 1, .count = 1, .clients = {{100, 10, 1}}};
+    SoundockRouteViewInit(&concurrent);
+    concurrent.bank = make_bank(s);
+    atomic_store(&concurrent.gate, 0);
+    pthread_t thread;
+    assert(!pthread_create(&thread, NULL, reader, NULL));
+    for (unsigned i = 0; i < 1000; i++)
+    {
+        SoundockRouteClose(&concurrent);
+        free(concurrent.bank);
+        s.generation++;
+        s.clients[0].incarnation++;
+        concurrent.bank = make_bank(s);
+        atomic_store_explicit(&concurrent.gate, 0, memory_order_release);
+    }
+    SoundockRouteClose(&concurrent);
+    free(concurrent.bank);
+    concurrent.bank = NULL;
+    atomic_store(&finish, true);
+    assert(!pthread_join(thread, NULL));
+}
+int main(void)
+{
+    registry();
+    routing();
+    race();
+    puts("Client registry, common fan-out, independent rings, generation and revoke race tests "
+         "passed");
+}

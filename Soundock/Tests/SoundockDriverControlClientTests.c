@@ -38,8 +38,6 @@ static xpc_connection_t TestCreateConnection(const char *name, dispatch_queue_t 
 #undef xpc_connection_create_mach_service
 
 static SoundockDriverControlClient client;
-static SoundockDriverRingEndpoint output_endpoint;
-static SoundockDriverRingEndpoint input_endpoint;
 
 static void wait_for(dispatch_semaphore_t signal)
 {
@@ -47,7 +45,7 @@ static void wait_for(dispatch_semaphore_t signal)
     {
         fprintf(stderr, "Driver did not recover: lookups=%u, input_mapping=%s\n",
             atomic_load(&lookups),
-            atomic_load(&input_endpoint.published_mapping) == NULL ? "absent" : "published");
+            client.routes.bank == NULL ? "absent" : "published");
         exit(1);
     }
 }
@@ -57,12 +55,13 @@ int main(void)
     dispatch_queue_t queue = dispatch_queue_create("soundock.test.helper", DISPATCH_QUEUE_SERIAL);
     dispatch_semaphore_t ready = dispatch_semaphore_create(0);
     const size_t page = (size_t)sysconf(_SC_PAGESIZE);
-    const size_t size = (SoundockRingRequiredSize(16384) + page - 1) & ~(page - 1);
+    const size_t size = (SoundockRouteBankSize(1) + page - 1) & ~(page - 1);
     void *system = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
     void *mixed = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
     assert(system != MAP_FAILED && mixed != MAP_FAILED);
-    assert(SoundockRingInitialize(system, size, 16384, 7) == kSoundockRingStatusOK);
-    assert(SoundockRingInitialize(mixed, size, 16384, 7) == kSoundockRingStatusOK);
+    const int32_t test_pid = (int32_t)getpid();
+    SoundockConsumerSnapshot snapshot={.revision=3,.generation=7,.count=1,.clients={{100,test_pid,1}}};
+    assert(SoundockRouteBankInitialize(mixed,size,snapshot));
     xpc_object_t configuration = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(configuration, SOUNDOCK_CONTROL_KEY_COMMAND, SOUNDOCK_CONTROL_COMMAND_CONFIGURE);
     xpc_dictionary_set_uint64(configuration, SOUNDOCK_CONTROL_KEY_VERSION, SOUNDOCK_CONTROL_PROTOCOL_VERSION);
@@ -70,8 +69,8 @@ int main(void)
     xpc_dictionary_set_uint64(configuration, SOUNDOCK_CONTROL_KEY_MAPPED_SIZE, size);
     xpc_object_t system_object = xpc_shmem_create(system, size);
     xpc_object_t mixed_object = xpc_shmem_create(mixed, size);
-    xpc_dictionary_set_value(configuration, SOUNDOCK_CONTROL_KEY_SYSTEM_RING, system_object);
-    xpc_dictionary_set_value(configuration, SOUNDOCK_CONTROL_KEY_MIXED_RING, mixed_object);
+    xpc_dictionary_set_value(configuration, SOUNDOCK_CONTROL_KEY_ROUTES, mixed_object);
+    xpc_dictionary_set_uint64(configuration, SOUNDOCK_CONTROL_KEY_REVISION, 3);
     xpc_release(system_object);
     xpc_release(mixed_object);
 
@@ -97,17 +96,17 @@ int main(void)
     });
     xpc_connection_activate(listener);
     test_endpoint = xpc_endpoint_create(listener);
-    SoundockDriverRingEndpointInitialize(&output_endpoint);
-    SoundockDriverRingEndpointInitialize(&input_endpoint);
-    assert(SoundockDriverControlClientStart(&client, &output_endpoint, &input_endpoint));
+    assert(SoundockDriverControlClientStart(&client));
+    SoundockDriverControlClientAdd(&client,100,test_pid,"test.consumer");
+    SoundockDriverControlClientIO(&client,100,true);
     wait_for(ready);
     assert(atomic_load(&lookups) >= 2);
     assert(atomic_load(&lookup_flags) == XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
 
     float source[4] = {0.25f, -0.25f, 0.5f, -0.5f};
     float destination[4] = {0};
-    assert(SoundockRingWrite(mixed, size, 7, source, 2).frames == 2);
-    assert(SoundockDriverRingEndpointReadWithSilence(&input_endpoint, destination, 2).frames == 2);
+    assert(SoundockRingWrite(SoundockRouteRing(mixed,0), SoundockRouteStride(), 7, source, 2).frames == 2);
+    assert(SoundockRouteRead(&client.routes,100,destination,2) == 2);
     assert(memcmp(source, destination, sizeof(source)) == 0);
 
     // A helper interruption must revoke immediately, then establish a fresh
@@ -116,19 +115,20 @@ int main(void)
         SoundockDriverControlClientHandleEvent(&client, (xpc_object_t)XPC_ERROR_CONNECTION_INTERRUPTED);
     });
     memset(destination, 0x7f, sizeof(destination));
-    assert(SoundockDriverRingEndpointReadWithSilence(&input_endpoint, destination, 2).frames == 0);
+    assert(SoundockRouteRead(&client.routes,100,destination,2) == 0);
     assert(destination[0] == 0 && destination[3] == 0);
     wait_for(ready);
-    assert(SoundockRingWrite(mixed, size, 7, source, 2).frames == 2);
-    assert(SoundockDriverRingEndpointReadWithSilence(&input_endpoint, destination, 2).frames == 2);
+    assert(SoundockRingWrite(SoundockRouteRing(mixed,0), SoundockRouteStride(), 7, source, 2).frames == 2);
+    assert(SoundockRouteRead(&client.routes,100,destination,2) == 2);
 
     // Invalid configuration must close the endpoint, never acknowledge ready.
     dispatch_sync(client.control_queue, ^{
         xpc_object_t invalid = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_uint64(invalid,SOUNDOCK_CONTROL_KEY_REVISION,3);
         SoundockDriverControlClientConfigure(&client, invalid);
         xpc_release(invalid);
     });
-    assert(SoundockDriverRingEndpointReadWithSilence(&input_endpoint, destination, 2).frames == 0);
+    assert(SoundockRouteRead(&client.routes,100,destination,2) == 0);
     assert(destination[0] == 0 && destination[3] == 0);
 
     // Stop during a scheduled retry must leave the endpoint closed.
@@ -143,7 +143,7 @@ int main(void)
     });
     wait_for(settled);
     assert(atomic_load(&lookups) == stopped_lookups);
-    assert(SoundockDriverRingEndpointReadWithSilence(&input_endpoint, destination, 2).frames == 0);
+    assert(SoundockRouteRead(&client.routes,100,destination,2) == 0);
     puts("Driver control retry, mapping, acknowledgement, revoke and stop tests passed");
     return 0;
 }

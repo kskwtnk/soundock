@@ -1,12 +1,69 @@
 # ロードマップ
 
-更新日: 2026-09-07
+更新日: 2026-09-10
 
 現在の実装と検証済み範囲は[STATUS.md](STATUS.md)を参照してください。この文書には未完了の成果だけを、
 利用者への影響が大きい順に記載します。完了した項目は削除し、必要な結果だけを`STATUS.md`または
 `CHANGELOG.md`へ反映します。
 
-## 1. 導入・更新・削除の成立確認
+## 0. 音声歪みの原因分離と品質改善
+
+MeetとChatGPT Liveの双方向経路は成立しましたが、会議用途で許容できない強い歪みがあります。gainを先に
+推測調整せず、同じ入力をtap直後、mic mix直後、App→Driver ring、virtual input録音で比較し、最初に壊れる
+段階を特定します。Meet単独ではphysical micとbrowser再生音が正常で、ChatGPT起動またはGPT-Live発話開始付近から
+劣化したという実機結果を、再現条件の基準にします。
+
+成果:
+
+- systemのみ、micのみ、system + micを分けた再現fixture
+- 各段階のpeak、clipped sample、無音gap、sample discontinuity、ring fillとunderrun/overrunの記録
+- process tap、physical mic、virtual device間のclock差の測定
+- 特定した原因に限定したgain、buffering、drift補正またはASRC
+
+最初の検証順序:
+
+1. Meetだけを起動し、physical micとbrowser再生音が正常な基準録音を取る
+2. ChatGPTを起動するがLiveを開始せず、route/client変更時点の録音とring統計を取る
+3. GPT-Liveを開始して待機させ、input開始時点の録音とring統計を取る
+4. GPT-Liveに発話させ、output開始の前後を同じ録音内で比較する
+5. 最初に劣化した段階で、tap直後、mic mix直後、App→Driver ring、virtual inputを比較する
+
+合格条件:
+
+- どの段階で歪みが発生するかを同じ音源の定量比較で説明できる
+- Meet + ChatGPT Liveで発話が明瞭で、持続的なcrackle、clip、音切れがない
+- callbackのallocation、lock、同期IPC禁止を維持する
+- 音質改善とecho cancellationの効果を混同しない
+
+## 1. N-process共通mixとecho cancellationの成立確認
+
+単一input streamのclient別PCM配送は、legacy IOProcとAUHALを使った6経路の実機probeですべて不成立でした。
+次はactive processごとの包含tapから共通sumを作り、1つのvirtual inputへ
+`physical mic + sum(all active consumer outputs)`を返します。固定されたアプリ名、process数上限、対象・除外UIは
+設けません。各consumer自身の再生成分は、そのconsumerのecho cancellationによる除去を評価します。
+
+実装・確認済み:
+
+- 全active consumerを含む1本のtapを使うN-process共通mixer
+- 同一の共通PCMをclient別SPSC ringへfan-outする配送
+- consumer開始・終了、tap失敗、権限変更時の安全なroute再構成
+- 2 process fixtureで両clientへ両toneが届く実HAL試験
+- Meet + ChatGPT Liveへphysical micと相手側再生音を双方向に渡す実機試験
+
+未完了:
+
+- 3 process以上と同一PID複数clientの実HAL試験
+- 対応対象ごとのecho cancellationとfeedback品質判定
+
+合格条件:
+
+- 3 process以上でも、全consumerのoutputとphysical micが共通inputへ欠落なく届く
+- ChatGPTと会議アプリが相手のoutputとphysical micを受け取る
+- 各consumerが自分のoutputを再認識せず、持続的なfeedbackを発生させない
+- 対象・除外アプリをSoundock UIで手動指定しない
+- 合格しないconsumerを対応済みと扱わず、Soundock単独の厳密なmix-minusとも表現しない
+
+## 2. 導入・更新・削除の成立確認
 
 配布物が新しいMacで安全に導入・更新・削除できることを確定します。
 
@@ -27,7 +84,7 @@
 - 削除と再起動後にSoundockのapp、音声device、helperが残らない
 - 手順にない`sudo`、coreaudiod停止、SIP無効化を要求しない
 
-## 2. 長時間安定性とclock drift
+## 3. 長時間安定性とclock drift
 
 短時間の実録音だけでなく、独立したsystem tap、物理mic、virtual device clockの差を評価します。
 
@@ -44,7 +101,7 @@
 - 補正を追加する場合もrealtime callbackのallocation、lock、同期IPC禁止を維持する
 - 観測していない環境を「補正不要」または「対応済み」と扱わない
 
-## 3. 障害からの自動復帰
+## 4. 障害からの自動復帰
 
 日常利用中に起きる構成変更から、古い音声を流さず復帰できるようにします。
 
@@ -62,7 +119,7 @@
 - 切断中は無音になり、復帰時は新generationの空ringを使う
 - 利用者がMacを再起動しないと復帰できない状態を、対応済みとして残さない
 
-## 4. 対応環境の確定
+## 5. 対応環境の確定
 
 対応を表明する環境ごとに、導入・権限・基本録音・長時間・復帰試験を行います。
 
@@ -76,7 +133,7 @@
 BluetoothとAirPlayはlatency、可変format、route changeが大きいため、Built-in/USBと同じ品質を
 前提にしません。試験結果に基づき、対応、制限付き対応、非対応を明記します。
 
-## 5. 音声操作と診断
+## 6. 音声操作と診断
 
 実利用で必要性が確認できたものから、mute、gain、meter、limiter、fade、非RT診断を追加します。
 診断を追加する場合、音声sampleや不要な個人情報を保存せず、利用者が明示的に開始したときだけ動作させます。
