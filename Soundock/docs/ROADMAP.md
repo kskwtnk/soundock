@@ -6,27 +6,38 @@
 利用者への影響が大きい順に記載します。完了した項目は削除し、必要な結果だけを`STATUS.md`または
 `CHANGELOG.md`へ反映します。
 
-## 0. 会議アプリとChatGPTの交差routing実機確認
+## 0. 単一deviceのclient別配送経路確定
 
-同じSoundock virtual inputを使う会議アプリとChatGPTへ、互いのoutputとphysical micを交差配信できることを
-実機で確定します。独立した包含process stemとclient別ringはsourceへ実装済みですが、実HAL上の配送と
-実アプリのprocess対応は未確認です。
+同じSoundock virtual inputを使うprocessへ、それぞれ異なるPCMを返せるHAL I/O段階を実機で確定します。
+2026-09-10の交差routing試験では2つの録音が実質同一となり、現在のout-of-place `ProcessInput`方式は
+不合格でした。tapやmixを外したDebug driver固有信号で原因を配送段階だけに限定します。
 
 成果:
 
-- 2つのtone processによるclient別交差routing fixture
-- Zoom、ChatGPT、Safari/Chrome Meetのinput clientとoutput processの対応記録
-- 1/2/3 process、同一PID複数client、mic有無の実HAL結果
+- 2 clientへ固有信号を返すdriver probe
+- `ReadInput`、in-place `ProcessInput`、out-of-place `ProcessInput`の比較
+- client ID、PID、I/O context、録音signatureの対応記録
+
+合格条件:
+
+- 少なくとも1つの公開HAL I/O経路で2 clientの録音signatureが安定して異なる
+- PASSした経路を製品のclient別ring readに採用する
+- 全経路FAILなら単一deviceでの厳密なclient別PCMを不成立として設計判断をやり直す
+
+## 1. N-process交差routing実機確認
+
+配送経路の合格後、active processごとの包含tapから共通sumを作り、各clientには自身のstemだけを引いた
+`mic + sum(all stems) - own stem`を返します。固定されたアプリ名や2 process上限は設けません。
 
 合格条件:
 
 - consumer AにはBのtoneだけ、consumer BにはAのtoneだけが規定閾値で届く
-- ChatGPT入力がphysical micと会議outputを含み、ChatGPT自身のoutputを含まない
-- 会議入力がphysical micとChatGPT outputを含み、会議自身のoutputを含まない
+- 3 process以上でも各clientへ自身以外のstemだけが届く
+- 同一PIDの複数clientは同じmixを独立して受け取る
+- ChatGPTと会議アプリが互いのoutputとphysical micを受け取り、自身のoutputを受け取らない
 - 対象・除外アプリをSoundock UIで手動指定しない
-- 1 processはmicだけ、3 process以上は警告して全routeを無音にする
 
-## 1. 導入・更新・削除の成立確認
+## 2. 導入・更新・削除の成立確認
 
 配布物が新しいMacで安全に導入・更新・削除できることを確定します。
 
@@ -47,7 +58,7 @@
 - 削除と再起動後にSoundockのapp、音声device、helperが残らない
 - 手順にない`sudo`、coreaudiod停止、SIP無効化を要求しない
 
-## 2. 長時間安定性とclock drift
+## 3. 長時間安定性とclock drift
 
 短時間の実録音だけでなく、独立したsystem tap、物理mic、virtual device clockの差を評価します。
 
@@ -64,7 +75,7 @@
 - 補正を追加する場合もrealtime callbackのallocation、lock、同期IPC禁止を維持する
 - 観測していない環境を「補正不要」または「対応済み」と扱わない
 
-## 3. 障害からの自動復帰
+## 4. 障害からの自動復帰
 
 日常利用中に起きる構成変更から、古い音声を流さず復帰できるようにします。
 
@@ -82,7 +93,7 @@
 - 切断中は無音になり、復帰時は新generationの空ringを使う
 - 利用者がMacを再起動しないと復帰できない状態を、対応済みとして残さない
 
-## 4. 対応環境の確定
+## 5. 対応環境の確定
 
 対応を表明する環境ごとに、導入・権限・基本録音・長時間・復帰試験を行います。
 
@@ -96,7 +107,7 @@
 BluetoothとAirPlayはlatency、可変format、route changeが大きいため、Built-in/USBと同じ品質を
 前提にしません。試験結果に基づき、対応、制限付き対応、非対応を明記します。
 
-## 5. 音声操作と診断
+## 6. 音声操作と診断
 
 実利用で必要性が確認できたものから、mute、gain、meter、limiter、fade、非RT診断を追加します。
 診断を追加する場合、音声sampleや不要な個人情報を保存せず、利用者が明示的に開始したときだけ動作させます。

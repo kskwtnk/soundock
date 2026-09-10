@@ -12,6 +12,7 @@
 | 現在のコンポーネント構成、データ経路、安全上の不変条件 | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | これから実装・検証する成果と優先順 | [ROADMAP.md](ROADMAP.md) |
 | 包含process tapの実機手順と定量合否 | [PROCESS_STEM_VALIDATION.md](PROCESS_STEM_VALIDATION.md) |
+| 単一deviceのclient別配送実機手順 | [CLIENT_DELIVERY_VALIDATION.md](CLIENT_DELIVERY_VALIDATION.md) |
 | 開発版のclient別交差routing実機手順 | [CROSS_ROUTE_VALIDATION.md](CROSS_ROUTE_VALIDATION.md) |
 | 重要な技術選択、その背景、代替案 | [ADR](adr/README.md) |
 | maintainer向けの署名、pkg作成、公証、公開 | [RELEASING.md](RELEASING.md) |

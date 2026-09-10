@@ -5,6 +5,11 @@
 この文書は現在の未リリースsourceの構成と、変更時に維持すべき契約を説明します。リリース済み`0.2.0`の
 動作と実機検証境界は[STATUS.md](STATUS.md)、方式の判断理由は[ADR](adr/README.md)を参照してください。
 
+> [!WARNING]
+> 現在の2 process交差routingは実HAL試験でclient別に分離されず、不合格です。以下はsourceに存在する
+> 実験実装の説明であり、採用済み製品設計ではありません。まず`ReadInput`とin/out-of-place `ProcessInput`を
+> 独立probeで比較し、合格した配送経路を使ってprocess数に依存しないN-way routingへ置き換えます。
+
 ## システム構成
 
 ```text

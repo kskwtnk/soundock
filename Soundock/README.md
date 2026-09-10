@@ -41,6 +41,9 @@
 [交差routingの実機検証](docs/CROSS_ROUTE_VALIDATION.md)に従います。この試験はSoundock Dev Virtual Deviceを
 実際の入力として使うため、上記probeとは別に開発版の導入とMacの再起動が必要です。
 
+交差routingを再試験する前に、[単一deviceのclient別配送検証](docs/CLIENT_DELIVERY_VALIDATION.md)で
+HAL I/O段階を確定します。このprobeはDebug driverからclient固有信号を直接返し、tapやmixを検査対象に含めません。
+
 System Audio Recording権限をbuild間で安定させたい場合は、KeychainにあるApple Development証明書名を
 `SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY`へ指定できます。未指定時は証明書不要のad-hoc署名です。
 
@@ -127,6 +130,7 @@ sudo ./Scripts/uninstall-soundock.sh --apply
 - [実装状況](docs/STATUS.md) — 現在動く範囲、検証済み環境、既知制約
 - [現行アーキテクチャ](docs/ARCHITECTURE.md) — 現在の構成と不変条件
 - [ロードマップ](docs/ROADMAP.md) — 未完了の成果と優先順
+- [単一deviceのclient別配送検証](docs/CLIENT_DELIVERY_VALIDATION.md) — HAL I/O段階を分離する手順
 - [交差routingの実機検証](docs/CROSS_ROUTE_VALIDATION.md) — 開発版の二方向音声を判定する手順
 - [リリース手順](docs/RELEASING.md) — maintainer向け署名・pkg・公証手順
 - [ADR](docs/adr/README.md) — 重要な技術判断とその理由

@@ -6,6 +6,7 @@ PROJECT_DIR=$(dirname -- "$SCRIPT_DIR")
 SIGN_IDENTITY=${SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY:--}
 
 /bin/sh "$SCRIPT_DIR/test-routes.sh"
+/bin/sh "$SCRIPT_DIR/test-client-delivery-probe.sh"
 /bin/sh "$SCRIPT_DIR/test-driver-control-client.sh"
 "$SCRIPT_DIR/test-ring-buffer.sh"
 "$SCRIPT_DIR/test-mixer.sh"

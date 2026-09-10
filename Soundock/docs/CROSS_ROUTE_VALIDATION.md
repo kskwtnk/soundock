@@ -11,6 +11,11 @@
 
 アプリ名や除外アプリをSoundockへ登録する操作はありません。Soundock入力を使用中のprocessを自動検出します。
 
+> [!IMPORTANT]
+> 2026-09-10の最初の試験では、A/Bが実質同じ入力を受け取り不合格でした。先に
+> [単一deviceのclient別配送検証](CLIENT_DELIVERY_VALIDATION.md)を実行し、PASSしたHAL I/O経路を製品routingへ
+> 反映するまで、この交差routing試験を再実行しません。
+
 ## 0. 前提と注意
 
 この手順のコマンドは、リポジトリが次の場所にある前提です。

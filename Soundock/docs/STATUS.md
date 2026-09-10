@@ -21,14 +21,14 @@ Debug/Release分離、上書き導入、公証済みpkgを確認しています�
 ## 未リリースsource
 
 会議アプリとChatGPTが同じSoundock inputを使い、互いのoutputとphysical micを受け取るclient別routingを
-実装中です。
+検証中です。
 
 - driverがclient ID、PID、incarnation、active I/Oを追跡
 - helperがprotocol/bank ABI v3のclient別SPSC ringを配布
 - driverがout-of-place `ProcessInput`のsecondary bufferへclient別ringを配送
-- appがactive processごとの包含tapを作り、最大2つのprocessを交差routing
-- 1 process時はmicだけ、3 process以上は意図しない共有を避けて無音
+- appがactive processごとの包含tapを作る実験的な2 process交差routing
 - process/client変更時は全bankをrevokeし、新generationの空ringへ切替
+- Debug driverが`ReadInput`とin/out-of-place `ProcessInput`を比較するclient固有信号probe
 
 包含tapの前提は、macOS 26.6.2、Apple Silicon、48 kHz通常出力の実機fixtureで確認済みです。
 
@@ -37,12 +37,14 @@ Debug/Release分離、上書き導入、公証済みpkgを確認しています�
 660 stem: expected 0.100000、440 rejected 0.000000、576000 frames
 ```
 
-client registry、route bank、ring独立性、mic/cross mix、revoke競合はhost testで確認済みです。
-製品app/driver/helperのbuildと署名成功だけでは、実HALとChatGPT/Zoom/Meetの音声到達を検証済みと扱いません。
+client registry、route bank、ring独立性、mic/cross mix、revoke競合はhost testで確認済みです。一方、2026-09-10の
+実HAL交差routingでは2 clientの録音が実質同一となり不合格でした。A/Bとも440 Hzが約0.00664、660 Hzが
+約0.04336で、現在のout-of-place `ProcessInput`配送を製品成立とは扱いません。
 
 ## 未検証・既知制約
 
-- Dev app/driver/helperを使った2 process client別交差routingの実音声
+- 単一deviceの`ReadInput`、in-place / out-of-place `ProcessInput`によるclient別固有信号
+- Dev app/driver/helperを使ったN-process client別交差routingの実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応
 - 同一PIDの複数client、0/1/2/3 active processの実HAL挙動
 - physical micを含む実会議の音量、latency、echo、権限取消・再許可
@@ -55,3 +57,4 @@ client registry、route bank、ring独立性、mic/cross mix、revoke競合はho
 
 実機fixtureの手順と結果は[PROCESS_STEM_VALIDATION.md](PROCESS_STEM_VALIDATION.md)を参照してください。
 製品経路の次の実機手順は[CROSS_ROUTE_VALIDATION.md](CROSS_ROUTE_VALIDATION.md)を参照してください。
+その前提となる配送probeは[CLIENT_DELIVERY_VALIDATION.md](CLIENT_DELIVERY_VALIDATION.md)を参照してください。
