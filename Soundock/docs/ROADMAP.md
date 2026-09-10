@@ -6,24 +6,25 @@
 利用者への影響が大きい順に記載します。完了した項目は削除し、必要な結果だけを`STATUS.md`または
 `CHANGELOG.md`へ反映します。
 
-## 0. 会議アプリとChatGPTの独立process stem確認
+## 0. 会議アプリとChatGPTの交差routing実機確認
 
-同じSoundock virtual inputを使う会議アプリとChatGPTへ、互いのoutputとphysical micを交差配信する前提を
-実機で確定します。global除外tapは使用せず、指定processだけを包含するtapを評価します。
+同じSoundock virtual inputを使う会議アプリとChatGPTへ、互いのoutputとphysical micを交差配信できることを
+実機で確定します。独立した包含process stemとclient別ringはsourceへ実装済みですが、実HAL上の配送と
+実アプリのprocess対応は未確認です。
 
 成果:
 
-- 2つのtone processを同時に包含tapで取得する独立fixture
+- 2つのtone processによるclient別交差routing fixture
 - Zoom、ChatGPT、Safari/Chrome Meetのinput clientとoutput processの対応記録
-- 合格後に限り、client別ringと`ProcessInput`配送を含む製品routing設計
+- 1/2/3 process、同一PID複数client、mic有無の実HAL結果
 
 合格条件:
 
-- 440 Hz stemに660 Hzが、660 Hz stemに440 Hzが規定閾値以上混入しない
+- consumer AにはBのtoneだけ、consumer BにはAのtoneだけが規定閾値で届く
 - ChatGPT入力がphysical micと会議outputを含み、ChatGPT自身のoutputを含まない
 - 会議入力がphysical micとChatGPT outputを含み、会議自身のoutputを含まない
 - 対象・除外アプリをSoundock UIで手動指定しない
-- 実機ゲート前にdriver、helper、control protocolの互換性を変更しない
+- 1 processはmicだけ、3 process以上は警告して全routeを無音にする
 
 ## 1. 導入・更新・削除の成立確認
 

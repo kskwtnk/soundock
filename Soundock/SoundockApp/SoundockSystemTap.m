@@ -324,7 +324,7 @@ void SoundockSystemTapDestroy(SoundockSystemTap *tap)
     }
 }
 
-bool SoundockSystemTapStartExcludingProcess(
+bool SoundockSystemTapStartIncludingProcess(
     SoundockSystemTap *tap,
     AudioObjectID process
 ) API_AVAILABLE(macos(14.2))
@@ -348,14 +348,13 @@ bool SoundockSystemTapStartExcludingProcess(
     }
 
     CATapDescription *description =
-        [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[@(process)]];
-    // Keep the direction bit explicit. The initializer currently sets this,
-    // but relying on that implicit default made the exclusion contract
-    // invisible in diagnostics and is unsafe across SDK implementations.
-    description.exclusive = YES;
+        [[CATapDescription alloc] initStereoMixdownOfProcesses:@[@(process)]];
+    // The fixture verifies that two simultaneous non-exclusive taps return
+    // only their specified process. Keep the direction explicit in code and logs.
+    description.exclusive = NO;
     description.mixdown = YES;
     description.mono = NO;
-    description.name = @"Soundock Global System Audio Tap";
+    description.name = @"Soundock Inclusive Process Stem Tap";
     description.UUID = [NSUUID UUID];
     description.privateTap = YES;
     description.muteBehavior = CATapUnmuted;
@@ -454,7 +453,7 @@ bool SoundockSystemTapStartExcludingProcess(
     }
 
     os_log_info(OS_LOG_DEFAULT,
-                "Soundock tap ready process-object %u tap %u aggregate %u exclusive %d "
+                "Soundock inclusive tap ready process-object %u tap %u aggregate %u exclusive %d "
                 "tap-uid %{public}@ description-uuid %{public}@",
                 process, tap->tap_id, tap->aggregate_id, description.exclusive,
                 tap_uid, description.UUID.UUIDString);
@@ -516,6 +515,7 @@ typedef struct SoundockCaptureRoute
 {
     SoundockAppRingClient *client;
     int32_t pid;
+    int32_t peer_pid;
     AudioObjectID process;
     uint64_t generation;
     SoundockSystemTap *tap;
@@ -538,10 +538,16 @@ struct SoundockCaptureRoutes
     OSStatus last_error;
     SoundockCaptureRoute routes[SOUNDOCK_MAX_CLIENTS];
 };
-static uint32_t SoundockCaptureWrite(void *context, const float *source, uint32_t frames)
+static uint32_t SoundockCaptureForwardStem(
+    void *context,
+    const float *source,
+    uint32_t frames)
 {
     SoundockCaptureRoute *r = context;
-    return SoundockAppRingClientWriteProcess(r->client, r->generation, r->pid, source, frames);
+    return r->peer_pid > 0
+        ? SoundockAppRingClientWriteProcess(
+            r->client, r->generation, r->peer_pid, source, frames)
+        : 0u;
 }
 SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *client)
 {
@@ -608,15 +614,14 @@ bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone)
                 exists = true;
         if (exists)
             continue;
-        // A client with no live AudioObjectID cannot be given a tap. Keep it
-        // out of the route count so a dead HAL registration does not make the
-        // UI report a tap/permission failure for an otherwise valid route.
+        // A client with no live AudioObjectID cannot be given a route. Keep it
+        // out of the route count so a stale registration cannot become audio.
         SoundockCaptureRoute *route = &r->routes[r->count];
         route->client = r->client;
         route->pid = pid;
         route->generation = r->snapshot.generation;
         route->process = SoundockResolveProcess(pid);
-        // Never create a global tap with an empty exclusion after failed resolution.
+        // Never create a process tap after failed identity resolution.
         if (route->process == kAudioObjectUnknown)
         {
             r->has_unresolved_process = true;
@@ -629,38 +634,93 @@ bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone)
             continue;
         }
         r->count++;
-        route->ring = SoundockTapRingCreate(SOUNDOCK_ROUTE_FRAMES);
-        route->tap = SoundockSystemTapCreate(route->ring, 4096);
         route->control = SoundockMixerControlCreate();
-        if (!route->ring || !route->tap || !route->control)
+        if (!route->control)
         {
             r->failure_flags |= SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION;
             r->last_error = kAudioHardwareUnspecifiedError;
             ok = false;
-            continue;
         }
-        SoundockMixerControlSetSources(route->control, true, microphone);
-        if (!microphone)
-            SoundockSystemTapSetSystemOnlyWriter(route->tap, SoundockCaptureWrite, route,
-                                                 route->control);
         os_log_info(OS_LOG_DEFAULT,
                     "Soundock route prepare client %u pid %d process-object %u generation %llu",
                     r->snapshot.clients[i].client_id, pid, route->process,
                     route->generation);
-        if (@available(macOS 14.2, *))
-            route->running = SoundockSystemTapStartExcludingProcess(route->tap, route->process);
-        else if (r->last_error == noErr)
-            r->last_error = kAudioHardwareUnsupportedOperationError;
-        if (!route->running)
+    }
+
+    if(r->count > SOUNDOCK_CAPTURE_ROUTE_PROCESS_LIMIT)
+    {
+        r->failure_flags |= SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS_LIMIT;
+        r->last_error = kAudioHardwareUnsupportedOperationError;
+        ok = false;
+        os_log_error(OS_LOG_DEFAULT,
+                     "Soundock route process limit exceeded processes %u limit %u",
+                     r->count, SOUNDOCK_CAPTURE_ROUTE_PROCESS_LIMIT);
+    }
+    else if(ok && r->count == 1u)
+    {
+        SoundockCaptureRoute *route = &r->routes[0];
+        SoundockMixerControlSetSources(route->control, false, microphone);
+        // There is no other process stem to deliver. With a microphone the
+        // AUHAL callback writes mic-only; without one the client stays silent.
+        route->running = true;
+    }
+    else if(ok && r->count == 2u)
+    {
+        for(unsigned i = 0u; i < r->count; ++i)
         {
-            r->failure_flags |= SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP;
-            if (r->last_error == noErr)
-                r->last_error = SoundockSystemTapGetLastError(route->tap);
-            os_log_error(OS_LOG_DEFAULT,
-                         "Soundock route tap unavailable pid %d client %u error %d",
-                         pid, r->snapshot.clients[i].client_id,
-                         (int)SoundockSystemTapGetLastError(route->tap));
-            ok = false;
+            SoundockCaptureRoute *route = &r->routes[i];
+            route->peer_pid = r->routes[1u - i].pid;
+            route->ring = SoundockTapRingCreate(SOUNDOCK_ROUTE_FRAMES);
+            route->tap = SoundockSystemTapCreate(route->ring, 4096u);
+            if(!route->ring || !route->tap)
+            {
+                r->failure_flags |= SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION;
+                r->last_error = kAudioHardwareUnspecifiedError;
+                ok = false;
+                break;
+            }
+            SoundockMixerControlSetSources(route->control, true, microphone);
+            if(!microphone)
+            {
+                SoundockSystemTapSetSystemOnlyWriter(
+                    route->tap,
+                    SoundockCaptureForwardStem,
+                    route,
+                    route->control);
+            }
+            if(@available(macOS 14.2, *))
+            {
+                route->running = SoundockSystemTapStartIncludingProcess(
+                    route->tap, route->process);
+            }
+            else
+            {
+                r->last_error = kAudioHardwareUnsupportedOperationError;
+            }
+            if(!route->running)
+            {
+                r->failure_flags |= SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP;
+                if(r->last_error == noErr)
+                {
+                    r->last_error = SoundockSystemTapGetLastError(route->tap);
+                }
+                os_log_error(OS_LOG_DEFAULT,
+                             "Soundock inclusive route unavailable pid %d peer %d error %d",
+                             route->pid, route->peer_pid,
+                             (int)SoundockSystemTapGetLastError(route->tap));
+                ok = false;
+                break;
+            }
+        }
+        if(!ok)
+        {
+            // Cross-routing is all-or-nothing. A single surviving direction
+            // would create surprising one-way sharing and incomplete feedback protection.
+            for(unsigned i = 0u; i < r->count; ++i)
+            {
+                SoundockSystemTapStop(r->routes[i].tap);
+                r->routes[i].running = false;
+            }
         }
     }
     atomic_store_explicit(&r->microphone_gate.gate, 0, memory_order_release);
@@ -733,15 +793,34 @@ uint32_t SoundockCaptureRoutesWriteMicrophone(void *context, const float *source
     }
     for (unsigned i = 0; i < r->count; i++)
     {
-        SoundockCaptureRoute *route = &r->routes[i];
-        // Unresolved identity or unavailable tap fails closed, including mic.
-        if (!route->running)
+        SoundockCaptureRoute *destination = &r->routes[i];
+        if (!destination->running)
             continue;
-        uint32_t got = SoundockTapRingReadFrames(route->ring, route->system, frames);
+        uint32_t got = 0u;
+        if(r->count == 2u)
+        {
+            SoundockCaptureRoute *source_route = &r->routes[1u - i];
+            if(!source_route->running)
+                continue;
+            got = SoundockTapRingReadFrames(
+                source_route->ring, destination->system, frames);
+        }
         const SoundockMixerConfiguration config =
-            SoundockMixerControlGetConfiguration(route->control);
-        SoundockMixerProcess(&config, route->system, got, source, frames, route->mixed, frames);
-        SoundockCaptureWrite(route, route->mixed, frames);
+            SoundockMixerControlGetConfiguration(destination->control);
+        SoundockMixerProcess(
+            &config,
+            got > 0u ? destination->system : NULL,
+            got,
+            source,
+            frames,
+            destination->mixed,
+            frames);
+        (void)SoundockAppRingClientWriteProcess(
+            destination->client,
+            destination->generation,
+            destination->pid,
+            destination->mixed,
+            frames);
     }
     atomic_store_explicit(&r->microphone_gate.readers[0], false, memory_order_release);
     SoundockRouteLeave(&r->microphone_gate);

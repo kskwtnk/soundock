@@ -131,8 +131,8 @@ static void routing(void)
     v.bank = bank;
     v.size = SoundockRouteBankSize(s.count);
     atomic_store(&v.gate, 0);
-    // Disjoint deterministic components A/B/C/other/mic. Emulates the SDK tap
-    // exclusion at the capture boundary; actual CATapDescription tested separately.
+    // Disjoint deterministic blocks verify PID-targeted delivery and independent
+    // client rings. Inclusive tap cross-routing is tested in CaptureRoutesTests.
     for (unsigned mic = 0; mic < 2; mic++)
     {
         for (unsigned excluded = 0; excluded < 3; excluded++)
@@ -227,6 +227,6 @@ int main(void)
     registry();
     routing();
     race();
-    puts("Client registry, N-way mix-minus, independent rings, generation and revoke race tests "
+    puts("Client registry, PID-targeted delivery, independent rings, generation and revoke race tests "
          "passed");
 }

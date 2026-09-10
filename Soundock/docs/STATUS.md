@@ -37,7 +37,7 @@ Debug/Release分離、上書き導入、公証済みpkgを確認しています�
 660 stem: expected 0.100000、440 rejected 0.000000、576000 frames
 ```
 
-client registry、route bank、ring独立性、mic/cross mix、revoke競合はhost testで確認します。
+client registry、route bank、ring独立性、mic/cross mix、revoke競合はhost testで確認済みです。
 製品app/driver/helperのbuildと署名成功だけでは、実HALとChatGPT/Zoom/Meetの音声到達を検証済みと扱いません。
 
 ## 未検証・既知制約
@@ -54,3 +54,4 @@ client registry、route bank、ring独立性、mic/cross mix、revoke競合はho
 - speaker利用時の音響echoと独自AEC
 
 実機fixtureの手順と結果は[PROCESS_STEM_VALIDATION.md](PROCESS_STEM_VALIDATION.md)を参照してください。
+製品経路の次の実機手順は[CROSS_ROUTE_VALIDATION.md](CROSS_ROUTE_VALIDATION.md)を参照してください。

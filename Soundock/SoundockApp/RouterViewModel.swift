@@ -351,6 +351,9 @@ final class RouterViewModel: ObservableObject {
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING != 0 {
             return "音声routeの共有メモリを準備できません。Soundock Devを再起動してください。"
         }
+        if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS_LIMIT != 0 {
+            return "Soundock入力を使っているアプリが3つ以上あります。会議アプリとChatGPT以外の入力利用を停止してください。"
+        }
         return nil
     }
 

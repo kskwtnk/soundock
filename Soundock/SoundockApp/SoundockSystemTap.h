@@ -33,6 +33,8 @@ typedef uint32_t (*SoundockSystemTapFrameWriter)(
 #define SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP (1u << 1)
 #define SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION (1u << 2)
 #define SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING (1u << 3)
+#define SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS_LIMIT (1u << 4)
+#define SOUNDOCK_CAPTURE_ROUTE_PROCESS_LIMIT 2u
 
 SoundockSystemTap *SoundockSystemTapCreate(
     SoundockTapRing *ring,
@@ -40,8 +42,9 @@ SoundockSystemTap *SoundockSystemTapCreate(
 );
 void SoundockSystemTapDestroy(SoundockSystemTap *tap);
 
-// Non-RT. The argument is a Core Audio process AudioObjectID, never a PID.
-bool SoundockSystemTapStartExcludingProcess(SoundockSystemTap *, AudioObjectID)
+// Non-RT. Captures only the specified Core Audio process AudioObjectID.
+// The argument is never a PID.
+bool SoundockSystemTapStartIncludingProcess(SoundockSystemTap *, AudioObjectID)
     API_AVAILABLE(macos(14.2));
 
 // When no physical microphone is selected, the tap is the sole producer for
