@@ -8,6 +8,8 @@ SIGN_IDENTITY=${SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY:--}
 /bin/sh "$SCRIPT_DIR/test-routes.sh"
 /bin/sh "$SCRIPT_DIR/test-client-delivery-probe.sh"
 /usr/bin/python3 -m unittest "$PROJECT_DIR/Tests/test_common_mix_analyzer.py"
+/usr/bin/python3 -m unittest "$PROJECT_DIR/Tests/test_live_quality_analyzer.py"
+/bin/sh "$SCRIPT_DIR/build-live-quality-probe.sh" >/dev/null
 /bin/sh "$SCRIPT_DIR/test-driver-control-client.sh"
 "$SCRIPT_DIR/test-ring-buffer.sh"
 "$SCRIPT_DIR/test-mixer.sh"

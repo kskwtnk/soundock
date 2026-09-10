@@ -237,6 +237,7 @@ SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *c
             s.overrun_frames += atomic_load(&h->producer.overrun_frames);
             s.read_frame_index += atomic_load(&h->consumer.read_frame_index);
             s.write_frame_index += atomic_load(&h->producer.write_frame_index);
+            s.discarded_frames += atomic_load(&h->consumer.discarded_frames);
         }
     }
     SoundockRouteLeave(&c->routes);

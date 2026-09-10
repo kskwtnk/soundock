@@ -64,6 +64,8 @@ int main(void)
     CHECK(fabs(snapshot.sample_time - 304.5) < 0.000001);
     CHECK(snapshot.callback_frames == 512u);
     CHECK(snapshot.timestamp_flags == 1u);
+    CHECK(snapshot.minimum_callback_frames == 256u);
+    CHECK(snapshot.maximum_callback_frames == 512u);
 
     SoundockRealtimeObserverReset(observer);
     CHECK(SoundockRealtimeObserverGetSnapshot(observer, &snapshot));
@@ -71,6 +73,25 @@ int main(void)
     CHECK(snapshot.frame_count == 0u);
     CHECK(snapshot.host_time == 0u);
     CHECK(snapshot.sample_time == 0.0);
+
+    const float pcm[] = {0.0f, 0.0f, 0.5f, -0.5f, 1.0f, NAN, -1.0f, 0.0f};
+    SoundockRealtimeObserverRecordPCM(observer, 100u, 0.0, 4u, 3u, pcm, 2u);
+    const float silence[] = {0.0f, 0.0f, 0.0f, 0.0f};
+    SoundockRealtimeObserverRecordPCM(observer, 200u, 10.0, 2u, 3u, silence, 2u);
+    CHECK(SoundockRealtimeObserverGetSnapshot(observer, &snapshot));
+    CHECK(snapshot.analyzed_sample_count == 11u);
+    CHECK(fabs(snapshot.square_sum - 2.5) < 0.000001);
+    CHECK(snapshot.peak == 1.0f);
+    CHECK(snapshot.clipped_sample_count == 2u);
+    CHECK(snapshot.nonfinite_sample_count == 1u);
+    CHECK(snapshot.silent_frame_count == 3u);
+    CHECK(snapshot.maximum_silent_run_frames == 2u);
+    CHECK(snapshot.large_sample_delta_count == 2u);
+    CHECK(snapshot.maximum_sample_delta == 2.0f);
+    CHECK(snapshot.sample_time_discontinuity_count == 1u);
+    CHECK(snapshot.maximum_sample_time_error == 6.0);
+
+    SoundockRealtimeObserverReset(observer);
 
     ObserverStressContext context = { .observer = observer, .failed = false };
     pthread_t writer;

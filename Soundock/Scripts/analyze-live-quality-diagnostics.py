@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Summarize per-phase Soundock metrics without reading or storing audio samples."""
+from __future__ import annotations
+
+import json
+import math
+import pathlib
+import sys
+from collections import defaultdict
+from typing import Any
+
+COUNTERS = (
+    "callbacks",
+    "frames",
+    "analyzed_samples",
+    "square_sum",
+    "clipped_samples",
+    "nonfinite_samples",
+    "silent_frames",
+    "large_sample_deltas",
+    "timestamp_discontinuities",
+    "host_time_regressions",
+)
+RING_COUNTERS = (
+    "underrun_frames",
+    "overrun_frames",
+    "discarded_frames",
+    "write_frame_index",
+    "read_frame_index",
+)
+
+
+def increase(records: list[dict[str, Any]], key: str) -> float:
+    total = 0.0
+    for before, after in zip(records, records[1:]):
+        left = float(before.get(key, 0))
+        right = float(after.get(key, 0))
+        total += right - left if right >= left else right
+    return total
+
+
+def metric_summary(records: list[dict[str, Any]]) -> dict[str, float]:
+    result = {key: increase(records, key) for key in COUNTERS}
+    samples = result["analyzed_samples"]
+    result["interval_rms"] = math.sqrt(result["square_sum"] / samples) if samples else 0.0
+    result["interval_peak"] = max(
+        (float(item.get("last_callback_peak", 0)) for item in records), default=0.0
+    )
+    result["max_silent_run_frames"] = max(
+        (float(item.get("max_silent_run_frames", 0)) for item in records), default=0.0
+    )
+    elapsed = float(records[-1]["unix_time"]) - float(records[0]["unix_time"])
+    result["effective_frame_rate"] = result["frames"] / elapsed if elapsed > 0 else 0.0
+    return result
+
+
+def ring_summary(records: list[dict[str, Any]]) -> dict[str, float]:
+    result = {key: increase(records, key) for key in RING_COUNTERS}
+    fills = [float(item.get("fill_frames", 0)) for item in records]
+    result["fill_min"] = min(fills, default=0.0)
+    result["fill_max"] = max(fills, default=0.0)
+    return result
+
+
+def load(path: pathlib.Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        try:
+            records.append(json.loads(line))
+        except json.JSONDecodeError as error:
+            raise ValueError(f"invalid JSON on line {number}: {error}") from error
+    return sorted(records, key=lambda item: float(item.get("unix_time", 0)))
+
+
+def intervals(records: list[dict[str, Any]]) -> list[tuple[str, float, float]]:
+    starts: dict[str, float] = {}
+    found: list[tuple[str, float, float]] = []
+    for item in records:
+        if item.get("source") != "marker":
+            continue
+        phase = str(item.get("phase"))
+        when = float(item["unix_time"])
+        if item.get("event") == "start":
+            starts[phase] = when
+        elif item.get("event") == "end" and phase in starts:
+            found.append((phase, starts.pop(phase), when))
+    return found
+
+
+def fmt(value: float) -> str:
+    return f"{value:.6g}"
+
+
+def main(arguments: list[str]) -> int:
+    if len(arguments) != 2:
+        print(f"usage: {arguments[0]} timeline.jsonl", file=sys.stderr)
+        return 2
+    try:
+        records = load(pathlib.Path(arguments[1]))
+    except (OSError, ValueError) as error:
+        print(f"FAIL: {error}", file=sys.stderr)
+        return 1
+    phases = intervals(records)
+    if not phases:
+        print("FAIL: no complete phase markers", file=sys.stderr)
+        return 1
+
+    print("phase\tstage\trate\tpeak\trms\tclip\tnonfinite\tsilent\tlarge-delta\tts-gap")
+    for phase, start, end in phases:
+        phase_records = [item for item in records if start <= float(item.get("unix_time", 0)) <= end]
+        stage_records: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        ring_records: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for item in phase_records:
+            if item.get("source") == "virtual-input-probe":
+                stage_records["virtual-input"].append(item)
+            elif item.get("source") == "soundock-app":
+                for stage in ("process_tap", "physical_microphone", "common_mix"):
+                    if isinstance(item.get(stage), dict):
+                        nested = dict(item[stage])
+                        nested["unix_time"] = item["unix_time"]
+                        stage_records[stage].append(nested)
+                for stage in ("tap_to_microphone_ring", "app_to_driver_rings"):
+                    if isinstance(item.get(stage), dict):
+                        nested = dict(item[stage])
+                        nested["unix_time"] = item["unix_time"]
+                        ring_records[stage].append(nested)
+        for stage, values in stage_records.items():
+            if len(values) < 2:
+                continue
+            summary = metric_summary(values)
+            print(
+                "\t".join(
+                    (
+                        phase,
+                        stage,
+                        fmt(summary["effective_frame_rate"]),
+                        fmt(summary["interval_peak"]),
+                        fmt(summary["interval_rms"]),
+                        fmt(summary["clipped_samples"]),
+                        fmt(summary["nonfinite_samples"]),
+                        fmt(summary["silent_frames"]),
+                        fmt(summary["large_sample_deltas"]),
+                        fmt(summary["timestamp_discontinuities"]),
+                    )
+                )
+            )
+        for stage, values in ring_records.items():
+            if len(values) < 2:
+                continue
+            summary = ring_summary(values)
+            print(
+                f"{phase}\t{stage}\tfill={fmt(summary['fill_min'])}..{fmt(summary['fill_max'])}"
+                f"\tunderrun={fmt(summary['underrun_frames'])}"
+                f"\toverrun={fmt(summary['overrun_frames'])}"
+                f"\tdiscard={fmt(summary['discarded_frames'])}"
+                f"\twrite={fmt(summary['write_frame_index'])}"
+                f"\tread={fmt(summary['read_frame_index'])}"
+            )
+        app_records = [item for item in phase_records if item.get("source") == "soundock-app"]
+        if app_records:
+            last = app_records[-1]
+            pids = [int(value) for value in last.get("process_pids", [])]
+            duplicate = len(pids) != len(set(pids))
+            print(
+                f"{phase}\troute\tgeneration={last.get('generation', 0)}"
+                f"\tclients={len(last.get('clients', []))}\tprocesses={len(pids)}"
+                f"\tduplicate-process={str(duplicate).lower()}\tpids={pids}"
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
