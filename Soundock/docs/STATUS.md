@@ -21,7 +21,7 @@ Debug/Release分離、上書き導入、公証済みpkgを確認しています�
 ## 未リリースsource
 
 会議アプリとChatGPTが同じSoundock inputを使い、全active consumerのoutputとphysical micを受け取る共通mixを
-検証中です。
+実装し、Meet + GPT-Liveの実機試験に合格しています。
 
 - driverがclient ID、PID、incarnation、active I/Oを追跡
 - helperがprotocol/bank ABI v3のclient別SPSC ringを配布
@@ -100,12 +100,16 @@ ringは全phaseでoverrun 0です。ChatGPT ringはアプリ起動直後とGPT�
 入らない回帰が発生しました。これは同じdevice I/O cycle内の複数clientへ同じblockを複製できていないためです。
 sourceは`mIOCycleCounter`ごとにcanonical ringを1回だけ読み、事前確保cacheから同じblockを各既知clientへコピーする
 方式へ修正しました。512-frameのhost testでは2 clientが各cycleの同じ完全なblockを受け取り、cycle間も連続します。
-Debug/Release buildとhost testに合格しています。gain、buffer容量、limiter、AECは変更していません。修正後のMeet + GPT-Live
-実機音質と双方向配送は未検証です。
+Debug/Release buildとhost testに合格しています。gain、buffer容量、limiter、AECは変更していません。
+
+2026-09-11に改訂版を実機へ再導入し、2台のMacを使うMeet + GPT-Live構成で、Meet再生音とphysical micが
+GPT-Liveへ届き、GPT-Live再生音がMeetへ届くことを確認しました。Meetのみ、ChatGPT起動、GPT-Live待機、発話中、
+発話終了後、ChatGPT停止後を通して、以前の持続的なガビガビ音、crackle、clip、音切れは再現せず、終了後も品質を
+維持しました。単一の`Soundock Dev Virtual Device`とphysical mic選択だけの操作性も維持しています。
+これはSoundock内部PCM配送の実機合格であり、各consumer固有のecho cancellation効果を保証するものではありません。
 
 ## 未検証・既知制約
 
-- per-cycle common block修正後のMeet + GPT-Live双方向配送、待機・発話中・終了後の聴感と録音上の連続性
 - 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback品質
 - 3 process以上、同一PIDの複数client、0/1 processでの共通mix実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応

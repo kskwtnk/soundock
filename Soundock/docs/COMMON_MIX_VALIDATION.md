@@ -173,6 +173,9 @@ callbackごとに1本のcanonical ringを進めた初版修正では、Meet音�
 改訂版はHALの`mIOCycleCounter`ごとにringを1回だけ読み、同じcycleの全既知clientへ事前確保cacheから同じblockを
 コピーします。host testでは2 clientが各cycleの同じ512-frame blockを受け取り、cycle間も連続します。
 
-改訂版の実機では、同じ状態遷移でガビガビ音がなく、Meet音声とphysical micがGPT-Liveへ届き、GPT-Live音声がMeetへ
-届くことを確認します。GPT-Live終了後も品質を維持することが必要です。使われないclient ringのoverrunは合否対象にせず、
-canonical ringのunderrun、overrun、fillと最終PCMの不連続を判定します。
+改訂版を実機へ再導入し、2台のMacを使うMeet + GPT-Live構成で、Meet音声とphysical micがGPT-Liveへ届き、
+GPT-Live音声がMeetへ届くことを確認しました。Meetのみ、ChatGPT起動、GPT-Live待機、発話中、発話終了後、
+ChatGPT停止後を通して、以前の持続的なガビガビ音、crackle、clip、音切れは再現せず、終了後も品質を維持しました。
+単一の`Soundock Dev Virtual Device`とphysical mic選択だけの操作性も維持しており、この音質診断はPASSです。
+使われないclient ringのoverrunは合否対象にせず、canonical ringのunderrun、overrun、fillと最終PCMの不連続を
+Soundock内部品質の判定に使います。各consumerのecho cancellation効果は別判定です。

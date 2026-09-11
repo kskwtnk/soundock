@@ -7,8 +7,8 @@
 
 > [!WARNING]
 > 単一input streamのclient別PCM配送は実機probeで不成立でした。現在のsourceは全clientへ同じPCMを渡す
-> N-process共通mixへ変更済みですが、自己音声除去は各consumerのecho cancellationに依存します。実際の
-> ChatGPT Liveと会議アプリで確認するまで、採用済み製品設計または完成機能とは扱いません。
+> N-process共通mixへ変更し、Meet + ChatGPT Liveの双方向配送と内部音質に実機で合格しました。自己音声除去は
+> 各consumerのecho cancellationに依存し、Soundock単独のsample-exactなmix-minusとは扱いません。
 
 ## システム構成
 

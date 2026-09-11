@@ -62,4 +62,6 @@ client別ringをPCM選択へ使わないcanonical readへ実装を限定する�
 
 callbackごとにcanonical ringを進める初版修正は、Meet音声がGPT-Liveへ届かない実機回帰を起こしました。同じI/O cycleの
 複数clientへ同じblockを複製する必要があるため、`mIOCycleCounter`単位の事前確保cacheを追加しました。この改訂版は
-host testとDebug/Release buildに合格していますが、実機では未検証です。
+host testとDebug/Release buildに合格しました。2026-09-11の実機再確認でもMeetとGPT-Liveの双方向配送、待機・発話中の
+明瞭度、発話終了・ChatGPT停止後の品質維持に合格しました。これは共通PCM配送の成立を示しますが、consumer固有の
+echo cancellationをSoundockの内部改善として扱いません。
