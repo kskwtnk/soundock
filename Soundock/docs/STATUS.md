@@ -77,10 +77,17 @@ client、PID、generationの変更はありませんでした。ただしChatGPT
 ChatGPT起動前後の比較にはなっていません。App→Driverの合算ring統計には継続的なoverrun/discardがありますが、
 未読ringと配送中ringを区別できないため、client ID/PID別ring統計を追加済みです。client別再測定と聴感結果は未取得です。
 
+4回目のrunでは開始時1 client、Meet追加後2、ChatGPT追加後3、ChatGPT停止後2へ遷移し、client別統計を取得しました。
+全PCM段階のclip、NaN/Inf、timestamp gapは0、callback quantumは512 framesで一定でした。診断probeとFirefox/Meetの
+ringは全phaseでoverrun 0です。ChatGPT ringはアプリ起動直後とGPT出力終了後に停止して満杯になりますが、GPT-Live
+待機・発話中はwrite/read indexが約48 kHzで進み、fillは全稼働ringで約3696〜4592 frames、underrunは0でした。GPT発話開始・
+終了でgeneration変更はなく、ring fillの発散もないためclock driftまたは未読ChatGPT ringによる他client破損の根拠は
+ありません。一方、client別readに伴う各ringのdiscardは継続しており、聴感上の不連続との対応は未判定です。
+
 ## 未検証・既知制約
 
 - ChatGPT起動またはGPT-Live発話開始付近で発生する強い音声歪みについて、callback競合修正後の聴感上の再現有無
-- client ID/PID別App→Driver ring統計を含み、ChatGPTを開始時まで終了した状態遷移の再測定
+- client ring切替時のdiscardと聴感上の不連続の対応
 - 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback品質
 - 3 process以上、同一PIDの複数client、0/1 processでの共通mix実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応

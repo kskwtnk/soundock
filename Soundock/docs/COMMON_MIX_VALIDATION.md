@@ -143,3 +143,18 @@ system-only開始前からactiveであり、ChatGPT起動前後の状態遷移�
 App→Driverの合算統計は継続的なoverrun/discardを示しましたが、client別ringのどれが読まれているかを区別できません。
 単一streamのHAL処理では未読ringが存在し得るため、この合算値だけをPCM配送破損またはclock driftの根拠にはしません。
 Debug診断をclient ID/PID別ring統計へ拡張済みで、再測定と聴感結果を待ちます。
+
+### 2026-09-11の4回目結果
+
+結果directoryは`.build/live-quality-results/20260911-171425`です。開始時は診断probeだけの1 client、Meet追加後は
+Firefoxを含む2 client、ChatGPT追加後は3 client、ChatGPT停止後は2 clientへ遷移しました。全PCM段階でclip、
+NaN/Inf、timestamp gapは0、callback quantumは512 framesで一定でした。tap→mic ringのunderrun、overrun、
+discardも全phaseで0です。
+
+診断probeとFirefox/Meetのclient ringは全phaseでoverrun 0でした。ChatGPT ringはアプリ起動直後とGPT出力終了後に
+read/write 0で満杯になりましたが、GPT-Live待機・発話中はoverrun 0でwrite/read indexが約48 kHz進みました。
+稼働ringのfillは約3696〜4592 framesで発散せず、全ringでunderrun 0です。GPT発話開始・終了時にroute generationは
+変わっていません。したがってclock driftまたは停止中ChatGPT ringの満杯が他clientのPCMを壊した証拠はありません。
+
+1つのinput streamに対するclient別readに伴い、同一PCMを持つ各ringでも古いframeのdiscardが継続します。
+この切替が聴感上の不連続へ対応したかは、同runの聴感結果が未報告のため未判定です。

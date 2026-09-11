@@ -29,11 +29,12 @@ sourceで完了:
 - 修正後の最終virtual inputで全状態のclip、NaN/Inf、silent frame、timestamp gapが0であることを実機確認
 - tap、mic、common mix、ring、最終PCMの同一時間軸timelineを実機取得
 - GPT-Liveの開始・発話・停止ではclient、PID、generationが変わらないことを確認
+- ChatGPTを開始時まで終了し、1→2→3→2 clientの状態遷移とclient別ring統計を実機取得
+- 稼働ringのunderrun/overrunとfill発散がないことを確認
 
 実機で未完了:
 
-- client別App→Driver ring統計を使い、配送中ringと未読ringのoverrun/discardを分離
-- ChatGPT AudioServiceを開始時まで終了し、ChatGPT参加前後を分けた状態遷移の再取得
+- HALのclient ring切替で発生するdiscardと聴感上の不連続の対応確認
 - Meet + GPT-Liveの明瞭度、crackle、音切れ、発話終了後の復帰判定
 - process tap、physical mic、virtual deviceの実効clock rateとring fillが発散しないことの確認
 
