@@ -4289,8 +4289,8 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	FailWithAction(inStreamObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad stream ID");
 
 	// HAL may share the native ReadInput buffer between clients. ProcessInput is
-	// retained for active-client observation and isolated SPSC consumption; all
-	// client rings contain the same common PCM.
+	// retained for active-client observation and one continuous SPSC consumption;
+	// all client rings contain the same common PCM.
 	#if DEBUG
 	const UInt32 probeMode = atomic_load_explicit(
 		&gDevice_ClientDeliveryProbeMode, memory_order_acquire);
@@ -4324,12 +4324,14 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 		#endif
 		// This call only publishes an atomic client ID; all registry/XPC work is non-realtime.
 		SoundockDriverControlClientObserveProcessInput(&gDevice_ControlClient, inClientID);
-		// ProcessInput is advertised out-of-place above. Never write the main
-		// buffer here: CoreAudio can share it across input clients. If a broken
-		// host omits the required secondary buffer, fail closed with silence.
+		// ProcessInput is advertised out-of-place above. CoreAudio can share its
+		// final input buffer and alternate inClientID between callbacks. Every
+		// route ring contains identical common PCM, so consume one canonical ring
+		// continuously instead of splicing independently advanced client rings.
+		// If a broken host omits the required secondary buffer, fail closed.
 		if(ioSecondaryBuffer != NULL)
 		{
-			(void)SoundockRouteRead(&gDevice_ControlClient.routes, inClientID,
+			(void)SoundockRouteReadCommon(&gDevice_ControlClient.routes, inClientID,
 				(float *)ioSecondaryBuffer, inIOBufferFrameSize);
 		}
 		else if(ioMainBuffer != NULL)

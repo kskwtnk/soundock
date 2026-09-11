@@ -340,6 +340,52 @@ static inline uint32_t SoundockRouteRead(SoundockRouteView *v, uint32_t id, floa
     SoundockRouteLeave(v);
     return frames;
 }
+// All route rings contain the same common PCM. HAL can alternate the client ID
+// passed to ProcessInput while still exposing one shared input stream. Reading
+// a different ring for each callback splices independently advanced timelines
+// at every client switch. Consume only the first ring so the stream has one
+// continuous SPSC read index regardless of which known client triggered the
+// callback. A reentrant read fails closed at the canonical ring's reader gate.
+static inline uint32_t SoundockRouteReadCommon(
+    SoundockRouteView *v, uint32_t id, float *out, uint32_t n)
+{
+    if (!out)
+        return 0;
+    memset(out, 0, (size_t)n * 2 * sizeof(float));
+    if (!SoundockRouteEnter(v))
+        return 0;
+    uint32_t frames = 0;
+    SoundockRouteBank *b = v->bank;
+    bool known = false;
+    if (b && atomic_load_explicit(&b->valid, memory_order_acquire))
+        for (unsigned i = 0; i < b->snapshot.count; ++i)
+            if (b->snapshot.clients[i].client_id == id)
+            {
+                known = true;
+                break;
+            }
+    if (known)
+    {
+        if (!atomic_exchange_explicit(&v->readers[0], true, memory_order_acquire))
+        {
+            void *ring = SoundockRouteRing(b, 0u);
+            uint32_t target = n > 4096 ? n : 4096;
+            if (target > SOUNDOCK_ROUTE_FRAMES)
+                target = SOUNDOCK_ROUTE_FRAMES;
+            SoundockRingTrimToFill(ring, SoundockRouteStride(), b->snapshot.generation, target);
+            frames = SoundockRingRead(
+                ring, SoundockRouteStride(), b->snapshot.generation, out, n).frames;
+            atomic_store_explicit(&v->readers[0], false, memory_order_release);
+        }
+    }
+    if (b && !atomic_load_explicit(&b->valid, memory_order_acquire))
+    {
+        memset(out, 0, (size_t)n * 2 * sizeof(float));
+        frames = 0;
+    }
+    SoundockRouteLeave(v);
+    return frames;
+}
 // Publishes one common PCM block to every active HAL client ring. There is one
 // realtime producer for this operation: either the process tap (system-only)
 // or the physical-microphone callback (system + microphone).

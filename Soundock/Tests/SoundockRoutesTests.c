@@ -181,6 +181,63 @@ static void routing(void)
     assert(SoundockRouteBankValidate(bank, SoundockRouteBankSize(0), 9));
     free(bank);
 }
+static void common_timeline(void)
+{
+    enum { block_frames = 512 };
+    const SoundockConsumerSnapshot snapshot = {
+        .revision = 1,
+        .generation = 20,
+        .count = 2,
+        .clients = {{200, 10, 1}, {201, 20, 2}}};
+
+    // Reproduce HAL alternating the client ID used for one shared input stream.
+    // Independent read indices repeat each block instead of advancing one PCM timeline.
+    SoundockRouteView alternating;
+    SoundockRouteViewInit(&alternating);
+    alternating.bank = make_bank(snapshot);
+    alternating.size = SoundockRouteBankSize(snapshot.count);
+    atomic_store(&alternating.gate, 0);
+    const float repeated[] = {0.0f, 0.0f, 1.0f, 1.0f, 2.0f, 2.0f};
+    for (unsigned callback = 0; callback < 6u; ++callback)
+    {
+        float input[block_frames * 2];
+        float output[block_frames * 2];
+        for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+            input[sample] = (float)callback;
+        assert(SoundockRouteWriteAll(&alternating, 20, input, block_frames) == block_frames);
+        assert(SoundockRouteRead(
+                   &alternating, 200u + callback % 2u, output, block_frames) == block_frames);
+        for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+            assert(output[sample] == repeated[callback]);
+    }
+    SoundockRouteClose(&alternating);
+    free(alternating.bank);
+
+    // The production common-mix read always consumes ring zero. The triggering
+    // client may alternate, but the resulting PCM timeline remains monotonic.
+    SoundockRouteView common;
+    SoundockRouteViewInit(&common);
+    common.bank = make_bank(snapshot);
+    common.size = SoundockRouteBankSize(snapshot.count);
+    atomic_store(&common.gate, 0);
+    for (unsigned callback = 0; callback < 6u; ++callback)
+    {
+        float input[block_frames * 2];
+        float output[block_frames * 2];
+        for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+            input[sample] = (float)callback;
+        assert(SoundockRouteWriteAll(&common, 20, input, block_frames) == block_frames);
+        assert(SoundockRouteReadCommon(
+                   &common, 200u + callback % 2u, output, block_frames) == block_frames);
+        for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+            assert(output[sample] == (float)callback);
+    }
+    float unknown[2] = {1.0f, 1.0f};
+    assert(SoundockRouteReadCommon(&common, 999u, unknown, 1) == 0);
+    assert(unknown[0] == 0.0f && unknown[1] == 0.0f);
+    SoundockRouteClose(&common);
+    free(common.bank);
+}
 static SoundockRouteView concurrent;
 static _Atomic(bool) finish;
 static _Atomic(unsigned) simultaneous_ready;
@@ -279,8 +336,9 @@ int main(void)
 {
     registry();
     routing();
+    common_timeline();
     concurrent_entries();
     race();
-    puts("Client registry, common fan-out, independent rings, generation and revoke race tests "
-         "passed");
+    puts("Client registry, common fan-out, continuous shared timeline, independent rings, "
+         "generation and revoke race tests passed");
 }
