@@ -31,6 +31,12 @@ APP_BUNDLE="$PROJECT_DIR/.build/app/Build/Products/Debug/Soundock Dev.app"
 DRIVER_BUNDLE="$PROJECT_DIR/.build/driver/Build/Products/Debug/SoundockDevDriver.driver"
 APP_ENTITLEMENTS="$PROJECT_DIR/SoundockApp/SoundockApp.entitlements"
 
+if ! /usr/bin/strings "$APP_BUNDLE/Contents/MacOS/Soundock Dev" |
+  /usr/bin/grep -q SOUNDOCK_DEBUG_DIAGNOSTICS_PATH; then
+  echo "Debug app must include the explicitly enabled diagnostics recorder." >&2
+  exit 65
+fi
+
 # Sign the complete bundles for local HAL testing. Production releases use
 # Developer ID identities, hardened runtime, and notarization instead.
 if [ "$SIGN_IDENTITY" = "-" ]; then

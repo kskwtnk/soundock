@@ -1,6 +1,6 @@
 # N-process共通mixの実機検証
 
-更新日: 2026-09-10
+更新日: 2026-09-11
 
 この検証は、Soundock inputを使用中のprocessを自動検出し、その全outputを含む共通mixが同じvirtual inputを
 使う全clientへ届くことを確認します。対象・除外アプリの登録はありません。
@@ -91,6 +91,10 @@ cd /Users/watanuki.keisuke/Repositories/soundock
 発話終了後、ChatGPT停止後を各10秒保持します。結果directoryの`timeline.jsonl`は同じwall-clock上の生統計、
 `summary.txt`は段階別の差分です。
 
+systemのみの区間は、診断client自身が低音量の440 Hzを通常outputへ出します。このprocessはvirtual inputも
+使用するため包含tapの対象となり、任意の非consumer appを再生してもtapへ入らないという判定誤りを避けます。
+Soundock app段階のrecordが起動後10秒以内に現れない場合、fixtureは測定開始前に失敗します。
+
 主な判定:
 
 - `process_tap`で先にpeak/RMSやlarge-deltaが増えた場合は、Soundock内部配送より前のfeedback/AEC側を疑う
@@ -102,3 +106,15 @@ cd /Users/watanuki.keisuke/Repositories/soundock
 
 echo cancellationの成否は、tap直後ですでに自己音声が増幅しているかと、Soundock内部のring/最終PCM不連続を
 分けて判断します。このfixtureの数字だけでAEC対応済みとは判定しません。
+
+### 2026-09-11の初回結果
+
+結果directoryは`.build/live-quality-results/20260911-151638`です。最終virtual inputでは全9区間を通して
+clipとNaN/Infが0で、systemのみを除く区間のsilent frameと全区間のtimestamp gapが0でした。callback quantumは
+512 framesで一定でした。systemのみは診断processがoutputを持たない初版fixtureだったため無音であり、製品経路の
+不合格とは判定しません。
+
+このrunではDebug appのSwift compilation conditionに`DEBUG`がなく、app内部のtap、mic、mix、ring統計が
+コンパイルから外れていました。上記のpreflightと診断toneを追加してsourceを修正済みです。したがって初回結果は
+driver修正後の最終PCMが連続していた証拠として保持しますが、内部段階、clock差、AEC/feedback、聴感品質の最終判定には
+使用しません。

@@ -49,6 +49,18 @@ def metric_summary(records: list[dict[str, Any]]) -> dict[str, float]:
     result["max_silent_run_frames"] = max(
         (float(item.get("max_silent_run_frames", 0)) for item in records), default=0.0
     )
+    result["min_callback_frames"] = min(
+        (float(item.get("min_callback_frames", 0)) for item in records), default=0.0
+    )
+    result["max_callback_frames"] = max(
+        (float(item.get("max_callback_frames", 0)) for item in records), default=0.0
+    )
+    result["max_sample_delta"] = max(
+        (float(item.get("max_sample_delta", 0)) for item in records), default=0.0
+    )
+    result["max_timestamp_error_frames"] = max(
+        (float(item.get("max_timestamp_error_frames", 0)) for item in records), default=0.0
+    )
     elapsed = float(records[-1]["unix_time"]) - float(records[0]["unix_time"])
     result["effective_frame_rate"] = result["frames"] / elapsed if elapsed > 0 else 0.0
     return result
@@ -105,7 +117,11 @@ def main(arguments: list[str]) -> int:
         print("FAIL: no complete phase markers", file=sys.stderr)
         return 1
 
-    print("phase\tstage\trate\tpeak\trms\tclip\tnonfinite\tsilent\tlarge-delta\tts-gap")
+    print(
+        "phase\tstage\trate\tcallback-frames\tpeak\trms\tclip\tnonfinite\tsilent"
+        "\tcumulative-max-silent-run\tlarge-delta\tcumulative-max-delta"
+        "\tts-gap\tcumulative-max-ts-error"
+    )
     for phase, start, end in phases:
         phase_records = [item for item in records if start <= float(item.get("unix_time", 0)) <= end]
         stage_records: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -134,13 +150,17 @@ def main(arguments: list[str]) -> int:
                         phase,
                         stage,
                         fmt(summary["effective_frame_rate"]),
+                        f"{fmt(summary['min_callback_frames'])}..{fmt(summary['max_callback_frames'])}",
                         fmt(summary["interval_peak"]),
                         fmt(summary["interval_rms"]),
                         fmt(summary["clipped_samples"]),
                         fmt(summary["nonfinite_samples"]),
                         fmt(summary["silent_frames"]),
+                        fmt(summary["max_silent_run_frames"]),
                         fmt(summary["large_sample_deltas"]),
+                        fmt(summary["max_sample_delta"]),
                         fmt(summary["timestamp_discontinuities"]),
+                        fmt(summary["max_timestamp_error_frames"]),
                     )
                 )
             )

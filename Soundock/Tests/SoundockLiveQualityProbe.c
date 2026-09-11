@@ -15,16 +15,60 @@
 
 typedef struct SoundockLiveProbe {
     AudioUnit unit;
+    AudioUnit output_unit;
     SoundockRealtimeObserver *observer;
     float scratch[SOUNDOCK_DIAGNOSTIC_MAX_FRAMES * 2u];
+    double tone_phase;
 } SoundockLiveProbe;
 
 static _Atomic(bool) gStop;
+static volatile sig_atomic_t gToneEnabled;
 
 static void SoundockStopProbe(int signal_number)
 {
     (void)signal_number;
     atomic_store_explicit(&gStop, true, memory_order_release);
+}
+
+static void SoundockSetTone(int signal_number)
+{
+    gToneEnabled = signal_number == SIGUSR1 ? 1 : 0;
+}
+
+static OSStatus SoundockRenderTone(
+    void *context,
+    AudioUnitRenderActionFlags *flags,
+    const AudioTimeStamp *timestamp,
+    UInt32 bus,
+    UInt32 frames,
+    AudioBufferList *output)
+{
+    (void)flags;
+    (void)timestamp;
+    (void)bus;
+    SoundockLiveProbe *probe = context;
+    if(probe == NULL || output == NULL)
+        return noErr;
+    for(UInt32 frame = 0u; frame < frames; ++frame)
+    {
+        const float sample = gToneEnabled
+            ? 0.05f * (float)sin(probe->tone_phase) : 0.0f;
+        probe->tone_phase += 2.0 * M_PI * 440.0 / (double)SOUNDOCK_DIAGNOSTIC_RATE;
+        if(probe->tone_phase >= 2.0 * M_PI)
+            probe->tone_phase -= 2.0 * M_PI;
+        for(UInt32 buffer = 0u; buffer < output->mNumberBuffers; ++buffer)
+        {
+            float *samples = output->mBuffers[buffer].mData;
+            for(UInt32 channel = 0u;
+                samples != NULL && channel < output->mBuffers[buffer].mNumberChannels;
+                ++channel)
+            {
+                samples[(size_t)frame * output->mBuffers[buffer].mNumberChannels + channel] =
+                    sample;
+            }
+        }
+    }
+    return noErr;
 }
 
 static void SoundockCheck(OSStatus status, const char *operation)
@@ -144,10 +188,43 @@ static void SoundockStart(SoundockLiveProbe *probe)
         &callback, sizeof(callback)), "set AUHAL callback");
     SoundockCheck(AudioUnitInitialize(probe->unit), "initialize AUHAL");
     SoundockCheck(AudioOutputUnitStart(probe->unit), "start AUHAL");
+
+    AudioComponentDescription output_description = {
+        kAudioUnitType_Output,
+        kAudioUnitSubType_DefaultOutput,
+        kAudioUnitManufacturer_Apple,
+        0u,
+        0u
+    };
+    AudioComponent output_component = AudioComponentFindNext(NULL, &output_description);
+    if(output_component == NULL)
+    {
+        fprintf(stderr, "default output component is unavailable.\n");
+        exit(1);
+    }
+    SoundockCheck(
+        AudioComponentInstanceNew(output_component, &probe->output_unit),
+        "create diagnostic tone output");
+    SoundockCheck(AudioUnitSetProperty(
+        probe->output_unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0u,
+        &format, sizeof(format)), "set diagnostic tone format");
+    AURenderCallbackStruct tone_callback = {SoundockRenderTone, probe};
+    SoundockCheck(AudioUnitSetProperty(
+        probe->output_unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0u,
+        &tone_callback, sizeof(tone_callback)), "set diagnostic tone callback");
+    SoundockCheck(AudioUnitInitialize(probe->output_unit), "initialize diagnostic tone");
+    SoundockCheck(AudioOutputUnitStart(probe->output_unit), "start diagnostic tone");
 }
 
 static void SoundockStop(SoundockLiveProbe *probe)
 {
+    if(probe->output_unit != NULL)
+    {
+        (void)AudioOutputUnitStop(probe->output_unit);
+        (void)AudioUnitUninitialize(probe->output_unit);
+        (void)AudioComponentInstanceDispose(probe->output_unit);
+        probe->output_unit = NULL;
+    }
     if(probe->unit != NULL)
     {
         (void)AudioOutputUnitStop(probe->unit);
@@ -169,6 +246,7 @@ static void SoundockPrintSnapshot(const SoundockRealtimeSnapshot *s)
     const double rms = s->analyzed_sample_count > 0u
         ? sqrt(s->square_sum / (double)s->analyzed_sample_count) : 0.0;
     printf("{\"source\":\"virtual-input-probe\",\"unix_time\":%.6f,"
+           "\"tone_enabled\":%s,"
            "\"callbacks\":%llu,\"frames\":%llu,\"host_time\":%llu,"
            "\"sample_time\":%.3f,\"callback_frames\":%u,"
            "\"min_callback_frames\":%u,\"max_callback_frames\":%u,"
@@ -180,6 +258,7 @@ static void SoundockPrintSnapshot(const SoundockRealtimeSnapshot *s)
            "\"max_sample_delta\":%.9g,\"timestamp_discontinuities\":%llu,"
            "\"max_timestamp_error_frames\":%.3f,\"host_time_regressions\":%llu}\n",
            SoundockUnixTime(),
+           gToneEnabled ? "true" : "false",
            (unsigned long long)s->callback_count,
            (unsigned long long)s->frame_count,
            (unsigned long long)s->host_time,
@@ -225,8 +304,11 @@ int main(int argc, char **argv)
         return 2;
     }
     atomic_init(&gStop, false);
+    gToneEnabled = 0;
     (void)signal(SIGINT, SoundockStopProbe);
     (void)signal(SIGTERM, SoundockStopProbe);
+    (void)signal(SIGUSR1, SoundockSetTone);
+    (void)signal(SIGUSR2, SoundockSetTone);
     SoundockLiveProbe probe = {.observer = SoundockRealtimeObserverCreate()};
     if(probe.observer == NULL)
         return 1;

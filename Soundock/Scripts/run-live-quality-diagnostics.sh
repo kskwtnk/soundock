@@ -44,7 +44,22 @@ read -r _
 SOUNDOCK_DEBUG_DIAGNOSTICS_PATH="$TIMELINE" "$APP_EXEC" \
   > "$RESULT_DIR/app-console.log" 2>&1 &
 app_pid=$!
-sleep 2
+app_metrics_ready=0
+for _attempt in 1 2 3 4 5 6 7 8 9 10; do
+  if /usr/bin/grep -q 'soundock-app' "$TIMELINE"; then
+    app_metrics_ready=1
+    break
+  fi
+  if ! kill -0 "$app_pid" 2>/dev/null; then
+    echo "Soundock Dev exited before diagnostics started. See $RESULT_DIR/app-console.log" >&2
+    exit 1
+  fi
+  sleep 1
+done
+if [ "$app_metrics_ready" -ne 1 ]; then
+  echo "Soundock Dev did not publish app-stage metrics. Rebuild the Debug app." >&2
+  exit 1
+fi
 "$PROBE" 1800 >> "$TIMELINE" 2> "$RESULT_DIR/probe.log" &
 probe_pid=$!
 
@@ -60,8 +75,15 @@ capture_phase() {
   marker end "$phase"
 }
 
-capture_phase system-only \
-  "Select no physical mic in Soundock Dev, keep Meet/ChatGPT closed, and play clean speech or a test tone."
+echo
+echo "Select no physical mic in Soundock Dev and keep Meet/ChatGPT closed."
+printf "When ready, press Return; the probe will play and measure a 440 Hz system-only tone for 10 seconds: "
+read -r _
+kill -USR1 "$probe_pid"
+marker start system-only
+sleep 10
+marker end system-only
+kill -USR2 "$probe_pid"
 capture_phase microphone-only \
   "Select the physical mic, stop all deliberate system playback, and speak steadily."
 capture_phase system-plus-microphone \
