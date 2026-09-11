@@ -213,27 +213,46 @@ static void common_timeline(void)
     SoundockRouteClose(&alternating);
     free(alternating.bank);
 
-    // The production common-mix read always consumes ring zero. The triggering
-    // client may alternate, but the resulting PCM timeline remains monotonic.
+    // The production common-mix read consumes ring zero once per IO cycle and
+    // copies the same block to every client callback in that cycle.
     SoundockRouteView common;
+    SoundockRouteCycleCache cache;
     SoundockRouteViewInit(&common);
+    SoundockRouteCycleCacheInit(&cache);
     common.bank = make_bank(snapshot);
     common.size = SoundockRouteBankSize(snapshot.count);
     atomic_store(&common.gate, 0);
     for (unsigned callback = 0; callback < 6u; ++callback)
     {
         float input[block_frames * 2];
-        float output[block_frames * 2];
+        float first[block_frames * 2];
+        float second[block_frames * 2];
         for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
             input[sample] = (float)callback;
         assert(SoundockRouteWriteAll(&common, 20, input, block_frames) == block_frames);
-        assert(SoundockRouteReadCommon(
-                   &common, 200u + callback % 2u, output, block_frames) == block_frames);
+        assert(SoundockRouteReadCommonCycle(
+                   &common, &cache, 200u, callback, first, block_frames) == block_frames);
+        assert(SoundockRouteReadCommonCycle(
+                   &common, &cache, 201u, callback, second, block_frames) == block_frames);
         for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
-            assert(output[sample] == (float)callback);
+        {
+            assert(first[sample] == (float)callback);
+            assert(second[sample] == (float)callback);
+        }
     }
+    SoundockRouteCycleCacheReset(&cache);
+    float restarted_input[block_frames * 2];
+    float restarted_output[block_frames * 2];
+    for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+        restarted_input[sample] = 6.0f;
+    assert(SoundockRouteWriteAll(&common, 20, restarted_input, block_frames) == block_frames);
+    // A device restart may reuse a cycle counter; the cache epoch must prevent stale PCM.
+    assert(SoundockRouteReadCommonCycle(
+               &common, &cache, 200u, 5u, restarted_output, block_frames) == block_frames);
+    for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+        assert(restarted_output[sample] == 6.0f);
     float unknown[2] = {1.0f, 1.0f};
-    assert(SoundockRouteReadCommon(&common, 999u, unknown, 1) == 0);
+    assert(SoundockRouteReadCommonCycle(&common, &cache, 999u, 6u, unknown, 1) == 0);
     assert(unknown[0] == 0.0f && unknown[1] == 0.0f);
     SoundockRouteClose(&common);
     free(common.bank);

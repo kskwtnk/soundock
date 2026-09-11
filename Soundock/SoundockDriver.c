@@ -165,6 +165,7 @@ static UInt64								gDevice_NumberTimeStamps		= 0;
 static Float64								gDevice_AnchorSampleTime		= 0.0;
 static UInt64								gDevice_AnchorHostTime			= 0;
 static SoundockDriverControlClient			gDevice_ControlClient			= { 0 };
+static SoundockRouteCycleCache				gDevice_InputCycleCache			= { 0 };
 #if DEBUG
 static _Atomic(UInt32)						gDevice_ClientDeliveryProbeMode =
 											kSoundockClientDeliveryProbeOff;
@@ -458,6 +459,7 @@ static OSStatus	SoundockDriver_Initialize(AudioServerPlugInDriverRef inDriver, A
 	Float64 theHostClockFrequency = (Float64)theTimeBaseInfo.denom / (Float64)theTimeBaseInfo.numer;
 	theHostClockFrequency *= 1000000000.0;
 	gDevice_HostTicksPerFrame = theHostClockFrequency / gDevice_SampleRate;
+	SoundockRouteCycleCacheInit(&gDevice_InputCycleCache);
 	// The v3 control client publishes a fresh bank of per-client input rings.
 	(void)SoundockDriverControlClientStart(&gDevice_ControlClient);
 	
@@ -4056,7 +4058,10 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	if(theAnswer == 0)
 	{
 		if(deviceStarted)
+		{
+			SoundockRouteCycleCacheReset(&gDevice_InputCycleCache);
 			SoundockDriverControlClientDeviceStarted(&gDevice_ControlClient);
+		}
 		SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, true);
 	}
 
@@ -4108,7 +4113,10 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	if(theAnswer == 0)
 	{
 		if(deviceStopped)
+		{
+			SoundockRouteCycleCacheReset(&gDevice_InputCycleCache);
 			SoundockDriverControlClientDeviceStopped(&gDevice_ControlClient, inClientID);
+		}
 		else
 			SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, false);
 	}
@@ -4278,8 +4286,6 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	//	ReadInput establishes a silent native buffer. ProcessInput then reads the
 	//	client's identical copy of the common mix into the canonical buffer.
 	
-	#pragma unused(inIOCycleInfo)
-	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	
@@ -4324,15 +4330,26 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 		#endif
 		// This call only publishes an atomic client ID; all registry/XPC work is non-realtime.
 		SoundockDriverControlClientObserveProcessInput(&gDevice_ControlClient, inClientID);
-		// ProcessInput is advertised out-of-place above. CoreAudio can share its
-		// final input buffer and alternate inClientID between callbacks. Every
-		// route ring contains identical common PCM, so consume one canonical ring
-		// continuously instead of splicing independently advanced client rings.
-		// If a broken host omits the required secondary buffer, fail closed.
+		// ProcessInput is advertised out-of-place above. Read one canonical ring
+		// block per device IO cycle, then copy that block to every client callback
+		// in the cycle. This preserves both a continuous timeline and full common
+		// audio delivery to every consumer.
 		if(ioSecondaryBuffer != NULL)
 		{
-			(void)SoundockRouteReadCommon(&gDevice_ControlClient.routes, inClientID,
-				(float *)ioSecondaryBuffer, inIOBufferFrameSize);
+			if(inIOCycleInfo != NULL)
+			{
+				(void)SoundockRouteReadCommonCycle(
+					&gDevice_ControlClient.routes, &gDevice_InputCycleCache,
+					inClientID, inIOCycleInfo->mIOCycleCounter,
+					(float *)ioSecondaryBuffer, inIOBufferFrameSize);
+			}
+			else
+			{
+				// Preserve the established per-client route if a nonconforming host
+				// omits the cycle identity needed for safe common-block fan-out.
+				(void)SoundockRouteRead(&gDevice_ControlClient.routes, inClientID,
+					(float *)ioSecondaryBuffer, inIOBufferFrameSize);
+			}
 		}
 		else if(ioMainBuffer != NULL)
 		{

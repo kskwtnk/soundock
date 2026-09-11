@@ -268,6 +268,34 @@ typedef struct SoundockRouteView
     _Atomic(bool) readers[SOUNDOCK_MAX_CLIENTS];
     _Atomic(bool) writers[SOUNDOCK_MAX_CLIENTS];
 } SoundockRouteView;
+
+// HAL can invoke ProcessInput once per client for the same device IO cycle even
+// though the stream PCM is common. Cache one preallocated block by cycle so each
+// known client receives identical samples without consuming the SPSC ring twice.
+typedef struct SoundockRouteCycleCache
+{
+    _Atomic(bool) busy;
+    _Atomic(uint64_t) epoch;
+    bool valid;
+    uint64_t cache_epoch;
+    uint64_t cycle;
+    uint64_t generation;
+    uint32_t callback_frames;
+    uint32_t delivered_frames;
+    float samples[SOUNDOCK_ROUTE_FRAMES * SOUNDOCK_RING_CHANNELS];
+} SoundockRouteCycleCache;
+
+static inline void SoundockRouteCycleCacheInit(SoundockRouteCycleCache *cache)
+{
+    memset(cache, 0, sizeof(*cache));
+    atomic_init(&cache->busy, false);
+    atomic_init(&cache->epoch, 0u);
+}
+
+static inline void SoundockRouteCycleCacheReset(SoundockRouteCycleCache *cache)
+{
+    atomic_fetch_add_explicit(&cache->epoch, 1u, memory_order_acq_rel);
+}
 static inline void SoundockRouteViewInit(SoundockRouteView *v)
 {
     memset(v, 0, sizeof(*v));
@@ -340,21 +368,26 @@ static inline uint32_t SoundockRouteRead(SoundockRouteView *v, uint32_t id, floa
     SoundockRouteLeave(v);
     return frames;
 }
-// All route rings contain the same common PCM. HAL can alternate the client ID
-// passed to ProcessInput while still exposing one shared input stream. Reading
-// a different ring for each callback splices independently advanced timelines
-// at every client switch. Consume only the first ring so the stream has one
-// continuous SPSC read index regardless of which known client triggered the
-// callback. A reentrant read fails closed at the canonical ring's reader gate.
-static inline uint32_t SoundockRouteReadCommon(
-    SoundockRouteView *v, uint32_t id, float *out, uint32_t n)
+// Read the canonical ring at most once for one HAL device IO cycle, then copy
+// that exact block to every known client callback in the cycle. Both gates are
+// one-shot atomics: a reentrant call fails closed instead of waiting in RT.
+static inline uint32_t SoundockRouteReadCommonCycle(
+    SoundockRouteView *v, SoundockRouteCycleCache *cache, uint32_t id,
+    uint64_t cycle, float *out, uint32_t n)
 {
-    if (!out)
+    if (!out || !cache)
         return 0;
     memset(out, 0, (size_t)n * 2 * sizeof(float));
-    if (!SoundockRouteEnter(v))
+    if (n > SOUNDOCK_ROUTE_FRAMES ||
+        atomic_exchange_explicit(&cache->busy, true, memory_order_acquire))
         return 0;
+    if (!SoundockRouteEnter(v))
+    {
+        atomic_store_explicit(&cache->busy, false, memory_order_release);
+        return 0;
+    }
     uint32_t frames = 0;
+    const uint64_t epoch = atomic_load_explicit(&cache->epoch, memory_order_acquire);
     SoundockRouteBank *b = v->bank;
     bool known = false;
     if (b && atomic_load_explicit(&b->valid, memory_order_acquire))
@@ -366,24 +399,58 @@ static inline uint32_t SoundockRouteReadCommon(
             }
     if (known)
     {
-        if (!atomic_exchange_explicit(&v->readers[0], true, memory_order_acquire))
+        const uint64_t generation = b->snapshot.generation;
+        if (cache->valid && cache->cache_epoch == epoch &&
+            cache->cycle == cycle && cache->generation == generation)
         {
+            if (cache->callback_frames == n)
+            {
+                memcpy(out, cache->samples, (size_t)n * 2u * sizeof(float));
+                frames = cache->delivered_frames;
+            }
+        }
+        else if (!atomic_exchange_explicit(&v->readers[0], true, memory_order_acquire))
+        {
+            memset(cache->samples, 0, (size_t)n * 2u * sizeof(float));
             void *ring = SoundockRouteRing(b, 0u);
             uint32_t target = n > 4096 ? n : 4096;
             if (target > SOUNDOCK_ROUTE_FRAMES)
                 target = SOUNDOCK_ROUTE_FRAMES;
-            SoundockRingTrimToFill(ring, SoundockRouteStride(), b->snapshot.generation, target);
+            SoundockRingTrimToFill(ring, SoundockRouteStride(), generation, target);
             frames = SoundockRingRead(
-                ring, SoundockRouteStride(), b->snapshot.generation, out, n).frames;
+                ring, SoundockRouteStride(), generation, cache->samples, n).frames;
             atomic_store_explicit(&v->readers[0], false, memory_order_release);
+            if (atomic_load_explicit(&cache->epoch, memory_order_acquire) == epoch)
+            {
+                cache->cache_epoch = epoch;
+                cache->cycle = cycle;
+                cache->generation = generation;
+                cache->callback_frames = n;
+                cache->delivered_frames = frames;
+                cache->valid = true;
+                memcpy(out, cache->samples, (size_t)n * 2u * sizeof(float));
+            }
+            else
+            {
+                cache->valid = false;
+                frames = 0;
+            }
         }
+    }
+    if (atomic_load_explicit(&cache->epoch, memory_order_acquire) != epoch)
+    {
+        memset(out, 0, (size_t)n * 2u * sizeof(float));
+        frames = 0;
+        cache->valid = false;
     }
     if (b && !atomic_load_explicit(&b->valid, memory_order_acquire))
     {
         memset(out, 0, (size_t)n * 2 * sizeof(float));
         frames = 0;
+        cache->valid = false;
     }
     SoundockRouteLeave(v);
+    atomic_store_explicit(&cache->busy, false, memory_order_release);
     return frames;
 }
 // Publishes one common PCM block to every active HAL client ring. There is one
