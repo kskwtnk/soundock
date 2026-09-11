@@ -12,7 +12,7 @@ mkdir -p "$RESULT_DIR"
 : > "$TIMELINE"
 
 if [ ! -x "$APP_EXEC" ]; then
-  echo "Debug app is missing. Run ./Soundock/Scripts/build-local.sh first." >&2
+  echo "Debugアプリが見つかりません。先に ./Soundock/Scripts/build-local.sh を実行してください。" >&2
   exit 1
 fi
 
@@ -36,9 +36,9 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-echo "Close Soundock/Soundock Dev before continuing. This fixture saves metrics only, not PCM."
-echo "It adds one silent diagnostic input client while it measures the final virtual-input PCM."
-printf "Press Return to launch the Debug app and probe: "
+echo "続行する前にSoundockおよびSoundock Devを終了してください。このfixtureは統計値だけを保存し、PCM音声は保存しません。"
+echo "最終virtual input PCMを測定するため、無音の診断用input clientを1つ追加します。"
+printf "Returnキーを押すとDebugアプリと診断probeを起動します: "
 read -r _
 
 SOUNDOCK_DEBUG_DIAGNOSTICS_PATH="$TIMELINE" "$APP_EXEC" \
@@ -51,13 +51,13 @@ for _attempt in 1 2 3 4 5 6 7 8 9 10; do
     break
   fi
   if ! kill -0 "$app_pid" 2>/dev/null; then
-    echo "Soundock Dev exited before diagnostics started. See $RESULT_DIR/app-console.log" >&2
+    echo "診断開始前にSoundock Devが終了しました。$RESULT_DIR/app-console.log を確認してください。" >&2
     exit 1
   fi
   sleep 1
 done
 if [ "$app_metrics_ready" -ne 1 ]; then
-  echo "Soundock Dev did not publish app-stage metrics. Rebuild the Debug app." >&2
+  echo "Soundock Devからアプリ内部段階の統計が出力されませんでした。Debugアプリを再buildしてください。" >&2
   exit 1
 fi
 "$PROBE" 1800 >> "$TIMELINE" 2> "$RESULT_DIR/probe.log" &
@@ -68,7 +68,7 @@ capture_phase() {
   instruction=$2
   echo
   echo "$instruction"
-  printf "When ready, press Return; metrics will be collected for 10 seconds: "
+  printf "準備ができたらReturnキーを押してください。10秒間測定します: "
   read -r _
   marker start "$phase"
   sleep 10
@@ -76,8 +76,8 @@ capture_phase() {
 }
 
 echo
-echo "Select no physical mic in Soundock Dev and keep Meet/ChatGPT closed."
-printf "When ready, press Return; the probe will play and measure a 440 Hz system-only tone for 10 seconds: "
+echo "Soundock Devで物理マイクを未選択にし、MeetとChatGPTを終了した状態にしてください。"
+printf "準備ができたらReturnキーを押してください。診断probeが440 Hzのsystem-only音を再生し、10秒間測定します: "
 read -r _
 kill -USR1 "$probe_pid"
 marker start system-only
@@ -85,21 +85,21 @@ sleep 10
 marker end system-only
 kill -USR2 "$probe_pid"
 capture_phase microphone-only \
-  "Select the physical mic, stop all deliberate system playback, and speak steadily."
+  "物理マイクを選択し、意図的なシステム音声の再生をすべて止めて、一定の調子で話してください。"
 capture_phase system-plus-microphone \
-  "Keep the physical mic selected, play clean system audio, and speak steadily."
+  "物理マイクを選択したまま、音割れのないシステム音声を再生し、一定の調子で話してください。"
 capture_phase meet-only \
-  "Open Meet only, select Soundock Dev Virtual Device as its input, and exercise mic plus browser playback."
+  "Meetだけを起動し、入力にSoundock Dev Virtual Deviceを選択して、マイク音声とブラウザ再生音を流してください。"
 capture_phase chatgpt-open \
-  "Open ChatGPT but do not start GPT-Live. Keep the same Meet activity."
+  "ChatGPTを起動しますが、GPT-Liveは開始しないでください。Meetでは直前と同じ音声状態を保ってください。"
 capture_phase gpt-live-idle \
-  "Start GPT-Live but keep GPT silent. Keep the same Meet activity."
+  "GPT-Liveを開始し、GPTが発話していない状態にしてください。Meetでは直前と同じ音声状態を保ってください。"
 capture_phase gpt-live-speaking \
-  "Make GPT-Live produce audio while Meet remains active."
+  "Meetを動作させたまま、GPT-Liveに音声を出力させてください。"
 capture_phase gpt-live-output-ended \
-  "Let GPT-Live finish speaking but leave the Live session running."
+  "GPT-Liveの発話を終了させ、Liveセッションは継続してください。"
 capture_phase post-chatgpt-stop \
-  "Stop GPT-Live or quit ChatGPT, then exercise the same Meet audio again."
+  "GPT-Liveを停止するかChatGPTを終了し、Meetで直前と同じ音声をもう一度流してください。"
 
 cleanup
 app_pid=""
@@ -107,4 +107,4 @@ probe_pid=""
 trap - EXIT HUP INT TERM
 /usr/bin/python3 "$SCRIPT_DIR/analyze-live-quality-diagnostics.py" "$TIMELINE" \
   | tee "$RESULT_DIR/summary.txt"
-echo "Results: $RESULT_DIR"
+echo "結果: $RESULT_DIR"
