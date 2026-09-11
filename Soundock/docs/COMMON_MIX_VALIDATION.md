@@ -157,4 +157,16 @@ read/write 0で満杯になりましたが、GPT-Live待機・発話中はoverru
 変わっていません。したがってclock driftまたは停止中ChatGPT ringの満杯が他clientのPCMを壊した証拠はありません。
 
 1つのinput streamに対するclient別readに伴い、同一PCMを持つ各ringでも古いframeのdiscardが継続します。
-この切替が聴感上の不連続へ対応したかは、同runの聴感結果が未報告のため未判定です。
+同runの聴感では、GPT-Live待機開始時にガビガビ音が始まり、発話終了時に回復しました。
+
+同日の別runを録画したMeet音声では、ユーザーがGPT-Liveを起動した約33秒以降のうち33〜52秒を稼働区間として
+比較しました。512 frames（約10.67 ms）ごとの固定sample位置にだけ不連続が集中し、callback境界の正規化sample差
+中央値は0.241、境界と近傍sampleの比は3.58でした。開始前は0.060と0.99、終了後は0.039と1.06です。録画全体の
+peakは0.682でclipはありません。録画は診断runとは別なので、phase markerとの秒単位対応には使っていません。
+
+内部段階ではclip、NaN/Inf、underrun、clock発散がなく、録画では最終PCMだけにcallback周期の段差があるため、
+最初の破損段階はApp→Driver ringの後、virtual input最終PCMです。driverが`inClientID`ごとの独立ringを読むと、
+HALのclient切替ごとに異なるread位置を継ぎ、同じblockの反復または飛びが生じます。host testで従来方式のblock反復を
+再現し、1本のcanonical ringを連続して読む修正を追加しました。修正後の実機では、同じ状態遷移でガビガビ音がなく、
+GPT-Live終了後も品質を維持することを確認します。使われないclient ringのoverrunは合否対象にせず、canonical ringの
+underrun、overrun、fillと最終PCMの不連続を判定します。

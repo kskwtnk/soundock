@@ -8,10 +8,9 @@
 
 ## 0. 音声歪みの原因分離と品質改善
 
-MeetとChatGPT Liveの双方向経路は成立しましたが、会議用途で許容できない強い歪みがあります。gainを先に
-推測調整せず、同じ入力をtap直後、mic mix直後、App→Driver ring、virtual input録音で比較し、最初に壊れる
-段階を特定します。Meet単独ではphysical micとbrowser再生音が正常で、ChatGPT起動またはGPT-Live発話開始付近から
-劣化したという実機結果を、再現条件の基準にします。
+MeetとChatGPT Liveの双方向経路は成立しましたが、GPT-Live待機中から会議用途で許容できない強い歪みが再現しました。
+内部統計と別runのMeet録画から、最初に壊れる段階をApp→Driver ringの後、virtual input最終PCMの512-frame境界と
+特定しました。修正後の実機品質確認を残しています。
 
 成果:
 
@@ -31,11 +30,15 @@ sourceで完了:
 - GPT-Liveの開始・発話・停止ではclient、PID、generationが変わらないことを確認
 - ChatGPTを開始時まで終了し、1→2→3→2 clientの状態遷移とclient別ring統計を実機取得
 - 稼働ringのunderrun/overrunとfill発散がないことを確認
+- GPT-Live待機開始で劣化し、発話終了で回復する聴感結果を取得
+- 別runのMeet録画でGPT-Live稼働中だけ512-frame周期の固定位置に不連続が生じることを定量確認
+- HALのclient切替時に独立ringの異なるread indexを継ぐblock重複をhost testで再現
+- PCM配送を1本のcanonical ringの連続readへ変更し、gain、buffer容量、limiter、AECを変更せずhost testと
+  Debug/Release buildに合格
 
 実機で未完了:
 
-- HALのclient ring切替で発生するdiscardと聴感上の不連続の対応確認
-- Meet + GPT-Liveの明瞭度、crackle、音切れ、発話終了後の復帰判定
+- canonical ring修正後のMeet + GPT-Liveの明瞭度、crackle、音切れ、発話終了後の復帰判定
 - process tap、physical mic、virtual deviceの実効clock rateとring fillが発散しないことの確認
 
 最初の検証順序:

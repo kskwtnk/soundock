@@ -26,7 +26,7 @@ Debug/Release分離、上書き導入、公証済みpkgを確認しています�
 - driverがclient ID、PID、incarnation、active I/Oを追跡
 - helperがprotocol/bank ABI v3のclient別SPSC ringを配布
 - appが全active processを含む1本のtapを自動構成し、process数に依存しない共通mixを生成
-- 共通mixを全client ringへfan-outし、driverが同じPCMをout-of-place `ProcessInput`へ配送
+- 共通mixを全client ringへfan-outし、driverが1本のcanonical ringを連続してout-of-place `ProcessInput`へ配送
 - process/client変更時は全bankをrevokeし、新generationの空ringへ切替
 - Debug driverが`ReadInput`とin/out-of-place `ProcessInput`を比較するclient固有信号probe
 
@@ -82,12 +82,24 @@ ChatGPT起動前後の比較にはなっていません。App→Driverの合算r
 ringは全phaseでoverrun 0です。ChatGPT ringはアプリ起動直後とGPT出力終了後に停止して満杯になりますが、GPT-Live
 待機・発話中はwrite/read indexが約48 kHzで進み、fillは全稼働ringで約3696〜4592 frames、underrunは0でした。GPT発話開始・
 終了でgeneration変更はなく、ring fillの発散もないためclock driftまたは未読ChatGPT ringによる他client破損の根拠は
-ありません。一方、client別readに伴う各ringのdiscardは継続しており、聴感上の不連続との対応は未判定です。
+ありません。一方、client別readに伴う各ringのdiscardは継続していました。同runの聴感では、GPT-Live待機開始時に
+ガビガビ音が始まり、発話終了時に回復しました。稼働ring間のfill差は最大832 framesで、HALがclient IDを切り替える
+たびに別の時間位置を継ぐ条件と一致します。
+
+別runのMeet画面録画でも、GPT-Live稼働区間から512 frames（約10.67 ms）周期の同じsample位置に不連続が現れ、
+終了後に消えました。33〜52秒の稼働区間ではcallback境界の正規化sample差中央値が0.241、近傍sample比が3.58で、
+開始前は0.060と0.99、終了後は0.039と1.06でした。peakは0.682でclipはなく、段差の固定周期はAAC圧縮後にも残って
+います。動画は診断runとは別時間軸のため、phase markerとの秒単位照合には使っていません。
+
+以上から、最初に壊れる段階をApp→Driver ringの後、virtual input最終PCMのcallback境界と特定しました。原因は、
+全ringに同じPCMを書いていても、driverが`inClientID`ごとの独立したread indexを交互に読み、異なる時間位置のblockを
+1本のstreamへ継いでいたことです。host testは従来方式のblock重複と、1本のcanonical ringを読む修正後の連続性を
+再現しています。driver sourceはcanonical readへ変更し、Debug/Release buildとhost testに合格しました。
+gain、buffer容量、limiter、AECは変更していません。修正後のMeet + GPT-Live実機音質は未検証です。
 
 ## 未検証・既知制約
 
-- ChatGPT起動またはGPT-Live発話開始付近で発生する強い音声歪みについて、callback競合修正後の聴感上の再現有無
-- client ring切替時のdiscardと聴感上の不連続の対応
+- canonical ring修正後のMeet + GPT-Live待機・発話中・終了後の聴感と録音上の連続性
 - 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback品質
 - 3 process以上、同一PIDの複数client、0/1 processでの共通mix実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応
