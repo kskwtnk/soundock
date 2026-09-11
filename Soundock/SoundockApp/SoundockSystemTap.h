@@ -64,6 +64,8 @@ typedef struct SoundockCaptureDiagnosticsSnapshot {
     SoundockRealtimeSnapshot common_mix;
     SoundockAppRingStats tap_to_microphone_ring;
     SoundockAppRingStats app_to_driver_rings;
+    uint32_t app_to_driver_client_ring_count;
+    SoundockAppClientRingStats app_to_driver_client_rings[SOUNDOCK_MAX_CLIENTS];
     SoundockConsumerSnapshot consumers;
     uint32_t process_count;
     int32_t process_pids[SOUNDOCK_MAX_CLIENTS];

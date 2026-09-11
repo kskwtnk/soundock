@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import math
 import pathlib
@@ -57,6 +59,53 @@ class LiveQualityAnalyzerTests(unittest.TestCase):
             path.write_text("\n".join(json.dumps(value) for value in values))
             loaded = ANALYZER.load(path)
         self.assertEqual(ANALYZER.intervals(loaded), [("meet", 1.0, 3.0)])
+
+    def test_per_client_ring_summary(self):
+        ring_before = {
+            "fill_frames": 1,
+            "underrun_frames": 0,
+            "overrun_frames": 2,
+            "discarded_frames": 3,
+            "write_frame_index": 10,
+            "read_frame_index": 8,
+        }
+        ring_after = {
+            "fill_frames": 2,
+            "underrun_frames": 0,
+            "overrun_frames": 5,
+            "discarded_frames": 7,
+            "write_frame_index": 20,
+            "read_frame_index": 16,
+        }
+        values = [
+            {"source": "marker", "unix_time": 1.0, "event": "start", "phase": "meet"},
+            {
+                "source": "soundock-app",
+                "unix_time": 1.5,
+                "app_to_driver_client_rings": [
+                    {"client_id": 7, "pid": 9, "incarnation": 11, "ring": ring_before}
+                ],
+            },
+            {
+                "source": "soundock-app",
+                "unix_time": 2.5,
+                "app_to_driver_client_rings": [
+                    {"client_id": 7, "pid": 9, "incarnation": 11, "ring": ring_after}
+                ],
+            },
+            {"source": "marker", "unix_time": 3.0, "event": "end", "phase": "meet"},
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            path = pathlib.Path(temporary) / "timeline.jsonl"
+            path.write_text("\n".join(json.dumps(value) for value in values))
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(ANALYZER.main(["analyzer", str(path)]), 0)
+        self.assertIn(
+            "meet\tapp_to_driver_client:7:pid=9:incarnation=11"
+            "\tfill=1..2\tunderrun=0\toverrun=3\tdiscard=4\twrite=10\tread=8",
+            output.getvalue(),
+        )
 
 
 if __name__ == "__main__":

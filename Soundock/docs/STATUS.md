@@ -59,7 +59,7 @@ mapping無効と同じsilenceへ変換していたことを特定しました。
 1 consumerでは生じにくく、ChatGPT参加後の
 複数consumerで顕在化する実機症状と一致します。gain、buffer容量、limiter、AECは変更していません。
 
-Debug sourceには、process tap直後、physical mic正規化直後、共通mix、tap→mic ring、App→Driver ring、
+Debug sourceには、process tap直後、physical mic正規化直後、共通mix、tap→mic ring、client別App→Driver ring、
 virtual input最終PCMを同じ時刻で集計する明示起動式fixtureを追加しました。音声sampleは保存しません。
 実機合格には後述の内部段階再測定と聴感確認が必要であり、この修正を完成とは扱いません。
 
@@ -69,12 +69,18 @@ callbackは全区間512 framesで、10秒区間のwall-clock換算rateは47975.3
 timer誤差を含むためclock driftの根拠にはしません。Debug appのSwift条件に`DEBUG`がなく内部段階の記録が
 出なかったfixture不備は修正済みです。2回目のrunでは内部統計を取得できましたが、app、probe、markerによる
 同一fileへの複数process書き込みでphase markerが上書きされました。各processを別fileへ記録し、終了後に時刻順で
-解析するよう修正済みですが、tap、mic、mix、ringを含むphase別再測定と聴感結果は未取得です。
+解析するよう修正済みです。
+
+3回目のrunでは全phaseと全段階を取得でき、clip、NaN/Inf、timestamp gapはすべて0、callback quantumは
+512 framesで一定、tap→mic ringのunderrun、overrun、discardは0でした。GPT-Liveの開始・発話・停止では
+client、PID、generationの変更はありませんでした。ただしChatGPT AudioServiceがsystem-only開始前からactiveで、
+ChatGPT起動前後の比較にはなっていません。App→Driverの合算ring統計には継続的なoverrun/discardがありますが、
+未読ringと配送中ringを区別できないため、client ID/PID別ring統計を追加済みです。client別再測定と聴感結果は未取得です。
 
 ## 未検証・既知制約
 
 - ChatGPT起動またはGPT-Live発話開始付近で発生する強い音声歪みについて、callback競合修正後の聴感上の再現有無
-- 修正済みDebug fixtureによるtap、mic、mix、ring、virtual inputの同一時間軸再測定
+- client ID/PID別App→Driver ring統計を含み、ChatGPTを開始時まで終了した状態遷移の再測定
 - 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback品質
 - 3 process以上、同一PIDの複数client、0/1 processでの共通mix実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応

@@ -298,6 +298,22 @@ final class RouterViewModel: ObservableObject {
         let processObjects: [UInt32] = withUnsafeBytes(of: capture.process_object_ids) { raw in
             Array(raw.bindMemory(to: UInt32.self).prefix(Int(capture.process_count)))
         }
+        let clientRings: [[String: Any]] = withUnsafeBytes(
+            of: capture.app_to_driver_client_rings
+        ) { raw in
+            Array(
+                raw.bindMemory(to: SoundockAppClientRingStats.self).prefix(
+                    Int(capture.app_to_driver_client_ring_count)
+                )
+            ).map {
+                [
+                    "client_id": $0.client_id,
+                    "pid": $0.pid,
+                    "incarnation": $0.incarnation,
+                    "ring": Self.ringMetrics($0.ring)
+                ]
+            }
+        }
         var record: [String: Any] = [
             "source": "soundock-app",
             "unix_time": Date().timeIntervalSince1970,
@@ -311,7 +327,8 @@ final class RouterViewModel: ObservableObject {
             "process_tap": Self.metrics(capture.process_tap),
             "common_mix": Self.metrics(capture.common_mix),
             "tap_to_microphone_ring": Self.ringMetrics(capture.tap_to_microphone_ring),
-            "app_to_driver_rings": Self.ringMetrics(capture.app_to_driver_rings)
+            "app_to_driver_rings": Self.ringMetrics(capture.app_to_driver_rings),
+            "app_to_driver_client_rings": clientRings
         ]
         if let microphone = inputRouter.diagnosticsSnapshot() {
             record["physical_microphone"] = Self.metrics(microphone)

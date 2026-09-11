@@ -77,7 +77,7 @@ client数にはMeet、ChatGPTに加えてこのclientが含まれます。
 
 - 上記のDebug app、driver、helperを同じcommitからbuild済み
 - 開発版driver/helperをユーザー自身で導入し、Macを再起動済み
-- `Soundock Dev Virtual Device`が表示され、SoundockとSoundock Devを終了済み
+- `Soundock Dev Virtual Device`が表示され、Soundock、Soundock Dev、Meet、ChatGPT、Codexデスクトップを終了済み
 - ヘッドホンを使用し、各アプリのinputだけを`Soundock Dev Virtual Device`へ設定
 
 リポジトリ直下で実行します。
@@ -95,6 +95,7 @@ cd /Users/watanuki.keisuke/Repositories/soundock
 systemのみの区間は、診断client自身が低音量の440 Hzを通常outputへ出します。このprocessはvirtual inputも
 使用するため包含tapの対象となり、任意の非consumer appを再生してもtapへ入らないという判定誤りを避けます。
 Soundock app段階のrecordが起動後10秒以内に現れない場合、fixtureは測定開始前に失敗します。
+診断probe以外のSoundock input clientが開始前からactiveな場合も、ChatGPT参加前後を比較できないため開始前に失敗します。
 
 主な判定:
 
@@ -102,6 +103,7 @@ Soundock app段階のrecordが起動後10秒以内に現れない場合、fixtur
 - `process_tap`と`common_mix`が連続なのに`virtual-input`だけsilent frame、timestamp gap、ring underrunが増えた場合は内部配送不良
 - clip/NaN/Infは、最初にcounterが増えた段階を原因境界とする
 - `app_to_driver_rings`のfillが一方向に発散する場合だけclock drift対策を検討する
+- `app_to_driver_client:*`で配送中のclient ringだけをPID/IDごとに比較し、未読ringのoverrunを配送破損と混同しない
 - `process_pids`の`duplicate-process`はfalseであること。同一PIDの複数clientは1つのprocess tap対象へまとめられる
 - GPT出力終了またはChatGPT停止後に新たなunderrun/overrun、timestamp gap、長い無音が継続せず、聴感も戻ること
 
@@ -126,3 +128,18 @@ driver修正後の最終PCMが連続していた証拠として保持します�
 同一`timeline.jsonl`を3 processが独立したfile offsetで書いたため、appがprobe統計とphase markerを上書きしました。
 最後の`post-chatgpt-stop`終了markerしか残らず、phase別結果は判定不能です。上記のprocess別file方式へ修正し、
 このrunを音質の合否判定には使用しません。
+
+### 2026-09-11の3回目結果
+
+結果directoryは`.build/live-quality-results/20260911-154908`です。全phaseについてprocess tap、physical mic、
+common mix、tap→mic ring、App→Driver ring合算、最終virtual inputを取得できました。全PCM段階でclip、NaN/Inf、
+timestamp gapは0、callback quantumは512 framesで一定でした。tap→mic ringは全phaseでunderrun、overrun、discardが
+0でした。
+
+GPT-Liveの開始、発話開始、発話終了、停止ではroute generation、client数、PIDに変化がありませんでした。
+PID照合ではFirefoxがMeet、ChatGPT.app配下のAudioServiceがChatGPTでした。ただしChatGPT AudioServiceは
+system-only開始前からactiveであり、ChatGPT起動前後の状態遷移は未成立です。
+
+App→Driverの合算統計は継続的なoverrun/discardを示しましたが、client別ringのどれが読まれているかを区別できません。
+単一streamのHAL処理では未読ringが存在し得るため、この合算値だけをPCM配送破損またはclock driftの根拠にはしません。
+Debug診断をclient ID/PID別ring統計へ拡張済みで、再測定と聴感結果を待ちます。

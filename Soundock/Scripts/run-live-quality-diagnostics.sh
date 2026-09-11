@@ -43,7 +43,8 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-echo "続行する前にSoundockおよびSoundock Devを終了してください。このfixtureは統計値だけを保存し、PCM音声は保存しません。"
+echo "続行する前にSoundock、Soundock Dev、Meet、ChatGPT（Codexデスクトップを含む）を終了してください。"
+echo "このfixtureは統計値だけを保存し、PCM音声は保存しません。"
 echo "最終virtual input PCMを測定するため、無音の診断用input clientを1つ追加します。"
 printf "Returnキーを押すとDebugアプリと診断probeを起動します: "
 read -r _
@@ -69,6 +70,30 @@ if [ "$app_metrics_ready" -ne 1 ]; then
 fi
 "$PROBE" 1800 >> "$PROBE_TIMELINE" 2> "$RESULT_DIR/probe.log" &
 probe_pid=$!
+
+baseline_pids=""
+baseline_ready=0
+for _attempt in 1 2 3 4 5 6 7 8 9 10; do
+  baseline_pids=$(/usr/bin/python3 -c '
+import json, sys
+try:
+    records = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+    clients = records[-1].get("clients", []) if records else []
+    print(",".join(str(item.get("pid", 0)) for item in clients))
+except (OSError, ValueError):
+    pass
+' "$APP_TIMELINE")
+  if [ "$baseline_pids" = "$probe_pid" ]; then
+    baseline_ready=1
+    break
+  fi
+  sleep 1
+done
+if [ "$baseline_ready" -ne 1 ]; then
+  echo "診断probe以外のSoundock input clientが開始前からactiveです（PID: ${baseline_pids:-不明}）。" >&2
+  echo "Meet、ChatGPT、Codexデスクトップを終了してから、診断を最初から実行してください。" >&2
+  exit 1
+fi
 
 capture_phase() {
   phase=$1

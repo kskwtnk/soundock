@@ -798,6 +798,10 @@ bool SoundockCaptureRoutesGetDiagnostics(
     memcpy(snapshot->process_object_ids, r->processes, sizeof(r->processes));
     snapshot->tap_to_microphone_ring = SoundockTapRingGetStats(r->common.ring);
     snapshot->app_to_driver_rings = SoundockAppRingClientGetMixedStats(r->client);
+    snapshot->app_to_driver_client_ring_count = SoundockAppRingClientCopyClientStats(
+        r->client,
+        snapshot->app_to_driver_client_rings,
+        SOUNDOCK_MAX_CLIENTS);
     const bool tap_ready = r->common.tap != NULL &&
         SoundockRealtimeObserverGetSnapshot(
             r->common.tap->realtime_observer, &snapshot->process_tap);

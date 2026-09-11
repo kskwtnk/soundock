@@ -28,6 +28,13 @@ typedef struct SoundockAppRingStats {
     uint64_t discarded_frames;
 } SoundockAppRingStats;
 
+typedef struct SoundockAppClientRingStats {
+    uint32_t client_id;
+    int32_t pid;
+    uint64_t incarnation;
+    SoundockAppRingStats ring;
+} SoundockAppClientRingStats;
+
 // Non-RT coherent metadata copy; false while disconnected or revoked.
 bool SoundockAppRingClientCopyConsumers(SoundockAppRingClient *, SoundockConsumerSnapshot *);
 uint32_t SoundockAppRingClientWriteAll(SoundockAppRingClient *, uint64_t, const float *, uint32_t);
@@ -48,6 +55,12 @@ SoundockAppRingClientState SoundockAppRingClientGetState(
 // 0: no driver mapping acknowledged. Otherwise: validated driver generation.
 uint64_t SoundockAppRingClientGetDriverReadyGeneration(const SoundockAppRingClient *client);
 SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *client);
+// Non-RT snapshot of each independent client ring. Returns the number copied.
+uint32_t SoundockAppRingClientCopyClientStats(
+    SoundockAppRingClient *client,
+    SoundockAppClientRingStats *stats,
+    uint32_t capacity
+);
 
 #ifdef __cplusplus
 }

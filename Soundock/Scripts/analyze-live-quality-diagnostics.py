@@ -140,6 +140,17 @@ def main(arguments: list[str]) -> int:
                         nested = dict(item[stage])
                         nested["unix_time"] = item["unix_time"]
                         ring_records[stage].append(nested)
+                for client in item.get("app_to_driver_client_rings", []):
+                    if not isinstance(client, dict) or not isinstance(client.get("ring"), dict):
+                        continue
+                    label = (
+                        f"app_to_driver_client:{client.get('client_id', 0)}"
+                        f":pid={client.get('pid', 0)}"
+                        f":incarnation={client.get('incarnation', 0)}"
+                    )
+                    nested = dict(client["ring"])
+                    nested["unix_time"] = item["unix_time"]
+                    ring_records[label].append(nested)
         for stage, values in stage_records.items():
             if len(values) < 2:
                 continue
