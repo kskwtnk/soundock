@@ -26,7 +26,8 @@ client固有の定数にはなりませんでした。
 1つのAudioServerPlugIn input stream内で`inClientID`ごとにPCMを書き分ける方式を採用しません。
 clientごとに異なるmixをclient別ringへ格納し、`ProcessInput` secondary bufferで書き分ける追加調整による
 製品成立を見込みません。現行ABIのclient別ringは維持し、全ringへ同じ共通PCMを書きますが、driverは1本の
-canonical ringだけを共通streamの連続した時間軸として読みます。`inClientID`はPCMの選択に使いません。
+canonical ringをdevice I/O cycleごとに1回だけ読み、同じcycleの全clientへcacheした同一blockを返します。
+`inClientID`はPCMの選択に使いません。
 
 包含process tapによる独立stem取得は有効な部品として維持します。ただし、そのstemから作った異なるmixを
 単一streamの各clientへ厳密に配送できるとは扱いません。
@@ -58,3 +59,7 @@ canonical ringだけを共通streamの連続した時間軸として読みます
 最終PCMへ512-frame周期の不連続を作ることを確認しました。これは同じstreamのPCMが共通であるという判断を補強し、
 client別ringをPCM選択へ使わないcanonical readへ実装を限定する根拠です。host testとbuildは合格していますが、
 修正後の実機音質は未検証です。
+
+callbackごとにcanonical ringを進める初版修正は、Meet音声がGPT-Liveへ届かない実機回帰を起こしました。同じI/O cycleの
+複数clientへ同じblockを複製する必要があるため、`mIOCycleCounter`単位の事前確保cacheを追加しました。この改訂版は
+host testとDebug/Release buildに合格していますが、実機では未検証です。

@@ -33,12 +33,13 @@ sourceで完了:
 - GPT-Live待機開始で劣化し、発話終了で回復する聴感結果を取得
 - 別runのMeet録画でGPT-Live稼働中だけ512-frame周期の固定位置に不連続が生じることを定量確認
 - HALのclient切替時に独立ringの異なるread indexを継ぐblock重複をhost testで再現
-- PCM配送を1本のcanonical ringの連続readへ変更し、gain、buffer容量、limiter、AECを変更せずhost testと
-  Debug/Release buildに合格
+- callbackごとのcanonical readではMeet音声がGPT-Liveへ届かない回帰を実機確認
+- PCM配送を1 cycle 1 read + 全clientへの事前確保block copyへ修正し、gain、buffer容量、limiter、AECを変更せず
+  host testとDebug/Release buildに合格
 
 実機で未完了:
 
-- canonical ring修正後のMeet + GPT-Liveの明瞭度、crackle、音切れ、発話終了後の復帰判定
+- per-cycle common block修正後のMeet + GPT-Live双方向配送、明瞭度、crackle、音切れ、発話終了後の復帰判定
 - process tap、physical mic、virtual deviceの実効clock rateとring fillが発散しないことの確認
 
 最初の検証順序:

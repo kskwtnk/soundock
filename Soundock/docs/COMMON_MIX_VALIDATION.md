@@ -167,6 +167,12 @@ peakは0.682でclipはありません。録画は診断runとは別なので、p
 内部段階ではclip、NaN/Inf、underrun、clock発散がなく、録画では最終PCMだけにcallback周期の段差があるため、
 最初の破損段階はApp→Driver ringの後、virtual input最終PCMです。driverが`inClientID`ごとの独立ringを読むと、
 HALのclient切替ごとに異なるread位置を継ぎ、同じblockの反復または飛びが生じます。host testで従来方式のblock反復を
-再現し、1本のcanonical ringを連続して読む修正を追加しました。修正後の実機では、同じ状態遷移でガビガビ音がなく、
-GPT-Live終了後も品質を維持することを確認します。使われないclient ringのoverrunは合否対象にせず、canonical ringの
-underrun、overrun、fillと最終PCMの不連続を判定します。
+再現しました。
+
+callbackごとに1本のcanonical ringを進めた初版修正では、Meet音声がGPT-Liveへ届かない回帰が実機で発生しました。
+改訂版はHALの`mIOCycleCounter`ごとにringを1回だけ読み、同じcycleの全既知clientへ事前確保cacheから同じblockを
+コピーします。host testでは2 clientが各cycleの同じ512-frame blockを受け取り、cycle間も連続します。
+
+改訂版の実機では、同じ状態遷移でガビガビ音がなく、Meet音声とphysical micがGPT-Liveへ届き、GPT-Live音声がMeetへ
+届くことを確認します。GPT-Live終了後も品質を維持することが必要です。使われないclient ringのoverrunは合否対象にせず、
+canonical ringのunderrun、overrun、fillと最終PCMの不連続を判定します。

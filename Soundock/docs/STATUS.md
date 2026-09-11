@@ -26,7 +26,7 @@ Debug/Release分離、上書き導入、公証済みpkgを確認しています�
 - driverがclient ID、PID、incarnation、active I/Oを追跡
 - helperがprotocol/bank ABI v3のclient別SPSC ringを配布
 - appが全active processを含む1本のtapを自動構成し、process数に依存しない共通mixを生成
-- 共通mixを全client ringへfan-outし、driverが1本のcanonical ringを連続してout-of-place `ProcessInput`へ配送
+- 共通mixを全client ringへfan-outし、driverが1 cycleで1回読んだblockを全`ProcessInput` callbackへ配送
 - process/client変更時は全bankをrevokeし、新generationの空ringへ切替
 - Debug driverが`ReadInput`とin/out-of-place `ProcessInput`を比較するclient固有信号probe
 
@@ -94,12 +94,18 @@ ringは全phaseでoverrun 0です。ChatGPT ringはアプリ起動直後とGPT�
 以上から、最初に壊れる段階をApp→Driver ringの後、virtual input最終PCMのcallback境界と特定しました。原因は、
 全ringに同じPCMを書いていても、driverが`inClientID`ごとの独立したread indexを交互に読み、異なる時間位置のblockを
 1本のstreamへ継いでいたことです。host testは従来方式のblock重複と、1本のcanonical ringを読む修正後の連続性を
-再現しています。driver sourceはcanonical readへ変更し、Debug/Release buildとhost testに合格しました。
-gain、buffer容量、limiter、AECは変更していません。修正後のMeet + GPT-Live実機音質は未検証です。
+再現しています。
+
+最初の修正では、全client callbackがcanonical ringをそれぞれ進める実装にしたため、実機でMeet音声がGPT-Liveへ
+入らない回帰が発生しました。これは同じdevice I/O cycle内の複数clientへ同じblockを複製できていないためです。
+sourceは`mIOCycleCounter`ごとにcanonical ringを1回だけ読み、事前確保cacheから同じblockを各既知clientへコピーする
+方式へ修正しました。512-frameのhost testでは2 clientが各cycleの同じ完全なblockを受け取り、cycle間も連続します。
+Debug/Release buildとhost testに合格しています。gain、buffer容量、limiter、AECは変更していません。修正後のMeet + GPT-Live
+実機音質と双方向配送は未検証です。
 
 ## 未検証・既知制約
 
-- canonical ring修正後のMeet + GPT-Live待機・発話中・終了後の聴感と録音上の連続性
+- per-cycle common block修正後のMeet + GPT-Live双方向配送、待機・発話中・終了後の聴感と録音上の連続性
 - 共通mixを使ったChatGPT Live、Zoom、Safari/Chrome Meetのecho cancellationとfeedback品質
 - 3 process以上、同一PIDの複数client、0/1 processでの共通mix実音声
 - ChatGPT、Zoom、Safari/Chrome Meetのinput client PIDとoutput process objectの対応

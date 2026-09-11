@@ -14,7 +14,7 @@
 
 ```text
 active consumer outputs ─ 1 inclusive process tap ─┐
-                                                    ├─ common mix ─ identical client rings ─ canonical read ─ virtual input
+                                                    ├─ common mix ─ identical client rings ─ per-cycle cache ─ virtual input
 physical mic ───────────── AUHAL 1系統 ─────────────┘
 
 Soundock.app ── XPC/Mach ── system control helper ── XPC/Mach ── SoundockDriver.driver
@@ -25,7 +25,8 @@ Soundockは入力専用の`Soundock Virtual Device`を1台だけ公開します�
 
 activeなvirtual-input consumerをprocess単位でまとめます。0 processではtapを作らず、1 process以上では全processを
 含む1本のprivate tapを作ります。process数に2件の上限はありません。同一PIDの複数clientを含む全clientのringへ
-同じ共通mixを書き、driverはそのうち1本を共通streamの連続した時間軸として読みます。
+同じ共通mixを書きます。driverはそのうち1本を1 device I/O cycleにつき1回だけ読み、同じcycleの全client callbackへ
+事前確保cacheから同じblockをコピーします。
 
 ## Soundock.app
 
@@ -50,8 +51,8 @@ physical micが`None`の場合、tap callbackが共通mixを全client ringへ直
 - `AddDeviceClient`でclient ID、PID、incarnationを非RT registryへ登録する
 - `StartIO`または実際の`ProcessInput(inClientID)`到達をactiveの根拠にする
 - `ReadInput`のnative bufferは無音化し、out-of-place `ProcessInput`のsecondary bufferへ共通PCMを返す
-- HALが`inClientID`を切り替えても、独立したread indexを継ぎ合わせず、bank先頭のcanonical ringを連続して読む。
-  client IDはactive processの追跡に使い、PCMの選択には使わない
+- HALの`mIOCycleCounter`ごとにbank先頭のcanonical ringを1回だけ読み、同じcycleの各`inClientID`へ同じblockを返す。
+  client IDはactive processと既知clientの追跡に使い、PCMの選択には使わない
 - 未接続、未知client、route準備中、ABI/generation不一致、underrunでは無音を維持する
 - coreaudiod内からCore Audio client HAL APIを呼ばない
 
@@ -62,8 +63,9 @@ HALが終了processの`RemoveDeviceClient`を省略した場合は、driverの�
 
 control protocol version 3は、active client snapshotとclient数分のSPSC ringを持つdynamic route bankを使います。
 ringは別々ですが、appは同一の共通mixを全ringへ書き、driverは先頭ringのread indexだけを共通streamの時間軸に
-使います。残りのringは現行ABIとroute snapshotを維持するため残しますが、PCM配送には使いません。旧version 2の
-2 mappingとは音声互換性がないため、app、driver、helperを同時に更新します。
+使います。同じdevice I/O cycleの2件目以降はringを進めず、最大16384 framesの事前確保cacheをコピーします。
+残りのringは現行ABIとroute snapshotを維持するため残しますが、PCM配送には使いません。旧version 2の2 mappingとは
+音声互換性がないため、app、driver、helperを同時に更新します。
 
 bankは最大64 client、各ringは16384 stereo framesです。headerにはrevision、generation、client ID、PID、
 incarnation、valid atomicを持ちます。helperは認証済みdriverのsnapshotからfresh bankを作り、appとdriverへ
@@ -90,7 +92,8 @@ AudioServerPlugIn I/O、AUHAL、tap callbackは、事前確保memory、lock-free
 - network、権限要求、converter/engineの生成破棄
 
 callbackは未知client、consumer不在、overrun、underrun、競合、切断時もblockせず、無音化または安全なdropで
-継続します。canonical ringのcallback重複はslot gateで片方を無音化し、SPSCのproducer/consumer所有権を守ります。
+継続します。cycle cacheとcanonical ringへのreentrant callbackはone-shot atomic gateで片方を無音化し、待機せず
+SPSCのproducer/consumer所有権を守ります。cacheはdevice start/stopでepochを更新し、古いPCMを再利用しません。
 
 bank mappingのlifetime gateは同時callbackを排他しません。lock-free参照countとして全clientの並行参照を受け入れ、
 非RTのrevokeだけがgateを閉じて既存参照をdrainします。別clientのcallbackをlifetime gateのCAS競合でsilenceへ
