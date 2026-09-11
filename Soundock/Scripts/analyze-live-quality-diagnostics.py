@@ -80,7 +80,7 @@ def load(path: pathlib.Path) -> list[dict[str, Any]]:
         try:
             records.append(json.loads(line))
         except json.JSONDecodeError as error:
-            raise ValueError(f"invalid JSON on line {number}: {error}") from error
+            raise ValueError(f"{number}行目のJSONが不正です: {error}") from error
     return sorted(records, key=lambda item: float(item.get("unix_time", 0)))
 
 
@@ -105,16 +105,16 @@ def fmt(value: float) -> str:
 
 def main(arguments: list[str]) -> int:
     if len(arguments) != 2:
-        print(f"usage: {arguments[0]} timeline.jsonl", file=sys.stderr)
+        print(f"使用方法: {arguments[0]} timeline.jsonl", file=sys.stderr)
         return 2
     try:
         records = load(pathlib.Path(arguments[1]))
     except (OSError, ValueError) as error:
-        print(f"FAIL: {error}", file=sys.stderr)
+        print(f"失敗: timelineを読み込めません: {error}", file=sys.stderr)
         return 1
     phases = intervals(records)
     if not phases:
-        print("FAIL: no complete phase markers", file=sys.stderr)
+        print("失敗: 開始と終了が揃った測定phaseがありません", file=sys.stderr)
         return 1
 
     print(

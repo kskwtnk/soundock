@@ -44,9 +44,12 @@ class LiveQualityAnalyzerTests(unittest.TestCase):
         self.assertEqual(summary["interval_peak"], 0.4)
 
     def test_load_and_phase_markers(self):
+        # The fixture keeps each process in a separate file, concatenates the
+        # files after capture, and relies on load() to restore timestamp order.
         values = [
-            {"source": "marker", "unix_time": 1.0, "event": "start", "phase": "meet"},
             {"source": "virtual-input-probe", "unix_time": 2.0},
+            {"source": "soundock-app", "unix_time": 2.5},
+            {"source": "marker", "unix_time": 1.0, "event": "start", "phase": "meet"},
             {"source": "marker", "unix_time": 3.0, "event": "end", "phase": "meet"},
         ]
         with tempfile.TemporaryDirectory() as temporary:

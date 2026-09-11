@@ -8,8 +8,13 @@ APP_EXEC="$APP/Contents/MacOS/Soundock Dev"
 PROBE=$(/bin/sh "$SCRIPT_DIR/build-live-quality-probe.sh")
 RESULT_DIR="$PROJECT_DIR/.build/live-quality-results/$(date +%Y%m%d-%H%M%S)"
 TIMELINE="$RESULT_DIR/timeline.jsonl"
+APP_TIMELINE="$RESULT_DIR/app.jsonl"
+PROBE_TIMELINE="$RESULT_DIR/probe.jsonl"
+MARKER_TIMELINE="$RESULT_DIR/markers.jsonl"
 mkdir -p "$RESULT_DIR"
-: > "$TIMELINE"
+: > "$APP_TIMELINE"
+: > "$PROBE_TIMELINE"
+: > "$MARKER_TIMELINE"
 
 if [ ! -x "$APP_EXEC" ]; then
   echo "Debugアプリが見つかりません。先に ./Soundock/Scripts/build-local.sh を実行してください。" >&2
@@ -19,7 +24,7 @@ fi
 marker() {
   /usr/bin/python3 -c \
     'import json,sys,time; print(json.dumps({"source":"marker","unix_time":time.time(),"event":sys.argv[1],"phase":sys.argv[2]}))' \
-    "$1" "$2" >> "$TIMELINE"
+    "$1" "$2" >> "$MARKER_TIMELINE"
 }
 
 app_pid=""
@@ -33,6 +38,8 @@ cleanup() {
     kill -TERM "$app_pid" 2>/dev/null || true
     wait "$app_pid" 2>/dev/null || true
   fi
+  : > "$TIMELINE"
+  /bin/cat "$APP_TIMELINE" "$PROBE_TIMELINE" "$MARKER_TIMELINE" >> "$TIMELINE"
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -41,12 +48,12 @@ echo "最終virtual input PCMを測定するため、無音の診断用input cli
 printf "Returnキーを押すとDebugアプリと診断probeを起動します: "
 read -r _
 
-SOUNDOCK_DEBUG_DIAGNOSTICS_PATH="$TIMELINE" "$APP_EXEC" \
+SOUNDOCK_DEBUG_DIAGNOSTICS_PATH="$APP_TIMELINE" "$APP_EXEC" \
   > "$RESULT_DIR/app-console.log" 2>&1 &
 app_pid=$!
 app_metrics_ready=0
 for _attempt in 1 2 3 4 5 6 7 8 9 10; do
-  if /usr/bin/grep -q 'soundock-app' "$TIMELINE"; then
+  if /usr/bin/grep -q 'soundock-app' "$APP_TIMELINE"; then
     app_metrics_ready=1
     break
   fi
@@ -60,7 +67,7 @@ if [ "$app_metrics_ready" -ne 1 ]; then
   echo "Soundock Devからアプリ内部段階の統計が出力されませんでした。Debugアプリを再buildしてください。" >&2
   exit 1
 fi
-"$PROBE" 1800 >> "$TIMELINE" 2> "$RESULT_DIR/probe.log" &
+"$PROBE" 1800 >> "$PROBE_TIMELINE" 2> "$RESULT_DIR/probe.log" &
 probe_pid=$!
 
 capture_phase() {
@@ -105,6 +112,11 @@ cleanup
 app_pid=""
 probe_pid=""
 trap - EXIT HUP INT TERM
-/usr/bin/python3 "$SCRIPT_DIR/analyze-live-quality-diagnostics.py" "$TIMELINE" \
-  | tee "$RESULT_DIR/summary.txt"
+if ! /usr/bin/python3 "$SCRIPT_DIR/analyze-live-quality-diagnostics.py" "$TIMELINE" \
+  > "$RESULT_DIR/summary.txt" 2>&1; then
+  /bin/cat "$RESULT_DIR/summary.txt" >&2
+  echo "診断結果を解析できませんでした。結果directoryを開発者へ共有してください: $RESULT_DIR" >&2
+  exit 1
+fi
+/bin/cat "$RESULT_DIR/summary.txt"
 echo "結果: $RESULT_DIR"

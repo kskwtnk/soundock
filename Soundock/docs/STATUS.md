@@ -67,7 +67,9 @@ virtual input最終PCMを同じ時刻で集計する明示起動式fixtureを追
 GPT-Live発話中、発話終了後、ChatGPT停止後の全区間でclip、NaN/Inf、silent frame、timestamp gapが0でした。
 callbackは全区間512 framesで、10秒区間のwall-clock換算rateは47975.3〜48057.9 frames/sでした。短時間の
 timer誤差を含むためclock driftの根拠にはしません。Debug appのSwift条件に`DEBUG`がなく内部段階の記録が
-出なかったfixture不備は修正済みですが、tap、mic、mix、ringを含む再測定と聴感結果は未取得です。
+出なかったfixture不備は修正済みです。2回目のrunでは内部統計を取得できましたが、app、probe、markerによる
+同一fileへの複数process書き込みでphase markerが上書きされました。各processを別fileへ記録し、終了後に時刻順で
+解析するよう修正済みですが、tap、mic、mix、ringを含むphase別再測定と聴感結果は未取得です。
 
 ## 未検証・既知制約
 

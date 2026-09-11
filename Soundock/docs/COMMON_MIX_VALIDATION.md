@@ -89,7 +89,8 @@ cd /Users/watanuki.keisuke/Repositories/soundock
 
 画面の指示に従い、systemのみ、micのみ、system + mic、Meetのみ、ChatGPT起動、GPT-Live待機、GPT-Live発話中、
 発話終了後、ChatGPT停止後を各10秒保持します。結果directoryの`timeline.jsonl`は同じwall-clock上の生統計、
-`summary.txt`は段階別の差分です。
+`summary.txt`は段階別の差分です。app、最終PCM probe、phase markerは測定中に別fileへ書き、全processの終了後に
+`timeline.jsonl`へ結合してからtimestamp順で解析します。
 
 systemのみの区間は、診断client自身が低音量の440 Hzを通常outputへ出します。このprocessはvirtual inputも
 使用するため包含tapの対象となり、任意の非consumer appを再生してもtapへ入らないという判定誤りを避けます。
@@ -118,3 +119,10 @@ clipとNaN/Infが0で、systemのみを除く区間のsilent frameと全区間�
 コンパイルから外れていました。上記のpreflightと診断toneを追加してsourceを修正済みです。したがって初回結果は
 driver修正後の最終PCMが連続していた証拠として保持しますが、内部段階、clock差、AEC/feedback、聴感品質の最終判定には
 使用しません。
+
+### 2026-09-11の2回目結果
+
+結果directoryは`.build/live-quality-results/20260911-154008`です。app内部統計294件と最終PCM統計は取得しましたが、
+同一`timeline.jsonl`を3 processが独立したfile offsetで書いたため、appがprobe統計とphase markerを上書きしました。
+最後の`post-chatgpt-stop`終了markerしか残らず、phase別結果は判定不能です。上記のprocess別file方式へ修正し、
+このrunを音質の合否判定には使用しません。
