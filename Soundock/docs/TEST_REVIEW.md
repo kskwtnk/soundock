@@ -16,7 +16,9 @@
   live-quality probeは診断起動時にbuildする。通常buildで調査用toolを毎回buildしない。
 - 現行手順に接続されていない旧mix-minus analyzerとPhase2のWAV生成器を削除。
 
-**状態: 削除・統合後のコミットを作成し、そのcommitで検証する段階。検証成功はまだ更新していません。**
+削除commit `44d2735`でhost test、Debug app/driver build・署名、診断toolのbuild/analyzer確認に成功しました。
+追加の再精査で、mixerの重複guard検査を削除し、Debug/Releaseのhost test一覧を`test-host.sh`へ統合しました。
+追加整理後のコミットを検証してから、最終結果を更新します。
 
 ## 残す保証
 
@@ -50,7 +52,7 @@
 | driver stop後の固定2秒待機 | 未来に予約したretryの不発を確認する。queue barrierだけでは代替不可。timer境界を制御するfixtureなしで削除しない。 |
 | helperテスト内のapp status fixture | app/helper両側の別契約を確認している。移動のためのfake接続や準備が増えるなら、少数の直接確認を残す方が簡単。 |
 | common/stem analyzerの波形生成 | 存在/除外は異なる判定。小さいfixtureを共有するだけのために新しいテスト基盤を作らない。 |
-| Debug/Release buildのhost test再実行 | 別々に起動でき、source変更もあり得る。前回成功のsource/toolchain一致を保証する仕組みなしにskipしない。入口の列挙重複は整理可能。 |
+| Debug/Release buildのhost test再実行 | 一覧の二重管理は`test-host.sh`への統合で解消。両buildは別々に起動でき、source変更もあり得るため前回成功を根拠にskipしない。Release側もroutes/capture/analyzerを含む同じhost testを実行する。 |
 
 件数・カバレッジ・削減率を目標にしません。残す各保証について現実的な失敗があり、削除より維持が安いかで判断します。
 署名・bundle ID・pkg内容・導入後の確認は異なるartifactを検査するので、同名の確認を理由にまとめて削除しません。

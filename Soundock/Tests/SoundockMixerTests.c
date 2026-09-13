@@ -83,7 +83,7 @@ static void TestSanitizeAndClamp(void)
     CHECK(output[6] == 0.25f && output[7] == -0.25f);
 }
 
-static void TestDefensiveInputs(void)
+static void TestShortAndEmptyInputs(void)
 {
     float output[8];
     SoundockMixerConfiguration configuration = { 0.5f, 0.5f, true, true };
@@ -93,8 +93,6 @@ static void TestDefensiveInputs(void)
     CHECK(output[0] == 7.0f);
 
     const float short_source[2] = { 0.5f, -0.5f };
-    configuration.system_gain = 0.5f;
-    configuration.microphone_gain = 0.5f;
     SoundockMixerProcess(&configuration, short_source, 1u, NULL, 0u, output, 4u);
     CHECK(output[0] == 0.25f && output[1] == -0.25f);
     for(size_t index = 2u; index < 8u; ++index)
@@ -102,11 +100,6 @@ static void TestDefensiveInputs(void)
         CHECK(output[index] == 0.0f);
     }
 
-    float guarded[6] = { 77.0f, 0.0f, 0.0f, 0.0f, 0.0f, 88.0f };
-    configuration.system_gain = 0.5f;
-    SoundockMixerProcess(
-        &configuration, short_source, 1u, NULL, 0u, &guarded[1], 2u);
-    CHECK(guarded[0] == 77.0f && guarded[5] == 88.0f);
 }
 
 static void TestCallbackBlock(void)
@@ -131,7 +124,7 @@ int main(void)
     TestMicrophoneNormalization();
     TestMissingFramesAndAliasing();
     TestSanitizeAndClamp();
-    TestDefensiveInputs();
+    TestShortAndEmptyInputs();
     TestCallbackBlock();
     if(gFailures != 0u)
     {

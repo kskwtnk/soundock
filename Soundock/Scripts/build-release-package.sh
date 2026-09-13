@@ -47,11 +47,7 @@ bundle_version() {
   /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Contents/Info.plist"
 }
 
-/bin/sh "$SCRIPT_DIR/test-driver-control-client.sh"
-"$SCRIPT_DIR/test-ring-buffer.sh"
-"$SCRIPT_DIR/test-mixer.sh"
-"$SCRIPT_DIR/test-realtime-diagnostics.sh"
-"$SCRIPT_DIR/test-app-state.sh"
+/bin/sh "$SCRIPT_DIR/test-host.sh"
 SOUNDOCK_SIGN_IDENTITY="$APPLICATION_IDENTITY" "$SCRIPT_DIR/build-control-service.sh" --release
 
 xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \
