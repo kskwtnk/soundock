@@ -37,14 +37,16 @@ Soundockでマイクを選び、利用アプリが同じ仮想入力を使う操
 - PR #20最終改訂後、Live待機・発話・終了とChatGPT停止後を通して、持続的なガビガビ音・crackle・音切れが再現しないことを確認
 - 共通blockの複製・連続性、同時callback、generation/revoke等のhost test、Debug/Release buildを確認
 - 09-13の公開準備で0.3.0 (3)のDebug/Release app・driver build、既存host test、ローカルad-hoc署名・識別子・factory・文書リンクを再確認
-- 配布版を維持したDebug版導入・録音・削除は過去の実績あり。0.3.0の署名済みpkg、公証、導入・更新・削除は公開前の残作業
+- 09-14に0.3.0 (3)のDeveloper ID署名済みpkgを作成。全host test、Release build、pkgと展開payloadの署名・構成品・作成時checksumを確認
+- 配布版を維持したDebug版導入・録音・削除は過去の実績あり。0.3.0の公証、導入・更新・削除は公開前の残作業
 
 ### Known limitations
 
 - Soundock入力を使わない別processの再生音は取り込まない。旧版の全システム音録音とは用途が変わる
 - 同じbrowser音声process内の別タブは分離しない。入力と再生が別helperのアプリでの取得は保証しない
 - Soundock独自のAECや厳密なmix-minusはない。Zoom、Safari/Chrome Meet、その他の組合せのecho・音質は未検証
-- 3 process以上、長時間・復帰、Intel Mac、他のOS・音声機器は未検証
+- 今回の配布pkgはApple Silicon向け（helperがarm64のみ）。Intel Macでは利用できない
+- 3 process以上、長時間・復帰、他のOS・音声機器は未検証
 - 現行の音声経路はmacOS 14.2以降が必要。より古いOSでのmic専用動作は保証しない
 
 ### Documentation

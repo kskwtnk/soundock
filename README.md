@@ -11,15 +11,16 @@ Soundockでマイクを1つ選び、会議アプリとChatGPTの入力を同じ`
 
 ## 必要な環境
 
-- macOS 14.2以降
+- Apple Silicon搭載Mac、macOS 14.2以降
 - インストール・アンインストールができる管理者アカウント
 - 「システムオーディオ録音」の許可と、マイクを使う場合は「マイク」の許可
 - 48 kHzの音声出力と、48 kHz対応のマイク
 - ヘッドホンまたはイヤホン
 
 macOS 26.6.2・Apple Siliconで、Meet（Firefox）とChatGPTアプリの音声会話による双方向の音声到達と
-聴感品質を確認しています。Zoom、Safari/ChromeのMeet、Intel Mac、その他のOS・音声機器での
-v0.3.0相当の動作は未検証です。詳細は[検証範囲](Soundock/docs/STATUS.md)にあります。
+聴感品質を確認しています。Zoom、Safari/ChromeのMeet、その他のOS・音声機器での
+v0.3.0相当の動作は未検証です。今回の配布pkgはApple Silicon向けで、Intel Macでは利用できません。
+詳細は[検証範囲](Soundock/docs/STATUS.md)にあります。
 
 ## インストールと使い方
 

@@ -8,7 +8,7 @@
 
 - XcodeとCommand Line Toolsが利用できる。
 - Apple Developer Programと、同じTeam IDのDeveloper ID Application / Installer証明書・秘密鍵が利用できる。
-- notarization認証をKeychain profileへ登録済み（以下の`Soundock Notary`は実際のprofile名へ置換）。
+- notarization認証をKeychain profileへ登録済み（確認環境では`SoundockNotary`。別の登録名なら置換）。
 - 公開対象commitを確定でき、意図しないworking tree変更がない。
 - pkgを別Macで導入・更新・削除でき、再起動と短い音声確認を実施できる。
 
@@ -57,6 +57,8 @@ SOUNDOCK_DEVELOPER_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
 
 scriptはRelease app/driver/helperのbuild・署名、app/driverの版と識別子、helperの署名identifier、
 pkg署名と固定pathへの置換policyを検査します。生成時点では未公証です。
+現行のhelper buildはbuild機のarchitecture向けです。今回のpkgはarm64 helperを含むApple Silicon向けで、
+app/driverがuniversalであることだけを根拠にIntel対応と案内しません。
 署名に失敗した場合は停止し、ad-hoc版を公開用pkgにしません。
 
 `release-components.plist`はapp/driverのrelocationとbundle versionによるpayload skipを無効にします。
@@ -68,7 +70,7 @@ pkg署名と固定pathへの置換policyを検査します。生成時点では�
 
 ```sh
 xcrun notarytool submit .build/releases/Soundock-0.3.0.pkg \
-  --keychain-profile "Soundock Notary" --wait
+  --keychain-profile "SoundockNotary" --wait
 xcrun stapler staple .build/releases/Soundock-0.3.0.pkg
 xcrun stapler validate .build/releases/Soundock-0.3.0.pkg
 pkgutil --check-signature .build/releases/Soundock-0.3.0.pkg
@@ -88,7 +90,7 @@ shasum -a 256 -c Soundock-0.3.0.sha256
 
 ## 4. 同じpkgで導入・更新・削除を確認する
 
-前提は、macOS 14.2以降、48 kHz出力と対応mic、ヘッドホン、MeetとGPT-Live、会議相手役の別端末です。
+前提は、Apple Silicon搭載Mac、macOS 14.2以降、48 kHz出力と対応mic、ヘッドホン、MeetとGPT-Live、会議相手役の別端末です。
 別Macへ配る対象pkgとsha256を使い、会議中ではない時間に行います。
 
 | 操作 | 手順と合格条件 |

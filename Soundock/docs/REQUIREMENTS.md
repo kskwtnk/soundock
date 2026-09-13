@@ -1,6 +1,6 @@
 # Soundock v0.3.0 要件
 
-更新日: 2026-09-13。現行コードを基準とする製品要件です。公開・検証状況は[STATUS.md](STATUS.md)を参照してください。
+更新日: 2026-09-14。現行コードを基準とする製品要件です。公開・検証状況は[STATUS.md](STATUS.md)を参照してください。
 
 ## 利用者が実現すること
 
@@ -43,6 +43,7 @@ Zoomや別ブラウザ・アプリ版へ自動的に広げません。
 
 ## 環境と配布
 
+- 今回の配布pkgはApple Silicon向け。helperがarm64のみのため、Intel Macでは利用できない。
 - この音声経路にはmacOS 14.2以降のprocess tapが必要。app 13.0 / driver 12.0のdeployment targetは動作保証範囲ではない。
 - System Audio Recording許可、mic選択時はMicrophone許可が必要。48 kHzのtap出力と48 kHz対応の物理micを使う。
 - app・driver・helper・LaunchDaemonを揃えたDeveloper ID署名・公証・staple済みpkgを配布する。

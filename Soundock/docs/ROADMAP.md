@@ -1,6 +1,6 @@
 # ロードマップ
 
-更新日: 2026-09-13
+更新日: 2026-09-14
 
 未完了の成果だけを記載します。現行コードの要件は[REQUIREMENTS.md](REQUIREMENTS.md)、検証済みの範囲は
 [STATUS.md](STATUS.md)を参照してください。共通mixの実装とMeet + GPT-Liveの基本音質修正は完了済みです。
@@ -12,8 +12,7 @@
 
 | 成果 | 合格条件 |
 |---|---|
-| sourceの確定 | app/driverのversionが0.3.0、buildが3。必要なhost test、Debug/Release build、署名・識別子・factory symbol確認が成功する。 |
-| 配布物の確定 | app/driver/helperを含むDeveloper ID署名済みpkg、公証Accepted、staple・Gatekeeper・checksum検証が成功する。 |
+| 配布物の確定 | 作成済みDeveloper ID署名済みpkgの公証Accepted、staple・Gatekeeper・staple後のchecksum検証が成功する。 |
 | 別Macでの導入・更新 | 新規導入と0.2.0からの更新後に再起動し、同じ版の構成品でmic・Meet→GPT・GPT→Meetが届き、待機・発話・終了後も品質を維持する。 |
 | 削除 | 添付scriptで削除後に再起動し、Soundockのapp・device・helperが残らない。 |
 | 公開 | 実施結果と未検証条件をSTATUS・変更履歴に記録し、対象commitのtagと同じpkg・削除script・checksumをReleaseに掲載する。 |
@@ -43,7 +42,8 @@ blockせず停止・復帰し、古い音声を再生しないことを確認し
 
 ## 後回し可能: OS・機器と音声操作
 
-macOS 14.2以降の各OS版、Intel Mac、USB/Bluetooth/AirPlayの入力・出力条件は、導入から長時間・復帰まで
+Intel Macはhelperを含む対応artifactの作成から必要で、今回のpkgの利用対象外です。
+macOS 14.2以降の各OS版、USB/Bluetooth/AirPlayの入力・出力条件は、導入から長時間・復帰まで
 結果に応じて対応範囲を決めます。現行deployment targetだけを根拠に動作保証しません。
 
 mute・gain・meter・limiter等は実利用上の必要性が確認された場合に検討します。診断を拡張する場合も、
