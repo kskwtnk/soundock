@@ -181,8 +181,144 @@ static void routing(void)
     assert(SoundockRouteBankValidate(bank, SoundockRouteBankSize(0), 9));
     free(bank);
 }
+static void common_timeline(void)
+{
+    enum { block_frames = 512 };
+    const SoundockConsumerSnapshot snapshot = {
+        .revision = 1,
+        .generation = 20,
+        .count = 2,
+        .clients = {{200, 10, 1}, {201, 20, 2}}};
+
+    // Reproduce HAL alternating the client ID used for one shared input stream.
+    // Independent read indices repeat each block instead of advancing one PCM timeline.
+    SoundockRouteView alternating;
+    SoundockRouteViewInit(&alternating);
+    alternating.bank = make_bank(snapshot);
+    alternating.size = SoundockRouteBankSize(snapshot.count);
+    atomic_store(&alternating.gate, 0);
+    const float repeated[] = {0.0f, 0.0f, 1.0f, 1.0f, 2.0f, 2.0f};
+    for (unsigned callback = 0; callback < 6u; ++callback)
+    {
+        float input[block_frames * 2];
+        float output[block_frames * 2];
+        for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+            input[sample] = (float)callback;
+        assert(SoundockRouteWriteAll(&alternating, 20, input, block_frames) == block_frames);
+        assert(SoundockRouteRead(
+                   &alternating, 200u + callback % 2u, output, block_frames) == block_frames);
+        for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+            assert(output[sample] == repeated[callback]);
+    }
+    SoundockRouteClose(&alternating);
+    free(alternating.bank);
+
+    // The production common-mix read consumes ring zero once per IO cycle and
+    // copies the same block to every client callback in that cycle.
+    SoundockRouteView common;
+    SoundockRouteCycleCache cache;
+    SoundockRouteViewInit(&common);
+    SoundockRouteCycleCacheInit(&cache);
+    common.bank = make_bank(snapshot);
+    common.size = SoundockRouteBankSize(snapshot.count);
+    atomic_store(&common.gate, 0);
+    for (unsigned callback = 0; callback < 6u; ++callback)
+    {
+        float input[block_frames * 2];
+        float first[block_frames * 2];
+        float second[block_frames * 2];
+        for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+            input[sample] = (float)callback;
+        assert(SoundockRouteWriteAll(&common, 20, input, block_frames) == block_frames);
+        assert(SoundockRouteReadCommonCycle(
+                   &common, &cache, 200u, callback, first, block_frames) == block_frames);
+        assert(SoundockRouteReadCommonCycle(
+                   &common, &cache, 201u, callback, second, block_frames) == block_frames);
+        for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+        {
+            assert(first[sample] == (float)callback);
+            assert(second[sample] == (float)callback);
+        }
+    }
+    SoundockRouteCycleCacheReset(&cache);
+    float restarted_input[block_frames * 2];
+    float restarted_output[block_frames * 2];
+    for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+        restarted_input[sample] = 6.0f;
+    assert(SoundockRouteWriteAll(&common, 20, restarted_input, block_frames) == block_frames);
+    // A device restart may reuse a cycle counter; the cache epoch must prevent stale PCM.
+    assert(SoundockRouteReadCommonCycle(
+               &common, &cache, 200u, 5u, restarted_output, block_frames) == block_frames);
+    for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
+        assert(restarted_output[sample] == 6.0f);
+    float unknown[2] = {1.0f, 1.0f};
+    assert(SoundockRouteReadCommonCycle(&common, &cache, 999u, 6u, unknown, 1) == 0);
+    assert(unknown[0] == 0.0f && unknown[1] == 0.0f);
+    SoundockRouteClose(&common);
+    free(common.bank);
+}
 static SoundockRouteView concurrent;
 static _Atomic(bool) finish;
+static _Atomic(unsigned) simultaneous_ready;
+static _Atomic(unsigned) simultaneous_attempted;
+static _Atomic(unsigned) simultaneous_succeeded;
+static _Atomic(bool) simultaneous_go;
+#define SIMULTANEOUS_ROUTE_ENTRIES 64u
+static void *independent_entry(void *unused)
+{
+    const uintptr_t index = (uintptr_t)unused;
+    atomic_fetch_add(&simultaneous_ready, 1u);
+    while (!atomic_load(&simultaneous_go))
+        sched_yield();
+    const bool entered = SoundockRouteEnter(&concurrent);
+    float output[2] = {0};
+    bool delivered = false;
+    if (entered)
+    {
+        SoundockRouteBank *bank = concurrent.bank;
+        const SoundockRingResult result = SoundockRingRead(
+            SoundockRouteRing(bank, (unsigned)index),
+            SoundockRouteStride(), bank->snapshot.generation, output, 1u);
+        delivered = result.frames == 1u && output[0] == 0.25f && output[1] == -0.25f;
+    }
+    if (delivered)
+        atomic_fetch_add(&simultaneous_succeeded, 1u);
+    atomic_fetch_add(&simultaneous_attempted, 1u);
+    while (atomic_load(&simultaneous_attempted) != SIMULTANEOUS_ROUTE_ENTRIES)
+        sched_yield();
+    if (entered)
+        SoundockRouteLeave(&concurrent);
+    return NULL;
+}
+static void concurrent_entries(void)
+{
+    SoundockRouteViewInit(&concurrent);
+    SoundockConsumerSnapshot snapshot = {
+        .revision = 1u, .generation = 1u, .count = SIMULTANEOUS_ROUTE_ENTRIES};
+    for (unsigned i = 0; i < SIMULTANEOUS_ROUTE_ENTRIES; i++)
+        snapshot.clients[i] = (SoundockConsumer){1000u + i, 2000 + (int32_t)i, 1u + i};
+    concurrent.bank = make_bank(snapshot);
+    concurrent.size = SoundockRouteBankSize(snapshot.count);
+    atomic_store(&concurrent.gate, 0);
+    const float input[2] = {0.25f, -0.25f};
+    assert(SoundockRouteWriteAll(&concurrent, 1u, input, 1u) == 1u);
+    pthread_t threads[SIMULTANEOUS_ROUTE_ENTRIES];
+    for (unsigned i = 0; i < SIMULTANEOUS_ROUTE_ENTRIES; i++)
+        assert(!pthread_create(&threads[i], NULL, independent_entry, (void *)(uintptr_t)i));
+    while (atomic_load(&simultaneous_ready) != SIMULTANEOUS_ROUTE_ENTRIES)
+        sched_yield();
+    atomic_store(&simultaneous_go, true);
+    for (unsigned i = 0; i < SIMULTANEOUS_ROUTE_ENTRIES; i++)
+        assert(!pthread_join(threads[i], NULL));
+    const unsigned succeeded = atomic_load(&simultaneous_succeeded);
+    printf("simultaneous independent final PCM reads: %u/%u succeeded\n",
+           succeeded, SIMULTANEOUS_ROUTE_ENTRIES);
+    fflush(stdout);
+    assert(succeeded == SIMULTANEOUS_ROUTE_ENTRIES);
+    SoundockRouteClose(&concurrent);
+    free(concurrent.bank);
+    concurrent.bank = NULL;
+}
 static void *reader(void *unused)
 {
     (void)unused;
@@ -219,7 +355,9 @@ int main(void)
 {
     registry();
     routing();
+    common_timeline();
+    concurrent_entries();
     race();
-    puts("Client registry, common fan-out, independent rings, generation and revoke race tests "
-         "passed");
+    puts("Client registry, common fan-out, continuous shared timeline, independent rings, "
+         "generation and revoke race tests passed");
 }

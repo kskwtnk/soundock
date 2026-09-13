@@ -59,6 +59,19 @@ void SoundockSystemTapStop(SoundockSystemTap *tap);
 SoundockSystemTapState SoundockSystemTapGetState(const SoundockSystemTap *tap);
 OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap);
 
+typedef struct SoundockCaptureDiagnosticsSnapshot {
+    SoundockRealtimeSnapshot process_tap;
+    SoundockRealtimeSnapshot common_mix;
+    SoundockAppRingStats tap_to_microphone_ring;
+    SoundockAppRingStats app_to_driver_rings;
+    uint32_t app_to_driver_client_ring_count;
+    SoundockAppClientRingStats app_to_driver_client_rings[SOUNDOCK_MAX_CLIENTS];
+    SoundockConsumerSnapshot consumers;
+    uint32_t process_count;
+    int32_t process_pids[SOUNDOCK_MAX_CLIENTS];
+    uint32_t process_object_ids[SOUNDOCK_MAX_CLIENTS];
+} SoundockCaptureDiagnosticsSnapshot;
+
 // Main/non-RT owner. Stop the single AUHAL writer before Stop/Configure/Destroy.
 typedef struct SoundockCaptureRoutes SoundockCaptureRoutes;
 SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *);
@@ -69,6 +82,10 @@ bool SoundockCaptureRoutesChanged(SoundockCaptureRoutes *);
 uint32_t SoundockCaptureRoutesProcessCount(SoundockCaptureRoutes *);
 uint32_t SoundockCaptureRoutesGetFailureFlags(const SoundockCaptureRoutes *);
 OSStatus SoundockCaptureRoutesGetLastError(const SoundockCaptureRoutes *);
+// Non-RT aggregate snapshot. It contains metrics and identities only; PCM is
+// never retained. Returns false when routes are unavailable.
+bool SoundockCaptureRoutesGetDiagnostics(
+    SoundockCaptureRoutes *, SoundockCaptureDiagnosticsSnapshot *);
 // Single AUHAL callback passes normalized stereo mic here.
 uint32_t SoundockCaptureRoutesWriteMicrophone(void *, const float *, uint32_t);
 

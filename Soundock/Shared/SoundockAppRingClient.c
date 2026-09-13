@@ -237,8 +237,46 @@ SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *c
             s.overrun_frames += atomic_load(&h->producer.overrun_frames);
             s.read_frame_index += atomic_load(&h->consumer.read_frame_index);
             s.write_frame_index += atomic_load(&h->producer.write_frame_index);
+            s.discarded_frames += atomic_load(&h->consumer.discarded_frames);
         }
     }
     SoundockRouteLeave(&c->routes);
     return s;
+}
+
+uint32_t SoundockAppRingClientCopyClientStats(
+    SoundockAppRingClient *c,
+    SoundockAppClientRingStats *stats,
+    uint32_t capacity)
+{
+    if (!c || !stats || capacity == 0u || !SoundockRouteEnter(&c->routes))
+        return 0u;
+    uint32_t count = 0u;
+    SoundockRouteBank *b = c->routes.bank;
+    if (b && atomic_load_explicit(&b->valid, memory_order_acquire))
+    {
+        count = b->snapshot.count < capacity ? b->snapshot.count : capacity;
+        for (uint32_t i = 0u; i < count; ++i)
+        {
+            const SoundockConsumer consumer = b->snapshot.clients[i];
+            SoundockRingHeader *h = SoundockRouteRing(b, i);
+            stats[i].client_id = consumer.client_id;
+            stats[i].pid = consumer.pid;
+            stats[i].incarnation = consumer.incarnation;
+            stats[i].ring.generation = b->snapshot.generation;
+            stats[i].ring.fill_frames = SoundockRingFillFrames(h);
+            stats[i].ring.underrun_frames = atomic_load_explicit(
+                &h->consumer.underrun_frames, memory_order_relaxed);
+            stats[i].ring.overrun_frames = atomic_load_explicit(
+                &h->producer.overrun_frames, memory_order_relaxed);
+            stats[i].ring.write_frame_index = atomic_load_explicit(
+                &h->producer.write_frame_index, memory_order_relaxed);
+            stats[i].ring.read_frame_index = atomic_load_explicit(
+                &h->consumer.read_frame_index, memory_order_relaxed);
+            stats[i].ring.discarded_frames = atomic_load_explicit(
+                &h->consumer.discarded_frames, memory_order_relaxed);
+        }
+    }
+    SoundockRouteLeave(&c->routes);
+    return count;
 }

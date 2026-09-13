@@ -337,6 +337,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
+					"DEBUG=1",
 					"SOUNDOCK_CONTROL_SERVICE_NAME=\\\"com.kskwtnk.soundock.driver-control.dev\\\"",
 				);
 				INFOPLIST_FILE = SoundockApp/Info.plist;
@@ -351,6 +352,7 @@
 				SWIFT_OBJC_BRIDGING_HEADER = "SoundockApp/SoundockApp-Bridging-Header.h";
 				SDKROOT = macosx;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_VERSION = 5.0;
 			};
 			name = Debug;
@@ -392,6 +394,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
+					"DEBUG=1",
 					"SOUNDOCK_CONTROL_SERVICE_NAME=\\\"com.kskwtnk.soundock.driver-control.dev\\\"",
 				);
 				INFOPLIST_FILE = SoundockApp/Info.plist;
@@ -405,6 +408,7 @@
 				SWIFT_OBJC_BRIDGING_HEADER = "SoundockApp/SoundockApp-Bridging-Header.h";
 				SDKROOT = macosx;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_VERSION = 5.0;
 			};
 			name = "Debug-Opt";

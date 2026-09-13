@@ -117,6 +117,12 @@ final class AudioInputRouter {
         mixerControl
     }
 
+    func diagnosticsSnapshot() -> SoundockRealtimeSnapshot? {
+        var snapshot = SoundockRealtimeSnapshot()
+        return SoundockRealtimeObserverGetSnapshot(realtimeObserver, &snapshot)
+            ? snapshot : nil
+    }
+
     func start(
         deviceUID: String,
         writer: AudioInputFrameWriter,
@@ -345,15 +351,15 @@ private func soundockInputCaptureCallback(
         ? timestamp.mHostTime : 0
     let sampleTime = timestamp.mFlags.contains(.sampleTimeValid)
         ? timestamp.mSampleTime : 0
-    SoundockRealtimeObserverRecord(
-        state.observer, hostTime, sampleTime, inNumberFrames, timestamp.mFlags.rawValue
-    )
     guard inNumberFrames <= state.scratchFrameCapacity,
           let unit = state.audioUnit,
           let input = state.inputScratch,
           let stereo = state.stereoScratch,
           let system = state.systemScratch,
           let mixed = state.mixedScratch else {
+        SoundockRealtimeObserverRecord(
+            state.observer, hostTime, sampleTime, inNumberFrames, timestamp.mFlags.rawValue
+        )
         return noErr
     }
 
@@ -373,9 +379,29 @@ private func soundockInputCaptureCallback(
     let status = AudioUnitRender(
         unit, ioActionFlags, inTimeStamp, 1, inNumberFrames, &bufferList
     )
-    guard status == noErr else { return noErr }
+    guard status == noErr else {
+        SoundockRealtimeObserverRecord(
+            state.observer, hostTime, sampleTime, inNumberFrames, timestamp.mFlags.rawValue
+        )
+        return noErr
+    }
 
     SoundockMixerNormalizeMicrophone(input, state.inputChannels, stereo, inNumberFrames)
+#if DEBUG
+    SoundockRealtimeObserverRecordPCM(
+        state.observer,
+        hostTime,
+        sampleTime,
+        inNumberFrames,
+        timestamp.mFlags.rawValue,
+        stereo,
+        2
+    )
+#else
+    SoundockRealtimeObserverRecord(
+        state.observer, hostTime, sampleTime, inNumberFrames, timestamp.mFlags.rawValue
+    )
+#endif
     if state.systemReader == nil {
         // The per-process mixer applies gain exactly once after mic fan-out.
         _ = state.writer?(state.writerContext, stereo, inNumberFrames)

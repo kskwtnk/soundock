@@ -41,6 +41,13 @@ active consumerだけを包含できることの実機検証は、製品driver�
 [共通mixの実機検証](docs/COMMON_MIX_VALIDATION.md)に従います。この試験はSoundock Dev Virtual Deviceを
 実際の入力として使うため、上記probeとは別に開発版の導入とMacの再起動が必要です。
 
+Meet + GPT-Liveの音質を段階別に診断する場合も同じ文書に従い、次を実行します。明示起動したDebug診断だけが
+統計を保存し、PCM sampleは保存しません。
+
+```sh
+./Scripts/run-live-quality-diagnostics.sh
+```
+
 [単一deviceのclient別配送検証](docs/CLIENT_DELIVERY_VALIDATION.md)は、却下したclient別PCM方式の実機根拠です。
 
 System Audio Recording権限をbuild間で安定させたい場合は、KeychainにあるApple Development証明書名を

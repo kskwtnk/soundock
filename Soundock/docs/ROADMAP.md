@@ -1,39 +1,10 @@
 # ロードマップ
 
-更新日: 2026-09-10
+更新日: 2026-09-11
 
 現在の実装と検証済み範囲は[STATUS.md](STATUS.md)を参照してください。この文書には未完了の成果だけを、
 利用者への影響が大きい順に記載します。完了した項目は削除し、必要な結果だけを`STATUS.md`または
 `CHANGELOG.md`へ反映します。
-
-## 0. 音声歪みの原因分離と品質改善
-
-MeetとChatGPT Liveの双方向経路は成立しましたが、会議用途で許容できない強い歪みがあります。gainを先に
-推測調整せず、同じ入力をtap直後、mic mix直後、App→Driver ring、virtual input録音で比較し、最初に壊れる
-段階を特定します。Meet単独ではphysical micとbrowser再生音が正常で、ChatGPT起動またはGPT-Live発話開始付近から
-劣化したという実機結果を、再現条件の基準にします。
-
-成果:
-
-- systemのみ、micのみ、system + micを分けた再現fixture
-- 各段階のpeak、clipped sample、無音gap、sample discontinuity、ring fillとunderrun/overrunの記録
-- process tap、physical mic、virtual device間のclock差の測定
-- 特定した原因に限定したgain、buffering、drift補正またはASRC
-
-最初の検証順序:
-
-1. Meetだけを起動し、physical micとbrowser再生音が正常な基準録音を取る
-2. ChatGPTを起動するがLiveを開始せず、route/client変更時点の録音とring統計を取る
-3. GPT-Liveを開始して待機させ、input開始時点の録音とring統計を取る
-4. GPT-Liveに発話させ、output開始の前後を同じ録音内で比較する
-5. 最初に劣化した段階で、tap直後、mic mix直後、App→Driver ring、virtual inputを比較する
-
-合格条件:
-
-- どの段階で歪みが発生するかを同じ音源の定量比較で説明できる
-- Meet + ChatGPT Liveで発話が明瞭で、持続的なcrackle、clip、音切れがない
-- callbackのallocation、lock、同期IPC禁止を維持する
-- 音質改善とecho cancellationの効果を混同しない
 
 ## 1. N-process共通mixとecho cancellationの成立確認
 

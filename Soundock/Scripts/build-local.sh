@@ -8,6 +8,8 @@ SIGN_IDENTITY=${SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY:--}
 /bin/sh "$SCRIPT_DIR/test-routes.sh"
 /bin/sh "$SCRIPT_DIR/test-client-delivery-probe.sh"
 /usr/bin/python3 -m unittest "$PROJECT_DIR/Tests/test_common_mix_analyzer.py"
+/usr/bin/python3 -m unittest "$PROJECT_DIR/Tests/test_live_quality_analyzer.py"
+/bin/sh "$SCRIPT_DIR/build-live-quality-probe.sh" >/dev/null
 /bin/sh "$SCRIPT_DIR/test-driver-control-client.sh"
 "$SCRIPT_DIR/test-ring-buffer.sh"
 "$SCRIPT_DIR/test-mixer.sh"
@@ -28,6 +30,12 @@ xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \
 APP_BUNDLE="$PROJECT_DIR/.build/app/Build/Products/Debug/Soundock Dev.app"
 DRIVER_BUNDLE="$PROJECT_DIR/.build/driver/Build/Products/Debug/SoundockDevDriver.driver"
 APP_ENTITLEMENTS="$PROJECT_DIR/SoundockApp/SoundockApp.entitlements"
+
+if ! /usr/bin/strings "$APP_BUNDLE/Contents/MacOS/Soundock Dev" |
+  /usr/bin/grep -q SOUNDOCK_DEBUG_DIAGNOSTICS_PATH; then
+  echo "Debug app must include the explicitly enabled diagnostics recorder." >&2
+  exit 65
+fi
 
 # Sign the complete bundles for local HAL testing. Production releases use
 # Developer ID identities, hardened runtime, and notarization instead.
