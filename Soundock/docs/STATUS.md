@@ -1,6 +1,6 @@
 # 実装状況
 
-更新日: 2026-09-13
+更新日: 2026-09-14
 公開済み: `v0.2.0` / 公開準備中: `v0.3.0`（build `3`）
 音声実装の基準: PR #20マージ後の`f505a3b`。今回の準備では音声ロジックとUIを変更していません。
 
@@ -36,6 +36,7 @@ v0.2.0のglobal tapと使用中processの自動除外は、現行の製品経路
 | 同改訂の聴感 | Meetのみ、ChatGPT起動、GPT-Live待機・発話・終了、ChatGPT停止後を通して、持続的なガビガビ音・crackle・音切れが再現せず品質維持。 |
 | PR #20自動検証 | 同時callbackの参照取得、512-frameの同一cycle複製とcycle間連続性、generation/revoke競合、既存host test、Debug/Release app・driver buildに合格。 |
 | 09-13 公開準備のローカル検証 | 0.3.0 (3)で`build-local.sh`、Release app/driver build、4 bundleの版・識別子・ad-hoc署名、driver factory/type UUID、shell/plist/project構文、Markdownのローカルリンク確認に合格。 |
+| 09-13〜14 テスト整理後 | `1f15922`で全host test、Debug app/driver build・ad-hoc署名、factory symbol、構文・ローカルリンク確認に合格。先行する削除commitでは診断toolのbuild/analyzer、GUI launchd領域のrelease/dev helper接続・mapping・session resetにも合格。削減判断は[TEST_REVIEW.md](TEST_REVIEW.md)。 |
 
 PR #20最終改訂後の合格は開発版を再導入した実機・聴感報告です。修正前の診断値を修正後の定量測定値として
 扱わず、AECの抑圧量・全条件の無echo・新しいpkgでの再確認を済ませたとも扱いません。
@@ -43,9 +44,11 @@ PR #20最終改訂後の合格は開発版を再導入した実機・聴感報�
 v0.2.0ではDeveloper ID署名・公証・staple済みpkgと、別Macへの上書き導入・QuickTime録音を確認済みです。
 配布版を維持したDebug版の導入・録音・削除にも過去の実績がありますが、v0.3.0のpkg検証へ転用しません。
 
-09-13のビルドはXcodeのSimulator接続警告、AppIntents抽出の省略警告、既存の未使用`try?`警告を含みますが、
+09-13〜14のビルドはXcodeのSimulator接続警告、AppIntents抽出の省略警告、既存の未使用`try?`警告を含みますが、
 macOS app/driverはすべて成功しています。今回の署名はローカル検証用ad-hocです。再導入・会議音声の実機再試験・
 Developer ID署名・公証は今回実施していません。
+テスト整理後のRelease app/driver再buildとpkg検証も未実施です。管理者権限なしのhelper統合試験は、
+pkg導入後のsystem service確認や、不正署名の拒否までを保証するものではありません。
 
 ## v0.3.0公開前に残ること
 

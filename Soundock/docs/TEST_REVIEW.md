@@ -1,6 +1,6 @@
 # テストの責務と削減判断
 
-更新日: 2026-09-13。v0.3.0公開準備で製品ロジック・UIを変えず、テストと実行入口を整理しています。
+更新日: 2026-09-14。v0.3.0公開準備で製品ロジック・UIを変えず、テストと実行入口を整理しました。
 削除前の全34候補と根拠はcommit `a4f032b`の本ファイルで確認できます。
 この文書は残す保証と、追加削減を判断する際の境界を保持します。
 
@@ -17,8 +17,16 @@
 - 現行手順に接続されていない旧mix-minus analyzerとPhase2のWAV生成器を削除。
 
 削除commit `44d2735`でhost test、Debug app/driver build・署名、診断toolのbuild/analyzer確認に成功しました。
-追加の再精査で、mixerの重複guard検査を削除し、Debug/Releaseのhost test一覧を`test-host.sh`へ統合しました。
-追加整理後のコミットを検証してから、最終結果を更新します。
+管理者権限なしのGUI launchd領域で、release/dev両helperの接続・mapping・session resetにも合格しました。
+これはローカルad-hoc署名の統合試験で、配布pkgを導入したsystem serviceの検証ではありません。
+
+成功後の再精査では、mixerの重複guard検査を削除し、Debug/Releaseのhost test一覧を`test-host.sh`へ統合しました。
+追加整理commit `1f15922`で全host testとDebug app/driver build・署名を再実行し、すべて成功しました。
+driver factory symbol、shell/Python/plist構文、文書のローカルリンクにも問題はありません。
+残る追加削減の候補は下表の条件を伴うため、保証を失う単純削除は行いません。
+
+このテスト整理後に会議音声の実機再試験、Release app/driverの再build、Developer ID署名済みpkgの作成・導入は
+行っていません。通常テストやprobeのbuild成功を、それらの合格に転用しません。
 
 ## 残す保証
 
