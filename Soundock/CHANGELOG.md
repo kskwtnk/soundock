@@ -6,25 +6,51 @@
 形式は[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)を参考にし、版は`vX.Y.Z`のGit tagと
 GitHub Releaseの版に一致させます。
 
-## [Unreleased]
+## [0.3.0] - 公開準備中
+
+Meetの会議相手と自分のマイクの声をGPT-Liveへ、GPT-Liveの返答を会議へ渡す共通mix方式へ変更しました。
+Soundockでマイクを選び、利用アプリが同じ仮想入力を使う操作で利用できます。
+
+### Changed
+
+- 取得対象を「Mac全体から入力使用processを除外」から「Soundock入力を実使用中のprocessの再生音を包含」へ変更
+- 全利用アプリへ同じ音声を配送。受信先自身の再生音も含み、echoの抑制は各アプリの処理に依存
+- 2 process固定の交差routingを採用せず、active processをまとめた1本のtapを使用（実装上最大64 client）
+- control protocolと共有route bankをv3へ変更。app・driver・helper一式をpkgで更新し、Macの再起動が必要
+
+### Fixed
+
+- Meet + GPT-Live同時使用で音声が持続的に歪む問題。共通入力を1 I/O cycleに1回読み、同じblockを各clientへ渡す
+- driverの同時callbackが共有mappingの参照取得で競合し、一部を無音化する問題
+- 入力clientの実使用と待機中の登録を区別し、終了processの残留登録を掃除
+- pkg更新時に既存app/driverのbundle version判定でpayloadがskipされ、異なる世代が混在し得る問題
 
 ### Added
 
 - 配布版を残したまま導入・削除できる、別app・driver・virtual device・control service識別子のDebug開発版
 - 配布版と開発版の構成を確認する`verify-installed.sh`
-
-### Fixed
-
-- pkg更新時に既存appまたはdriverのbundle version判定でpayloadがskipされ、異なる世代が混在し得る問題
+- Debug限定のclient配送probeと、明示起動時に音声sampleを保存せず段階別統計を記録する診断
 
 ### Verification
 
-- 配布版を残した開発版の導入、両deviceでのQuickTime実録音、開発版だけの削除、削除後の配布版維持を確認
+- macOS 26.6.2・Apple Siliconの開発版で、2 processの共通mix fixtureと、2台のMacを使ったMeet（Firefox）+ GPT-Liveの双方向到達を確認
+- PR #20最終改訂後、Live待機・発話・終了とChatGPT停止後を通して、持続的なガビガビ音・crackle・音切れが再現しないことを確認
+- 共通blockの複製・連続性、同時callback、generation/revoke等のhost test、Debug/Release buildを確認
+- 09-13の公開準備で0.3.0 (3)のDebug/Release app・driver build、既存host test、ローカルad-hoc署名・識別子・factory・文書リンクを再確認
+- 配布版を維持したDebug版導入・録音・削除は過去の実績あり。0.3.0の署名済みpkg、公証、導入・更新・削除は公開前の残作業
+
+### Known limitations
+
+- Soundock入力を使わない別processの再生音は取り込まない。旧版の全システム音録音とは用途が変わる
+- 同じbrowser音声process内の別タブは分離しない。入力と再生が別helperのアプリでの取得は保証しない
+- Soundock独自のAECや厳密なmix-minusはない。Zoom、Safari/Chrome Meet、その他の組合せのecho・音質は未検証
+- 3 process以上、長時間・復帰、Intel Mac、他のOS・音声機器は未検証
+- 現行の音声経路はmacOS 14.2以降が必要。より古いOSでのmic専用動作は保証しない
 
 ### Documentation
 
-- 利用者向けのインストール、更新、アンインストール手順をリポジトリREADMEへ追加
-- 現行仕様、実装状況、将来計画、ADR、完了済みPhaseの履歴を分離
+- README、要件、構成、実装状況、公開手順を現行コードへ統一
+- mix-minus採用時の誤認、独立取得とHAL配送の違い、共通mixへ至った証拠と再発防止を常設記録へ整理
 
 ## [0.2.0] - 最初の公開リリース
 

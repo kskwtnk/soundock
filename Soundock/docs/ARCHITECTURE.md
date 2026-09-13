@@ -1,14 +1,13 @@
 # Soundock 現行アーキテクチャ
 
-更新日: 2026-09-11
+更新日: 2026-09-13
 
-この文書は現在の未リリースsourceの構成と、変更時に維持すべき契約を説明します。リリース済み`0.2.0`の
-動作と実機検証境界は[STATUS.md](STATUS.md)、方式の判断理由は[ADR](adr/README.md)を参照してください。
+この文書はv0.3.0向けsourceの構成と、変更時に維持すべき契約を説明します。[要件](REQUIREMENTS.md)、
+[実機検証境界](STATUS.md)、[現行方式の判断](adr/0007-common-mix-delivery.md)を併読してください。
 
-> [!WARNING]
-> 単一input streamのclient別PCM配送は実機probeで不成立でした。現在のsourceは全clientへ同じPCMを渡す
-> N-process共通mixへ変更し、Meet + ChatGPT Liveの双方向配送と内部音質に実機で合格しました。自己音声除去は
-> 各consumerのecho cancellationに依存し、Soundock単独のsample-exactなmix-minusとは扱いません。
+全clientへ同じPCMを渡す共通mixで、Meet + GPT-Liveの双方向配送と聴感品質に実機で合格しています。
+自己音声の除去は各consumerのecho cancellation等に依存し、Soundock単独のsample-exactなmix-minusとは扱いません。
+単一streamのclient別配送を却下した経緯は[再発防止記録](ROUTING_LESSONS.md)にあります。
 
 ## システム構成
 
@@ -24,7 +23,7 @@ Soundockは入力専用の`Soundock Virtual Device`を1台だけ公開します�
 物理outputへのmonitor経路、対象・除外アプリを選ぶUIはありません。
 
 activeなvirtual-input consumerをprocess単位でまとめます。0 processではtapを作らず、1 process以上では全processを
-含む1本のprivate tapを作ります。process数に2件の上限はありません。同一PIDの複数clientを含む全clientのringへ
+含む1本のprivate tapを作ります。2 process固定ではありませんが、registry/bankの上限は64 clientです。同一PIDの複数clientを含む全clientのringへ
 同じ共通mixを書きます。driverはそのうち1本を1 device I/O cycleにつき1回だけ読み、同じcycleの全client callbackへ
 事前確保cacheから同じblockをコピーします。
 
@@ -41,8 +40,16 @@ activeなvirtual-input consumerをprocess単位でまとめます。0 processで
 包含tapは専用のprivate aggregateとIOProcを1つ持ちます。包含方向は2つのtone processを別々に取得した実機fixtureで
 確認済みです。global tapや`initStereoGlobalTapButExcludeProcesses:`は製品routeに使いません。
 
-physical micが`None`の場合、tap callbackが共通mixを全client ringへ直接書きます。mic選択時はtapがローカルSPSCへ
+physical micが「なし」の場合、tap callbackが共通mixを全client ringへ直接書きます。mic選択時はtapがローカルSPSCへ
 書き、AUHAL callbackが同じsystem blockとmic blockをmixして全client ringへ書きます。いずれもproducerは1つです。
+
+数式での`mic + sum(outputs)`は音源の構成を表します。現在のmixerの既定gainはsystem全体0.5、mic 0.5で、
+それぞれ1回だけ適用します。非有限値を0にし、最終sampleを[-1, 1]へclampします。これは独自AEC、動的limiter、
+ASRCではなく、任意の音量・process数で無歪みになる保証でもありません。
+
+process解決・tap・allocation・mappingのいずれかに失敗するとrouteを成功扱いせず、mic配送gateも開きません。
+「tap失敗ならmicだけ継続」とは扱いません。入力を使わない別processの音は対象外であり、同一browser音声processの
+複数タブは分離しません。`SoundockResolveProcess`はclient PIDとの一致を検査し、別helperを名前から推測しません。
 
 ## SoundockDriver.driver
 
@@ -122,10 +129,11 @@ Debug版はBox UID、Model UID、factory UUIDも別namespaceです。Apple定義
 
 - App deployment target: macOS 13.0
 - Driver deployment target: macOS 12.0
-- process stem: macOS 14.2以降、`NSAudioCaptureUsageDescription`、System Audio Recording許可
+- process tapによる現行音声経路: macOS 14.2以降、`NSAudioCaptureUsageDescription`、System Audio Recording許可
 - physical mic: `NSMicrophoneUsageDescription`、audio-input entitlement、Microphone許可
 
-macOS 14.2未満、System Audio Recording未許可、process解決またはtap生成失敗時はstemを供給しません。
+deployment targetは実機互換性の保証ではありません。macOS 14.2未満、System Audio Recording未許可、
+process解決またはtap生成失敗時は共通routeを利用できず、mic専用への正常縮退も保証しません。
 speakerからphysical micへ戻る音響echoはdigital routingの保証外で、最初の実機合格環境はヘッドホンです。
 
 基本配布物はDeveloper ID署名済みapp、driver、control helperを含むinstaller pkgです。driverを

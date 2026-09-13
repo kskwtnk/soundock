@@ -4,6 +4,10 @@
 - Date: 2026-09-10
 - Supersedes: ADR-0005のclient別HAL配送に関する前提
 
+現行の共通mix採用とcycle単位の配送契約は[ADR-0007](0007-common-mix-delivery.md)で確定しました。
+以下の末尾にある「未合格」「未検証」は途中段階の記録です。最終改訂の実機合格範囲は
+[STATUS.md](../STATUS.md)を参照してください。「任意数」は2 process固定をやめる設計方針で、実装上は最大64 clientです。
+
 ## Context
 
 任意数のconsumerへ厳密なmix-minusを渡すには、consumer `i`ごとに次の異なる信号が必要です。

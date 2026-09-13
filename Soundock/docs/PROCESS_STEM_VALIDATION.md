@@ -1,19 +1,20 @@
 # 包含process tapの独立stem検証
 
-状態: 2 process同時取得の実機音声結果は合格。
+更新日: 2026-09-13。状態: 2 process同時取得は実機合格。現在の配送方式は共通mix。
 
 ## 目的
 
-Soundock入力を使用する2 processをA/Bとしたとき、各processの出力だけを包含するCore Audio tapから
-独立したPCMを同時に取得できるか確認します。これは次のroutingを実装する前の技術ゲートです。
+2つの音源processをA/Bとし、各processだけを包含するCore Audio tapから独立したPCMを同時に取得できるか
+確認します。取得段階だけの独立probeであり、仮想入力へclient別PCMを返す試験ではありません。
 
 ```text
-Aへの入力 = physical mic + Bのoutput stem
-Bへの入力 = physical mic + Aのoutput stem
+Aの出力 → Aの包含tap → A専用録音file
+Bの出力 → Bの包含tap → B専用録音file
 ```
 
-PR #18で不成立だった「processごとのsingleton除外global tap」と異なり、この検証では
-`initStereoMixdownOfProcesses:`で指定processだけを取得します。driver、helper、Soundockの共有ringは使いません。
+`initStereoMixdownOfProcesses:`で指定processだけを取得し、driver、helper、Soundockの共有ringは使いません。
+PR #18の除外tapを含む経路は不合格でしたが、当時の最終録音だけでtapのみを原因とした結論は撤回しています。
+経緯は[ROUTING_LESSONS.md](ROUTING_LESSONS.md)を参照してください。
 
 ## 前提
 
@@ -55,14 +56,12 @@ stem-660: 660 Hz > 0.005、440 Hz < 0.001
 両方が`PASS`なら包含tapの独立stem取得は成立です。全無音、両tone混在、両tapが同じtoneへ収束、
 5秒未満の取得は不合格です。build成功やtap/aggregate作成成功だけで成立とは判定しません。
 
-## 合格後の次段階
+## 製品経路との関係
 
-1. Zoom、ChatGPT、Safari/Chrome上のMeetで、virtual input clientのprocessとoutput processの対応を記録する。
-2. 全active processを1本の包含tapで共通mixにし、全clientへ同じPCMを配送する。
-3. fixtureで全clientが全toneを受信することを確認してからphysical micを追加する。
-4. ヘッドホンで各アプリのecho cancellationを確認し、その後にclock driftとspeaker利用時の音響echoを評価する。
-
-単一input streamのclient別PCM配送は別probeで不成立となったため、独立stemをclient別mix-minusには使用しません。
+現行製品は全active processを1本の包含tapにまとめ、全clientへ共通PCMを配送します。
+その回帰は[COMMON_MIX_VALIDATION.md](COMMON_MIX_VALIDATION.md)で判定します。
+単一input streamのclient別PCMは[別probe](CLIENT_DELIVERY_VALIDATION.md)で不成立でした。
+この取得PASSを理由にclient別mix-minusを再採用しません。対応アプリ拡大・長時間試験は[ROADMAP.md](ROADMAP.md)にあります。
 
 ## 2026-09-10の実機結果
 
