@@ -37,7 +37,12 @@ v0.2.0のglobal tapと使用中processの自動除外は、現行の製品経路
 | PR #20自動検証 | 同時callbackの参照取得、512-frameの同一cycle複製とcycle間連続性、generation/revoke競合、既存host test、Debug/Release app・driver buildに合格。 |
 | 09-13 公開準備のローカル検証 | 0.3.0 (3)で`build-local.sh`、Release app/driver build、4 bundleの版・識別子・ad-hoc署名、driver factory/type UUID、shell/plist/project構文、Markdownのローカルリンク確認に合格。 |
 | 09-13〜14 テスト整理後 | `1f15922`で全host test、Debug app/driver build・ad-hoc署名、factory symbol、構文・ローカルリンク確認に合格。先行する削除commitでは診断toolのbuild/analyzer、GUI launchd領域のrelease/dev helper接続・mapping・session resetにも合格。 |
-| 09-14 署名済みpkg作成 | `ef8517c`から0.3.0 (3)のRelease app/driver/helperとpkgをDeveloper ID署名で作成。全host test、pkg署名、固定pathへの更新policy、展開payloadの署名・版・識別子・factory・helper起動先、作成時checksum照合に合格。公証は未実施。 |
+| 09-14 署名済みpkg作成 | `ef8517c`から0.3.0 (3)のRelease app/driver/helperとpkgをDeveloper ID署名で作成。全host test、pkg署名、固定pathへの更新policy、展開payloadの署名・版・識別子・factory・helper起動先、作成時checksum照合に合格。 |
+| 09-14 pkg公証 | Apple公証Accepted、staple・ticket検証、pkg署名のnotary信頼確認、Gatekeeperの`Notarized Developer ID`評価、staple後のpkg・削除scriptのchecksum照合に合格。 |
+
+公開候補は`Soundock-0.3.0.pkg`、公証受付IDは`643c110f-4987-43e9-92f4-bfb824446edd`です。
+staple後のpkg SHA-256は`b76151bbda232b3d307c981f644b33179d6c0a2b4d6e87afcddc641ecd7a5c79`です。
+導入・音声確認とReleaseへの添付には、この同じpkgを使います。
 
 PR #20最終改訂後の合格は開発版を再導入した実機・聴感報告です。修正前の診断値を修正後の定量測定値として
 扱わず、AECの抑圧量・全条件の無echo・新しいpkgでの再確認を済ませたとも扱いません。
@@ -47,7 +52,7 @@ v0.2.0ではDeveloper ID署名・公証・staple済みpkgと、別Macへの上�
 
 09-13〜14のビルドはXcodeのSimulator接続警告、AppIntents抽出の省略警告、既存の未使用`try?`警告を含みますが、
 macOS app/driverはすべて成功しています。Debug検証はad-hoc、上表のRelease pkgはDeveloper ID署名です。
-新pkgの導入・会議音声の実機再試験・公証は未実施です。管理者権限なしのhelper統合試験は、
+新pkgの導入・会議音声の実機再試験は未実施です。管理者権限なしのhelper統合試験は、
 pkg導入後のsystem service確認や、不正署名の拒否までを保証するものではありません。
 
 今回作成したpkgのapp/driverはarm64 + x86_64、helperはarm64のみです。pkg全体の利用対象はApple Siliconです。
@@ -55,8 +60,7 @@ pkg導入後のsystem service確認や、不正署名の拒否までを保証す
 
 ## v0.3.0公開前に残ること
 
-- 作成済みv0.3.0 pkgの公証、staple、Gatekeeper、staple後のchecksum更新・照合。
-- そのpkgを別Macへ導入し、app/driver/helper一式の更新と再起動後の双方向音声を確認。
+- 公証済みv0.3.0 pkgを別Macへ導入し、app/driver/helper一式の更新と再起動後の双方向音声を確認。
 - v0.3.0の新規導入・0.2.0からの更新・削除の結果を記録し、tagとGitHub Releaseを公開。
 
 具体的な手順と判定項目は[RELEASING.md](RELEASING.md)を参照してください。文書・sourceの準備完了と

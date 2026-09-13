@@ -7,12 +7,12 @@
 
 ## 今必要: v0.3.0を公開する
 
-文書と版番号を揃えたcommitから配布物を作り、同じ配布物で導入・更新・削除と基本音声を確認します。
+配布物の作成・公証・staple・Gatekeeper・最終checksum確認は完了しました。
+[STATUS.md](STATUS.md)に記録した同じ配布物で、導入・更新・削除と基本音声を確認します。
 詳細な作業順は[RELEASING.md](RELEASING.md)を正本とします。
 
 | 成果 | 合格条件 |
 |---|---|
-| 配布物の確定 | 作成済みDeveloper ID署名済みpkgの公証Accepted、staple・Gatekeeper・staple後のchecksum検証が成功する。 |
 | 別Macでの導入・更新 | 新規導入と0.2.0からの更新後に再起動し、同じ版の構成品でmic・Meet→GPT・GPT→Meetが届き、待機・発話・終了後も品質を維持する。 |
 | 削除 | 添付scriptで削除後に再起動し、Soundockのapp・device・helperが残らない。 |
 | 公開 | 実施結果と未検証条件をSTATUS・変更履歴に記録し、対象commitのtagと同じpkg・削除script・checksumをReleaseに掲載する。 |

@@ -38,7 +38,8 @@ Soundockでマイクを選び、利用アプリが同じ仮想入力を使う操
 - 共通blockの複製・連続性、同時callback、generation/revoke等のhost test、Debug/Release buildを確認
 - 09-13の公開準備で0.3.0 (3)のDebug/Release app・driver build、既存host test、ローカルad-hoc署名・識別子・factory・文書リンクを再確認
 - 09-14に0.3.0 (3)のDeveloper ID署名済みpkgを作成。全host test、Release build、pkgと展開payloadの署名・構成品・作成時checksumを確認
-- 配布版を維持したDebug版導入・録音・削除は過去の実績あり。0.3.0の公証、導入・更新・削除は公開前の残作業
+- Apple公証Accepted、staple・ticket検証、Gatekeeperの`Notarized Developer ID`評価、最終checksum照合に成功
+- 配布版を維持したDebug版導入・録音・削除は過去の実績あり。0.3.0の公証済みpkgによる導入・更新・削除と音声確認は公開前の残作業
 
 ### Known limitations
 
