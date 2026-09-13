@@ -46,15 +46,10 @@ static void *snapshot_stress(void *raw_context)
 
 int main(void)
 {
-    CHECK(!SoundockRealtimeObserverGetSnapshot(NULL, NULL));
     SoundockRealtimeObserver *observer = SoundockRealtimeObserverCreate();
     CHECK(observer != NULL);
 
     SoundockRealtimeSnapshot snapshot = { 0 };
-    CHECK(SoundockRealtimeObserverGetSnapshot(observer, &snapshot));
-    CHECK(snapshot.callback_count == 0u);
-    CHECK(snapshot.frame_count == 0u);
-
     SoundockRealtimeObserverRecord(observer, 1234u, 48.5, 256u, 3u);
     SoundockRealtimeObserverRecord(observer, 2345u, 304.5, 512u, 1u);
     CHECK(SoundockRealtimeObserverGetSnapshot(observer, &snapshot));

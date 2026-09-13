@@ -45,22 +45,7 @@ class LiveQualityAnalyzerTests(unittest.TestCase):
         self.assertAlmostEqual(summary["interval_rms"], math.sqrt(2 / 200))
         self.assertEqual(summary["interval_peak"], 0.4)
 
-    def test_load_and_phase_markers(self):
-        # The fixture keeps each process in a separate file, concatenates the
-        # files after capture, and relies on load() to restore timestamp order.
-        values = [
-            {"source": "virtual-input-probe", "unix_time": 2.0},
-            {"source": "soundock-app", "unix_time": 2.5},
-            {"source": "marker", "unix_time": 1.0, "event": "start", "phase": "meet"},
-            {"source": "marker", "unix_time": 3.0, "event": "end", "phase": "meet"},
-        ]
-        with tempfile.TemporaryDirectory() as temporary:
-            path = pathlib.Path(temporary) / "timeline.jsonl"
-            path.write_text("\n".join(json.dumps(value) for value in values))
-            loaded = ANALYZER.load(path)
-        self.assertEqual(ANALYZER.intervals(loaded), [("meet", 1.0, 3.0)])
-
-    def test_per_client_ring_summary(self):
+    def test_phase_and_client_summary_from_unordered_records(self):
         ring_before = {
             "fill_frames": 1,
             "underrun_frames": 0,
@@ -78,7 +63,7 @@ class LiveQualityAnalyzerTests(unittest.TestCase):
             "read_frame_index": 16,
         }
         values = [
-            {"source": "marker", "unix_time": 1.0, "event": "start", "phase": "meet"},
+            {"source": "marker", "unix_time": 3.0, "event": "end", "phase": "meet"},
             {
                 "source": "soundock-app",
                 "unix_time": 1.5,
@@ -93,7 +78,7 @@ class LiveQualityAnalyzerTests(unittest.TestCase):
                     {"client_id": 7, "pid": 9, "incarnation": 11, "ring": ring_after}
                 ],
             },
-            {"source": "marker", "unix_time": 3.0, "event": "end", "phase": "meet"},
+            {"source": "marker", "unix_time": 1.0, "event": "start", "phase": "meet"},
         ]
         with tempfile.TemporaryDirectory() as temporary:
             path = pathlib.Path(temporary) / "timeline.jsonl"
@@ -101,11 +86,13 @@ class LiveQualityAnalyzerTests(unittest.TestCase):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(ANALYZER.main(["analyzer", str(path)]), 0)
-        self.assertIn(
-            "meet\tapp_to_driver_client:7:pid=9:incarnation=11"
-            "\tfill=1..2\tunderrun=0\toverrun=3\tdiscard=4\twrite=10\tread=8",
-            output.getvalue(),
-        )
+        row = next(line.split("\t") for line in output.getvalue().splitlines()
+                   if "app_to_driver_client:" in line)
+        self.assertEqual(row[:2], ["meet", "app_to_driver_client:7:pid=9:incarnation=11"])
+        self.assertEqual(dict(field.split("=", 1) for field in row[2:]), {
+            "fill": "1..2", "underrun": "0", "overrun": "3",
+            "discard": "4", "write": "10", "read": "8",
+        })
 
 
 if __name__ == "__main__":

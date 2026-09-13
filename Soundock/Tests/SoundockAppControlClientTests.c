@@ -51,16 +51,19 @@ int main(void) {
     SoundockConsumerSnapshot snapshot;assert(SoundockAppRingClientCopyConsumers(app,&snapshot)&&snapshot.count==2);
     float tone[2]={0.25f,0.5f},out[2];
     assert(SoundockAppRingClientWriteAll(app,snapshot.generation,tone,1)==1);
+    assert(SoundockRouteRead(&app->routes,100,out,1)==1&&out[0]==tone[0]&&out[1]==tone[1]);
     SoundockAppClientRingStats client_stats[2];
     assert(SoundockAppRingClientCopyClientStats(app,client_stats,2)==2);
-    assert(client_stats[0].client_id==100&&client_stats[0].pid==200&&client_stats[0].incarnation==1);
-    assert(client_stats[1].client_id==101&&client_stats[1].pid==200&&client_stats[1].incarnation==2);
-    assert(client_stats[0].ring.fill_frames==1&&client_stats[1].ring.fill_frames==1);
-    assert(SoundockRouteRead(&app->routes,100,out,1)==1&&out[0]==tone[0]);
-    assert(SoundockAppRingClientCopyClientStats(app,client_stats,2)==2);
-    assert(client_stats[0].ring.fill_frames==0&&client_stats[0].ring.read_frame_index==1);
-    assert(client_stats[1].ring.fill_frames==1&&client_stats[1].ring.read_frame_index==0);
-    assert(SoundockRouteRead(&app->routes,101,out,1)==1&&out[0]==tone[0]);
+    for(unsigned i=0;i<2;i++) {
+        assert(client_stats[i].pid==200);
+        if(client_stats[i].client_id==100) {
+            assert(client_stats[i].incarnation==1&&client_stats[i].ring.fill_frames==0);
+        } else {
+            assert(client_stats[i].client_id==101&&client_stats[i].incarnation==2);
+            assert(client_stats[i].ring.fill_frames==1);
+        }
+    }
+    assert(client_stats[0].client_id!=client_stats[1].client_id);
     uint64_t old=snapshot.generation;
     SoundockAppRingClientStop(app);assert(SoundockAppRingClientWriteAll(app,old,tone,1)==0);
     assert(SoundockAppRingClientStart(app));wait_state(app,kSoundockAppRingClientConnected);

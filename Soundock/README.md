@@ -34,7 +34,9 @@
 ./Scripts/build-local.sh
 ```
 
-このスクリプトはhost test、appとdriverのDebug build、helper/probe build、ローカルテスト用ad-hoc署名、署名検証を行います。
+このスクリプトはhost test、appとdriverのDebug build、helper build、ローカルテスト用ad-hoc署名、署名検証を行います。
+診断probeは各手動検証の入口でbuildし、必要なanalyzer確認を行います。
+テストの責務と削減判断は[TEST_REVIEW.md](docs/TEST_REVIEW.md)を参照してください。
 生成物はGit管理外の`.build/`へ出力されます。
 
 active consumerだけを包含できることの実機検証は、製品driverを変更せず次で実行します。

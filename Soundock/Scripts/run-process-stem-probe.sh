@@ -6,7 +6,7 @@ PROJECT_DIR=$(dirname -- "$SCRIPT_DIR")
 APP_BUNDLE="$PROJECT_DIR/.build/process-stem-probe/Soundock Process Stem Probe.app"
 RESULTS_DIR="$PROJECT_DIR/.build/process-stem-probe/results/$(date +%Y%m%d-%H%M%S)"
 
-/bin/sh "$SCRIPT_DIR/build-process-stem-probe.sh"
+/bin/sh "$SCRIPT_DIR/test-process-stem-probe.sh"
 mkdir -p "$RESULTS_DIR"
 
 echo "Two low-volume tones will play for about 12 seconds."

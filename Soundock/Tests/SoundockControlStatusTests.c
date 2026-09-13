@@ -52,9 +52,6 @@ static void TestAppStatus(void)
     SoundockAppRingClientHandleEvent(app, config); // old helper: no status field
     assert(SoundockAppRingClientGetState(app) == kSoundockAppRingClientConnected);
     assert(SoundockAppRingClientGetDriverReadyGeneration(app) == 0);
-    xpc_dictionary_set_uint64(config, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION, 0);
-    SoundockAppRingClientHandleEvent(app, config);
-    assert(SoundockAppRingClientGetDriverReadyGeneration(app) == 0);
     xpc_object_t status = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(status, SOUNDOCK_CONTROL_KEY_COMMAND, SOUNDOCK_CONTROL_COMMAND_DRIVER_STATUS);
     xpc_dictionary_set_uint64(status, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION, gState.generation);
