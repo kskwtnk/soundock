@@ -1,6 +1,6 @@
 # リリース手順
 
-更新日: 2026-09-13。今回の対象は`v0.3.0`（app/driverのversion `0.3.0`、build `3`）です。
+更新日: 2026-09-14。今回の対象は`v0.3.0`（app/driverのversion `0.3.0`、build `3`）です。
 配布物は`Soundock.app`、HAL driver、control helper、LaunchDaemonを含むpkgです。
 公開準備・ローカルbuildの合格と、公証済みpkgの公開完了は区別します。現在の到達点は[STATUS.md](STATUS.md)を参照してください。
 
@@ -35,7 +35,8 @@ cd Soundock
 ```
 
 この手順は共通mix・client配送・診断を含むhost testとDebug build・署名検証を行います。
-`build-release-package.sh`単独ではこの全test集合を実行しないため、省略しません。
+`build-release-package.sh`も同じ`test-host.sh`を呼びます。Debug/Releaseそれぞれの構成品は各buildで検証します。
+同じsourceでDebug検証が済んでいる場合、文書だけの変更を理由にDebug buildを繰り返す必要はありません。
 [要件](REQUIREMENTS.md)、[STATUS](STATUS.md)、[変更履歴](../CHANGELOG.md)、利用者READMEの整合を確認します。
 
 ## 2. Release pkgを作る
