@@ -16,6 +16,7 @@
 | 包含process tapの実機手順と定量合否 | [PROCESS_STEM_VALIDATION.md](PROCESS_STEM_VALIDATION.md) |
 | 却下したclient別配送方式の実機根拠と再検証手順 | [CLIENT_DELIVERY_VALIDATION.md](CLIENT_DELIVERY_VALIDATION.md) |
 | 開発版のN-process共通mix実機手順 | [COMMON_MIX_VALIDATION.md](COMMON_MIX_VALIDATION.md) |
+| v0.3.0時点の全テスト精査、削除・統合候補と残す保証 | [TEST_REVIEW.md](TEST_REVIEW.md) |
 | 重要な技術選択、その背景、代替案 | [ADR](adr/README.md) |
 | maintainer向けの署名、pkg作成、公証、公開 | [RELEASING.md](RELEASING.md) |
 | リリースごとの利用者影響 | [CHANGELOG.md](../CHANGELOG.md) |
