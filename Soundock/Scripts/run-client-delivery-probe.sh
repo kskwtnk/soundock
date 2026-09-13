@@ -6,7 +6,7 @@ PROJECT_DIR=$(dirname -- "$SCRIPT_DIR")
 BINARY="$PROJECT_DIR/.build/client-delivery-probe/client-delivery-probe"
 RESULT_DIR="$PROJECT_DIR/.build/client-delivery-probe/results/$(date +%Y%m%d-%H%M%S)"
 
-/bin/sh "$SCRIPT_DIR/build-client-delivery-probe.sh" >/dev/null
+/bin/sh "$SCRIPT_DIR/test-client-delivery-probe.sh"
 mkdir -p "$RESULT_DIR"
 
 cleanup() {

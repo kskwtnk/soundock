@@ -1,7 +1,11 @@
 # ADR-0005: 包含process tapによる独立stemを検証する
 
-- Status: Accepted
+- Status: Superseded by [ADR-0006](0006-reject-per-client-pcm-on-one-input-stream.md) / [ADR-0007](0007-common-mix-delivery.md)
 - Date: 2026-09-10
+
+訂正: 以下の「client別HAL配送は成立」は当時の誤った推論でした。別bufferアドレスや独立ringは最終PCMの分離を
+証明せず、後の配送単独probeは6経路すべて不合格でした。包含stem取得のPASSだけが有効な実証です。
+下記の交差配送・役割固定device案・次工程は履歴であり、現行の要件や作業計画として使いません。
 
 ## Context
 

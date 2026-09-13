@@ -10,10 +10,11 @@ ADRを追加するのは、device identity、対応OS、配布方式、権限、
 
 - [ADR-0001: 仮想デバイスにAudioServerPlugInを使用する](0001-use-audioserverplugin.md)
 - [ADR-0002: 制御面と音声データ面を分離する](0002-separate-control-and-audio-data.md)
-- [ADR-0003: 入力専用deviceとglobal process tapを使用する](0003-input-only-global-tap.md)
+- [ADR-0003: 入力専用deviceとglobal process tapを使用する](0003-input-only-global-tap.md) — 取得・除外方式は0007で置換
 - [ADR-0004: Debug開発版を配布版から分離する](0004-separate-development-installation.md)
-- [ADR-0005: 包含process tapによる独立stemを使用する](0005-inclusive-process-stems.md)
+- [ADR-0005: 包含process tapによる独立stemを検証する](0005-inclusive-process-stems.md) — 配送成立の前提を訂正、0006/0007で置換
 - [ADR-0006: 単一input streamのclient別PCM配送を採用しない](0006-reject-per-client-pcm-on-one-input-stream.md)
+- [ADR-0007: 共通mixを1 I/O cycleに1回読み、全clientへ複製する](0007-common-mix-delivery.md) — 現行方式
 
 ## 形式
 

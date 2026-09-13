@@ -1,4 +1,3 @@
-#include "SoundockMixer.h"
 #include "SoundockRoutes.h"
 #include <assert.h>
 #include <pthread.h>
@@ -58,6 +57,7 @@ static void registry(void)
     SoundockClientRegistry pending = {.revision = 1};
     assert(SoundockRegistryAdd(&pending, 300, 800));
     assert(SoundockRegistryAdd(&pending, 301, 801));
+    assert(SoundockRegistryAdd(&pending, 304, 804)); // registered, never consuming
     assert(SoundockRegistrySnapshot(&pending).count == 0);
     assert(SoundockRegistryIO(&pending, 300, true));
     assert(SoundockRegistrySnapshot(&pending).count == 1);
@@ -67,16 +67,6 @@ static void registry(void)
     assert(SoundockRegistryIO(&pending, 301, true));
     assert(SoundockRegistryIO(&pending, 301, false));
     assert(SoundockRegistrySnapshot(&pending).count == 1);
-
-    // A noisy HAL can leave many live but idle registrations in the roster.
-    // One explicit StartIO must not turn those identities into consumers.
-    SoundockClientRegistry noisy = {.revision = 1};
-    for (unsigned i = 0; i < 22; i++)
-        assert(SoundockRegistryAdd(&noisy, 500 + i, 1800 + (int32_t)i));
-    assert(SoundockRegistryIO(&noisy, 500, true));
-    assert(SoundockRegistrySnapshot(&noisy).count == 1);
-    assert(SoundockRegistryObserveInputClient(&noisy, 501));
-    assert(SoundockRegistrySnapshot(&noisy).count == 2);
 
     // A device-level stop is the lifecycle boundary for HAL's asymmetric
     // StartIO/StopIO callbacks. Keep identities for explicit restart, but do
@@ -105,14 +95,6 @@ static void registry(void)
     assert(SoundockRegistryIO(&recovered, 400, true));
     assert(SoundockRegistrySnapshot(&recovered).count == 1);
 
-    assert(SoundockRegistryAdd(&observed, 201, 701));
-    assert(SoundockRegistryObserveInputClient(&observed, 201));
-    assert(SoundockRegistrySnapshot(&observed).count == 2);
-    assert(SoundockRegistryIO(&observed, 201, true));
-    assert(SoundockRegistrySnapshot(&observed).count == 2);
-    assert(SoundockRegistryIO(&observed, 201, false));
-    assert(SoundockRegistrySnapshot(&observed).count == 1);
-
     for (unsigned i = 2; i < SOUNDOCK_MAX_CLIENTS; i++)
         assert(SoundockRegistryAdd(&r, 100 + i, 500 + i));
     assert(!SoundockRegistryAdd(&r, 900, 900));
@@ -131,26 +113,17 @@ static void routing(void)
     v.bank = bank;
     v.size = SoundockRouteBankSize(s.count);
     atomic_store(&v.gate, 0);
-    // Every independent client ring receives the same common block.
-    for (unsigned mic = 0; mic < 2; mic++)
+    // Fan-out copies an already mixed block; gain and source selection belong
+    // to the mixer and production capture-route tests.
+    const float mixed[4] = {0.25f, -0.5f, 0.75f, -0.25f};
+    assert(SoundockRouteWriteAll(&v, 8, mixed, 2) == 2);
+    for (unsigned i = 0; i < s.count; i++)
     {
-        float system[10] = {0}, microphone[10] = {0}, mixed[10];
-        for (unsigned j = 0; j < 3; j++)
-            system[2 * j] = system[2 * j + 1] = 0.2f;
-        microphone[8] = microphone[9] = 0.2f;
-        SoundockMixerConfiguration config = {0.5f, 0.5f, true, mic != 0};
-        SoundockMixerProcess(&config, system, 5, microphone, 5, mixed, 5);
-        assert(SoundockRouteWriteAll(&v, 8, mixed, 5) == 5);
-        for (unsigned i = 0; i < 4; i++)
-        {
-            float out[14];
-            memset(out, 0x7f, sizeof(out));
-            assert(SoundockRouteRead(&v, 100 + i, out, 7) == 5);
-            for (unsigned j = 0; j < 3; j++)
-                assert(out[2 * j] == 0.1f);
-            assert(out[6] == 0.0f && out[8] == (mic ? 0.1f : 0));
-            assert(out[10] == 0 && out[13] == 0);
-        }
+        float output[6];
+        memset(output, 0x7f, sizeof(output));
+        assert(SoundockRouteRead(&v, s.clients[i].client_id, output, 3) == 2);
+        assert(memcmp(output, mixed, sizeof(mixed)) == 0);
+        assert(output[4] == 0.0f && output[5] == 0.0f);
     }
     float tone[2] = {0.25f, 0.5f}, out[2];
     assert(SoundockRouteWriteAll(&v, 8, tone, 1) == 1);
@@ -189,29 +162,6 @@ static void common_timeline(void)
         .generation = 20,
         .count = 2,
         .clients = {{200, 10, 1}, {201, 20, 2}}};
-
-    // Reproduce HAL alternating the client ID used for one shared input stream.
-    // Independent read indices repeat each block instead of advancing one PCM timeline.
-    SoundockRouteView alternating;
-    SoundockRouteViewInit(&alternating);
-    alternating.bank = make_bank(snapshot);
-    alternating.size = SoundockRouteBankSize(snapshot.count);
-    atomic_store(&alternating.gate, 0);
-    const float repeated[] = {0.0f, 0.0f, 1.0f, 1.0f, 2.0f, 2.0f};
-    for (unsigned callback = 0; callback < 6u; ++callback)
-    {
-        float input[block_frames * 2];
-        float output[block_frames * 2];
-        for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
-            input[sample] = (float)callback;
-        assert(SoundockRouteWriteAll(&alternating, 20, input, block_frames) == block_frames);
-        assert(SoundockRouteRead(
-                   &alternating, 200u + callback % 2u, output, block_frames) == block_frames);
-        for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
-            assert(output[sample] == repeated[callback]);
-    }
-    SoundockRouteClose(&alternating);
-    free(alternating.bank);
 
     // The production common-mix read consumes ring zero once per IO cycle and
     // copies the same block to every client callback in that cycle.

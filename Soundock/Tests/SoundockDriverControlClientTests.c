@@ -56,9 +56,8 @@ int main(void)
     dispatch_semaphore_t ready = dispatch_semaphore_create(0);
     const size_t page = (size_t)sysconf(_SC_PAGESIZE);
     const size_t size = (SoundockRouteBankSize(1) + page - 1) & ~(page - 1);
-    void *system = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
     void *mixed = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
-    assert(system != MAP_FAILED && mixed != MAP_FAILED);
+    assert(mixed != MAP_FAILED);
     const int32_t test_pid = (int32_t)getpid();
     SoundockConsumerSnapshot snapshot={.revision=3,.generation=7,.count=1,.clients={{100,test_pid,1}}};
     assert(SoundockRouteBankInitialize(mixed,size,snapshot));
@@ -67,11 +66,9 @@ int main(void)
     xpc_dictionary_set_uint64(configuration, SOUNDOCK_CONTROL_KEY_VERSION, SOUNDOCK_CONTROL_PROTOCOL_VERSION);
     xpc_dictionary_set_uint64(configuration, SOUNDOCK_CONTROL_KEY_GENERATION, 7);
     xpc_dictionary_set_uint64(configuration, SOUNDOCK_CONTROL_KEY_MAPPED_SIZE, size);
-    xpc_object_t system_object = xpc_shmem_create(system, size);
     xpc_object_t mixed_object = xpc_shmem_create(mixed, size);
     xpc_dictionary_set_value(configuration, SOUNDOCK_CONTROL_KEY_ROUTES, mixed_object);
     xpc_dictionary_set_uint64(configuration, SOUNDOCK_CONTROL_KEY_REVISION, 3);
-    xpc_release(system_object);
     xpc_release(mixed_object);
 
     xpc_connection_t listener = xpc_connection_create(NULL, queue);

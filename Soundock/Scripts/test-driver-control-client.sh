@@ -7,7 +7,6 @@ mkdir -p "$BUILD_DIR"
 xcrun clang -std=c11 -fblocks -O2 -Wall -Wextra -Werror \
   -I "$PROJECT_DIR/Shared" \
   "$PROJECT_DIR/Tests/SoundockDriverControlClientTests.c" \
-  "$PROJECT_DIR/Shared/SoundockDriverRingEndpoint.c" \
   "$PROJECT_DIR/Shared/SoundockRingBuffer.c" \
   -o "$BUILD_DIR/SoundockDriverControlClientTests"
 "$BUILD_DIR/SoundockDriverControlClientTests"

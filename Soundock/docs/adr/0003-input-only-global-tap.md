@@ -1,7 +1,11 @@
 # ADR-0003: 入力専用deviceとglobal process tapを使用する
 
-- Status: Accepted
+- Status: Partially superseded by [ADR-0007](0007-common-mix-delivery.md)
 - Date: 2026-09-05
+
+現行は入力専用を維持し、global取得・consumer除外を包含tapと共通mixへ置き換えました。
+以下は0.2.0当時の判断です。「自己音を戻すと必ずfeedbackになる」という断定や、14.2未満のmic専用動作を
+現行要件へ転用しません。
 
 ## Context
 

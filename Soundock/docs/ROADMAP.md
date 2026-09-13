@@ -1,118 +1,58 @@
 # ロードマップ
 
-更新日: 2026-09-11
+更新日: 2026-09-14
 
-現在の実装と検証済み範囲は[STATUS.md](STATUS.md)を参照してください。この文書には未完了の成果だけを、
-利用者への影響が大きい順に記載します。完了した項目は削除し、必要な結果だけを`STATUS.md`または
-`CHANGELOG.md`へ反映します。
+未完了の成果だけを記載します。現行コードの要件は[REQUIREMENTS.md](REQUIREMENTS.md)、検証済みの範囲は
+[STATUS.md](STATUS.md)を参照してください。共通mixの実装とMeet + GPT-Liveの基本音質修正は完了済みです。
 
-## 1. N-process共通mixとecho cancellationの成立確認
+## 今必要: v0.3.0を公開する
 
-単一input streamのclient別PCM配送は、legacy IOProcとAUHALを使った6経路の実機probeですべて不成立でした。
-次はactive processごとの包含tapから共通sumを作り、1つのvirtual inputへ
-`physical mic + sum(all active consumer outputs)`を返します。固定されたアプリ名、process数上限、対象・除外UIは
-設けません。各consumer自身の再生成分は、そのconsumerのecho cancellationによる除去を評価します。
+配布物の作成・公証・staple・Gatekeeper・最終checksum確認は完了しました。
+[STATUS.md](STATUS.md)に記録した同じ配布物で、導入・更新・削除と基本音声を確認します。
+詳細な作業順は[RELEASING.md](RELEASING.md)を正本とします。
 
-実装・確認済み:
+| 成果 | 合格条件 |
+|---|---|
+| 別Macでの導入・更新 | 新規導入と0.2.0からの更新後に再起動し、同じ版の構成品でmic・Meet→GPT・GPT→Meetが届き、待機・発話・終了後も品質を維持する。 |
+| 削除 | 添付scriptで削除後に再起動し、Soundockのapp・device・helperが残らない。 |
+| 公開 | 実施結果と未検証条件をSTATUS・変更履歴に記録し、対象commitのtagと同じpkg・削除script・checksumをReleaseに掲載する。 |
 
-- 全active consumerを含む1本のtapを使うN-process共通mixer
-- 同一の共通PCMをclient別SPSC ringへfan-outする配送
-- consumer開始・終了、tap失敗、権限変更時の安全なroute再構成
-- 2 process fixtureで両clientへ両toneが届く実HAL試験
-- Meet + ChatGPT Liveへphysical micと相手側再生音を双方向に渡す実機試験
+この準備で再生ロジック・UIを改変しません。アプリの目的を果たせない重大な不具合が見つかった場合は、
+再現条件と原因境界を特定してから別の修正範囲として扱います。
 
-未完了:
+## 後回し可能: 対応アプリと利用条件を広げる
 
-- 3 process以上と同一PID複数clientの実HAL試験
-- 対応対象ごとのecho cancellationとfeedback品質判定
+- Zoom、Safari/Chrome Meet、他の音声consumerごとに、相互配送・自己音再認識・echo・聴感を確認する。
+- 3 process以上、同一PIDの複数client、0/1 processを実HALで確認する。64 client上限を無制限と表現しない。
+- input PIDとoutput processの対応、同じbrowser process内の別タブが含まれる境界を確認する。
+- 配布版を維持したDebug版の導入・削除を新しい配布物でも確認する。
 
-合格条件:
+合格条件は、対象設定で必要な音が欠落せず、自己音の再認識・持続的なfeedback・音切れがないことです。
+未合格の組合せを対応済みとしません。固定アプリ名・除外UI・役割固定deviceを対処法として先取りしません。
 
-- 3 process以上でも、全consumerのoutputとphysical micが共通inputへ欠落なく届く
-- ChatGPTと会議アプリが相手のoutputとphysical micを受け取る
-- 各consumerが自分のoutputを再認識せず、持続的なfeedbackを発生させない
-- 対象・除外アプリをSoundock UIで手動指定しない
-- 合格しないconsumerを対応済みと扱わず、Soundock単独の厳密なmix-minusとも表現しない
+## 後回し可能: 長時間安定性と復帰
 
-## 2. 導入・更新・削除の成立確認
+まずBuilt-in構成で10分以上、次に8時間、必要に応じUSB機器で同じ試験を行います。
+実際に配送するcanonical ringのfill・XRUN・discard・PCMの連続性・latencyを測定します。
+発散が観測された経路に限り、drift補正やASRCを検討します。未読ringのoverrunや短いtimer計測だけで導入しません。
 
-配布物が新しいMacで安全に導入・更新・削除できることを確定します。
+sleep/wake、micの抜き差し・rate変更、app/helper/coreaudiod再起動、権限取消・再許可については、
+blockせず停止・復帰し、古い音声を再生しないことを確認します。Mac再起動なしで復帰した実績がない条件を
+自動復帰済みと扱いません。
 
-成果:
+## 後回し可能: OS・機器と音声操作
 
-- clean machineへの新規インストール
-- `0.2.0`以降の上書き更新
-- uninstall scriptによるapp、driver、helper、LaunchDaemonの削除
-- 配布版を維持したままのDebug開発版導入・削除の実機確認
-- 各操作後の再起動、driver表示、権限要求、基本録音の確認
-- 失敗時の復旧手順と、利用者向けREADMEへの反映
+Intel Macはhelperを含む対応artifactの作成から必要で、今回のpkgの利用対象外です。
+macOS 14.2以降の各OS版、USB/Bluetooth/AirPlayの入力・出力条件は、導入から長時間・復帰まで
+結果に応じて対応範囲を決めます。現行deployment targetだけを根拠に動作保証しません。
 
-合格条件:
-
-- 公証済みpkgをFinderから導入でき、再起動後に`Soundock Virtual Device`を選択できる
-- 更新後に古いhelper、driver、共有ringを使用しない
-- 開発版の導入・削除後も配布版app、driver、権限、基本録音が維持される
-- 削除と再起動後にSoundockのapp、音声device、helperが残らない
-- 手順にない`sudo`、coreaudiod停止、SIP無効化を要求しない
-
-## 3. 長時間安定性とclock drift
-
-短時間の実録音だけでなく、独立したsystem tap、物理mic、virtual device clockの差を評価します。
-
-成果:
-
-- Built-in構成で10分以上、その後8時間のsoak test
-- ring fill、XRUN、discard、実効sample rate、音切れの観測
-- USB audio interfaceを使った同等試験
-- 発散が観測された経路だけにdrift補正またはASRCを導入
-
-合格条件:
-
-- warm-up後にring fillが一方向へ発散せず、XRUN、停止、crash、明白な周期noiseがない
-- 補正を追加する場合もrealtime callbackのallocation、lock、同期IPC禁止を維持する
-- 観測していない環境を「補正不要」または「対応済み」と扱わない
-
-## 4. 障害からの自動復帰
-
-日常利用中に起きる構成変更から、古い音声を流さず復帰できるようにします。
-
-対象:
-
-- sleep/wake
-- micの抜き差し、default変更、sample rateまたはstream構成変更
-- app crashと再起動
-- helper、driver、coreaudiodの再起動
-- System Audio RecordingまたはMicrophone権限の取消・再許可
-
-合格条件:
-
-- coreaudiodや会議アプリをblockしない
-- 切断中は無音になり、復帰時は新generationの空ringを使う
-- 利用者がMacを再起動しないと復帰できない状態を、対応済みとして残さない
-
-## 5. 対応環境の確定
-
-対応を表明する環境ごとに、導入・権限・基本録音・長時間・復帰試験を行います。
-
-候補:
-
-- macOS 14、15、26
-- Apple Silicon
-- Intel Mac
-- Built-in、USB、Bluetooth、AirPlayの入力
-
-BluetoothとAirPlayはlatency、可変format、route changeが大きいため、Built-in/USBと同じ品質を
-前提にしません。試験結果に基づき、対応、制限付き対応、非対応を明記します。
-
-## 6. 音声操作と診断
-
-実利用で必要性が確認できたものから、mute、gain、meter、limiter、fade、非RT診断を追加します。
-診断を追加する場合、音声sampleや不要な個人情報を保存せず、利用者が明示的に開始したときだけ動作させます。
+mute・gain・meter・limiter等は実利用上の必要性が確認された場合に検討します。診断を拡張する場合も、
+明示起動・PCM非保存・realtime callback内のallocation/lock/file I/O禁止を維持します。
 
 ## 今回の対象外
 
-- 仮想出力または物理スピーカーへのmonitor経路
-- アプリ名・bundle IDによるsystem audioの取込み・除外ルール
-- AudioDriverKitへの移行
-- Mac App Store単独配布
-- 会議アプリを置き換える独自AEC
+- 厳密なclient別mix-minusの再導入、仮想出力、物理スピーカーへのmonitor
+- 対象・除外アプリの設定、役割固定の複数仮想デバイス、追加課金のRealtime API統合
+- 独自AEC、AudioDriverKitへの移行、Mac App Store単独配布
+
+方式の再検討には[再発防止記録](ROUTING_LESSONS.md)と[ADR-0007](adr/0007-common-mix-delivery.md)を先に参照します。

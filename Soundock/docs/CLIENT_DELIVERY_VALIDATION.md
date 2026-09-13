@@ -1,6 +1,9 @@
 # 単一deviceのclient別配送検証
 
-更新日: 2026-09-10
+更新日: 2026-09-13。状態: 6経路すべて不合格、client別PCM方式は却下済み。
+
+これは却下理由を再検証するためのprobeです。現行共通mixの通常回帰には
+[COMMON_MIX_VALIDATION.md](COMMON_MIX_VALIDATION.md)を使います。このprobeのFAILは現行製品の不合格ではありません。
 
 この検証は、1台の`Soundock Dev Virtual Device`から複数のHAL clientへ異なるPCMを返せるI/O段階を
 特定します。process tap、Soundock appのmix、physical mic、helperからのPCMは使用しません。Debug driverが
@@ -14,9 +17,8 @@
 - AUHAL: ChatGPTや会議アプリの一般的なaudio unit入力に近いclient
 
 各APIで`ReadInput` main buffer、in-place `ProcessInput` main buffer、out-of-place `ProcessInput` secondary
-bufferを比較します。最後の経路は現在の製品routingが採用した方式です。legacyがFAILでもAUHALがPASSすれば、
-実アプリ経路を維持できる可能性があります。6経路すべてがFAILした場合に限り、今回のHAL構成では単一device内の
-client別PCMを成立させられないと判断します。
+bufferを比較します。現行製品も最後のI/O段階を使いますが、client別の信号を書き分けず同一cycleの共通blockを返します。
+このprobeは各clientの最終録音が安定した異なる信号になるかを検査します。別bufferアドレスだけでは合格にしません。
 
 ## 安全性
 
@@ -67,7 +69,8 @@ Macを再起動した後、`Soundock Dev`と`Soundock Dev Virtual Device`を入�
 合格には各録音のdeviationが0.001未満、A/B separationが0.001超である必要があります。全経路でA/B差より
 録音内の変動が大幅に大きく、2 clientは安定した別signatureではなく、実質同じ時間変化するPCMを受けました。
 この結果により、同じ48 kHz stereo形式を使う複数clientへ、1つのAudioServerPlugIn input streamから
-`inClientID`ごとに異なるPCMを返す設計は不成立と判断します。
+`inClientID`ごとに異なるPCMを返す設計は今回の構成では不成立と判断します。
+全OS・全HAL構成での不可能性の証明ではありません。再採用には新しい独立実証が必要です。
 
 確認結果は`.build/client-delivery-probe/results/20260910-154704`に保存しました。
 
