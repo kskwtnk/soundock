@@ -1,7 +1,6 @@
 # 共通mixの確認と音質診断
 
 音声経路を変更した場合の回帰確認と、不具合が起きた場合の診断手順です。
-現在のプロトタイプに追加の合格条件を設けるものではありません。
 
 ## 2 processの音声到達fixture
 
@@ -18,15 +17,13 @@
 /bin/sh ./Soundock/Scripts/run-common-mix-fixture.sh
 ```
 
-このscriptは`build-common-mix-fixture.sh`で`SoundockCommonMixFixture.c`をbuildし、2 processを起動します。
-440 Hzと660 Hzを再生しながら各clientが15秒間録音し、両録音で両toneが0.005超なら次を表示します。
+このscriptは`build-common-mix-fixture.sh`で`SoundockCommonMixFixture.c`をbuildし、2 processを起動します。440 Hzと660 Hzを再生しながら各clientが15秒間録音し、両録音で両toneが0.005超なら次を表示します。
 
 ```text
 PASS: both clients received the common active-consumer mix
 ```
 
-結果は`Soundock/.build/common-mix-results/`以下です。録音を保存するため、micは「なし」にし、tone以外の音を入れません。
-このfixtureは音声の到達を確認します。聴感・echoは次の実アプリ確認で判断します。
+結果は`Soundock/.build/common-mix-results/`以下です。録音を保存するため、micは「なし」にし、tone以外の音を入れません。このfixtureは音声の到達を確認します。聴感・echoは次の実アプリ確認で判断します。
 
 ## ビデオ会議アプリとGPT-Live
 
@@ -40,8 +37,7 @@ PASS: both clients received the common active-consumer mix
 
 ## Debug限定の音質診断
 
-不具合を切り分ける場合に実行します。統計だけを保存し、PCM sampleは保存しません。
-診断clientが1つ追加されるため、通常利用とclient数が異なります。
+不具合を切り分ける場合に実行します。統計だけを保存し、PCM sampleは保存しません。診断clientが1つ追加されるため、通常利用とclient数が異なります。
 
 前提:
 
@@ -56,11 +52,9 @@ PASS: both clients received the common active-consumer mix
 /bin/sh ./Soundock/Scripts/run-live-quality-diagnostics.sh
 ```
 
-案内に従って音源とアプリの状態を切り替え、各10秒保持します。systemのみの段階では、入力も開いている
-診断process自身が440 Hzを再生します。別の再生アプリを使う場合も、Soundock入力を実使用中である必要があります。
+案内に従って音源とアプリの状態を切り替え、各10秒保持します。systemのみの段階では、入力も開いている診断process自身が440 Hzを再生します。別の再生アプリを使う場合も、Soundock入力を実使用中である必要があります。
 
-結果は`Soundock/.build/live-quality-results/<timestamp>/`へ保存します。
-`timeline.jsonl`にapp・probe・phase markerをまとめ、`summary.txt`に各段階の差分を出力します。
+結果は`Soundock/.build/live-quality-results/<timestamp>/`へ保存します。`timeline.jsonl`にapp・probe・phase markerをまとめ、`summary.txt`に各段階の差分を出力します。
 
 - 配送に使うbank先頭ringのfill・underrun・discardを確認する。未読ringのoverrun合計で音質を判断しない。
 - peak/RMS・clip・非有限値と、PCMの反復・欠落は別に見る。統計が正常でも聴感の異常を否定しない。
