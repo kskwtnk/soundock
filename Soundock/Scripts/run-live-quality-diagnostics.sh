@@ -43,7 +43,7 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-echo "続行する前にSoundock、Soundock Dev、Meet、ChatGPT（Codexデスクトップを含む）を終了してください。"
+echo "続行する前にSoundock、Soundock Dev、ビデオ会議アプリ、ChatGPT（Codexデスクトップを含む）を終了してください。"
 echo "このfixtureは統計値だけを保存し、PCM音声は保存しません。"
 echo "最終virtual input PCMを測定するため、無音の診断用input clientを1つ追加します。"
 printf "Returnキーを押すとDebugアプリと診断probeを起動します: "
@@ -91,7 +91,7 @@ except (OSError, ValueError):
 done
 if [ "$baseline_ready" -ne 1 ]; then
   echo "診断probe以外のSoundock input clientが開始前からactiveです（PID: ${baseline_pids:-不明}）。" >&2
-  echo "Meet、ChatGPT、Codexデスクトップを終了してから、診断を最初から実行してください。" >&2
+  echo "ビデオ会議アプリ、ChatGPT、Codexデスクトップを終了してから、診断を最初から実行してください。" >&2
   exit 1
 fi
 
@@ -108,7 +108,7 @@ capture_phase() {
 }
 
 echo
-echo "Soundock Devで物理マイクを未選択にし、MeetとChatGPTを終了した状態にしてください。"
+echo "Soundock Devで物理マイクを未選択にし、ビデオ会議アプリとChatGPTを終了した状態にしてください。"
 printf "準備ができたらReturnキーを押してください。診断probeが440 Hzのsystem-only音を再生し、10秒間測定します: "
 read -r _
 kill -USR1 "$probe_pid"
@@ -121,17 +121,17 @@ capture_phase microphone-only \
 capture_phase system-plus-microphone \
   "物理マイクを選択したまま、音割れのないシステム音声を再生し、一定の調子で話してください。"
 capture_phase meet-only \
-  "Meetだけを起動し、入力にSoundock Dev Virtual Deviceを選択して、マイク音声とブラウザ再生音を流してください。"
+  "ビデオ会議アプリだけを起動し、入力にSoundock Dev Virtual Deviceを選択して、マイク音声と会議相手の音声を流してください。"
 capture_phase chatgpt-open \
-  "ChatGPTを起動しますが、GPT-Liveは開始しないでください。Meetでは直前と同じ音声状態を保ってください。"
+  "ChatGPTを起動しますが、GPT-Liveは開始しないでください。ビデオ会議アプリでは直前と同じ音声状態を保ってください。"
 capture_phase gpt-live-idle \
-  "GPT-Liveを開始し、GPTが発話していない状態にしてください。Meetでは直前と同じ音声状態を保ってください。"
+  "GPT-Liveを開始し、GPTが発話していない状態にしてください。ビデオ会議アプリでは直前と同じ音声状態を保ってください。"
 capture_phase gpt-live-speaking \
-  "Meetを動作させたまま、GPT-Liveに音声を出力させてください。"
+  "ビデオ会議アプリを動作させたまま、GPT-Liveに音声を出力させてください。"
 capture_phase gpt-live-output-ended \
   "GPT-Liveの発話を終了させ、Liveセッションは継続してください。"
 capture_phase post-chatgpt-stop \
-  "GPT-Liveを停止するかChatGPTを終了し、Meetで直前と同じ音声をもう一度流してください。"
+  "GPT-Liveを停止するかChatGPTを終了し、ビデオ会議アプリで直前と同じ音声をもう一度流してください。"
 
 cleanup
 app_pid=""

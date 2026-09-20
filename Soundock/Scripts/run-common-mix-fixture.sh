@@ -3,12 +3,12 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PROJECT_DIR=$(dirname -- "$SCRIPT_DIR")
-BINARY="$PROJECT_DIR/.build/mix-minus-fixture/consumer"
+BINARY="$PROJECT_DIR/.build/common-mix-fixture/consumer"
 RESULT_DIR="$PROJECT_DIR/.build/common-mix-results/$(date +%Y%m%d-%H%M%S)"
 
 echo "Keep Soundock Dev running, select no physical microphone, and use headphones."
 echo "Both low-volume tones will play for 15 seconds."
-/bin/sh "$SCRIPT_DIR/build-mix-minus-fixture.sh"
+/bin/sh "$SCRIPT_DIR/build-common-mix-fixture.sh"
 mkdir -p "$RESULT_DIR"
 
 "$BINARY" 440 1 "$RESULT_DIR/a" &
