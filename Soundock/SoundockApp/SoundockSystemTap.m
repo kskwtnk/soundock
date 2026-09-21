@@ -22,7 +22,6 @@ struct SoundockSystemTap {
     float *system_only_scratch;
     uint32_t max_callback_frames;
     bool source_interleaved;
-    SoundockSystemTapState state;
     OSStatus last_error;
     _Atomic(uint64_t) callback_gate;
     SoundockRealtimeObserver *realtime_observer;
@@ -292,7 +291,6 @@ SoundockSystemTap *SoundockSystemTapCreate(
     tap->tap_id = kAudioObjectUnknown;
     tap->aggregate_id = kAudioObjectUnknown;
     tap->max_callback_frames = max_callback_frames;
-    tap->state = kSoundockSystemTapStopped;
     atomic_init(&tap->callback_gate, SOUNDOCK_TAP_CALLBACK_CLOSED);
     return tap;
 }
@@ -335,7 +333,6 @@ void SoundockSystemTapStop(SoundockSystemTap *tap)
         // is stopped by the caller before this non-realtime method.
         (void)SoundockTapRingReset(tap->ring);
     }
-    tap->state = kSoundockSystemTapStopped;
 }
 
 void SoundockSystemTapDestroy(SoundockSystemTap *tap)
@@ -370,7 +367,6 @@ bool SoundockSystemTapStartIncludingProcesses(
     else
     {
         tap->last_error = kAudioHardwareUnsupportedOperationError;
-        tap->state = kSoundockSystemTapUnavailable;
         return false;
     }
 
@@ -381,7 +377,6 @@ bool SoundockSystemTapStartIncludingProcesses(
         if(processes[index] == kAudioObjectUnknown)
         {
             tap->last_error = kAudioHardwareBadObjectError;
-            tap->state = kSoundockSystemTapFailed;
             return false;
         }
         [process_objects addObject:@(processes[index])];
@@ -400,7 +395,6 @@ bool SoundockSystemTapStartIncludingProcesses(
     tap->last_error = AudioHardwareCreateProcessTap(description, &tap->tap_id);
     if(tap->last_error != noErr)
     {
-        tap->state = kSoundockSystemTapFailed;
         return false;
     }
 
@@ -426,9 +420,7 @@ bool SoundockSystemTapStartIncludingProcesses(
         tap->last_error = tap->last_error == noErr
             ? kAudioHardwareUnsupportedOperationError
             : tap->last_error;
-        tap->state = kSoundockSystemTapFailed;
         SoundockSystemTapStop(tap);
-        tap->state = kSoundockSystemTapFailed;
         return false;
     }
     tap->source_interleaved = !is_non_interleaved;
@@ -444,9 +436,7 @@ bool SoundockSystemTapStartIncludingProcesses(
         tap->tap_id, &uid_address, 0u, NULL, &uid_size, &tap_uid_ref);
     if(tap->last_error != noErr || tap_uid_ref == NULL)
     {
-        tap->state = kSoundockSystemTapFailed;
         SoundockSystemTapStop(tap);
-        tap->state = kSoundockSystemTapFailed;
         return false;
     }
     NSString *tap_uid = CFBridgingRelease(tap_uid_ref);
@@ -476,18 +466,14 @@ bool SoundockSystemTapStartIncludingProcesses(
         (__bridge CFDictionaryRef)aggregate_description, &tap->aggregate_id);
     if(tap->last_error != noErr)
     {
-        tap->state = kSoundockSystemTapFailed;
         SoundockSystemTapStop(tap);
-        tap->state = kSoundockSystemTapFailed;
         return false;
     }
 
     if (!SoundockSystemTapWaitForAggregateAlive(tap->aggregate_id))
     {
         tap->last_error = kAudioHardwareNotReadyError;
-        tap->state = kSoundockSystemTapFailed;
         SoundockSystemTapStop(tap);
-        tap->state = kSoundockSystemTapFailed;
         return false;
     }
 
@@ -500,9 +486,7 @@ bool SoundockSystemTapStartIncludingProcesses(
     if(!SoundockTapRingReset(tap->ring))
     {
         tap->last_error = kAudioHardwareUnspecifiedError;
-        tap->state = kSoundockSystemTapFailed;
         SoundockSystemTapStop(tap);
-        tap->state = kSoundockSystemTapFailed;
         return false;
     }
     tap->last_error = AudioDeviceCreateIOProcID(
@@ -514,12 +498,9 @@ bool SoundockSystemTapStartIncludingProcesses(
     }
     if(tap->last_error != noErr)
     {
-        tap->state = kSoundockSystemTapFailed;
         SoundockSystemTapStop(tap);
-        tap->state = kSoundockSystemTapFailed;
         return false;
     }
-    tap->state = kSoundockSystemTapRunning;
     return true;
 }
 
@@ -534,16 +515,12 @@ void SoundockSystemTapSetSystemOnlyWriter(
     {
         return;
     }
-    if(tap->state == kSoundockSystemTapRunning) return;
+    if(tap->io_proc_id != NULL) return;
     tap->system_only_writer = writer;
     tap->system_only_writer_context = writer_context;
     tap->system_only_mixer_control = mixer_control;
 }
 
-SoundockSystemTapState SoundockSystemTapGetState(const SoundockSystemTap *tap)
-{
-    return tap == NULL ? kSoundockSystemTapFailed : tap->state;
-}
 OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap)
 {
     return tap == NULL ? kAudioHardwareUnspecifiedError : tap->last_error;
@@ -573,7 +550,6 @@ struct SoundockCaptureRoutes
     AudioObjectID processes[SOUNDOCK_MAX_CLIENTS];
     SoundockCommonCaptureRoute common;
     bool has_unresolved_process;
-    bool microphone;
     uint32_t retry_ticks;
     uint32_t failure_flags;
     OSStatus last_error;
@@ -641,7 +617,6 @@ bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone)
     if (!r)
         return false;
     SoundockCaptureRoutesStop(r);
-    r->microphone = microphone;
     if (!SoundockAppRingClientCopyConsumers(r->client, &r->snapshot))
     {
         r->failure_flags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING;

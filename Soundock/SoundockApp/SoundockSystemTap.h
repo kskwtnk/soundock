@@ -16,13 +16,6 @@ extern "C" {
 
 typedef struct SoundockSystemTap SoundockSystemTap;
 
-typedef enum SoundockSystemTapState {
-    kSoundockSystemTapStopped = 0,
-    kSoundockSystemTapRunning,
-    kSoundockSystemTapUnavailable,
-    kSoundockSystemTapFailed
-} SoundockSystemTapState;
-
 typedef uint32_t (*SoundockSystemTapFrameWriter)(
     void *context,
     const float *source,
@@ -56,7 +49,6 @@ void SoundockSystemTapSetSystemOnlyWriter(
     SoundockMixerControl *mixer_control
 );
 void SoundockSystemTapStop(SoundockSystemTap *tap);
-SoundockSystemTapState SoundockSystemTapGetState(const SoundockSystemTap *tap);
 OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap);
 
 typedef struct SoundockCaptureDiagnosticsSnapshot {

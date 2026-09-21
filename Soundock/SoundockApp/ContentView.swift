@@ -13,12 +13,9 @@ struct ContentView: View {
 
             Picker("マイク", selection: $model.selectedInputUID) {
                 Text("なし").tag("")
-                if model.inputDevices.isEmpty {
-                    Text("使用可能なマイクがありません")
-                        .tag("")
-                } else {
+                if !model.inputDevices.isEmpty {
                     ForEach(model.inputDevices) { device in
-                        Text(device.inputLabel).tag(device.uid)
+                        Text(device.name).tag(device.uid)
                     }
                 }
             }
@@ -78,7 +75,7 @@ struct ContentView: View {
         }
 
         switch model.inputRouterState {
-        case .waitingForPermission, .permissionDenied:
+        case .permissionDenied:
             if microphonePermissionMessage == nil {
                 messages.append("マイクのアクセス許可をシステム設定で許可してください。")
             }
@@ -88,11 +85,9 @@ struct ContentView: View {
             }
         case .running:
             break
-        case .unsupportedFormat, .failed:
+        case .failed:
             messages.append("選択したマイクを利用できません。別のマイクを選択してください。")
-        case .disconnected:
-            messages.append("Soundockのドライバへ接続できません。アプリを再起動してください。")
-        case .stopped, .connecting, .starting:
+        case .stopped, .connecting:
             break
         }
         return messages
