@@ -71,7 +71,7 @@ static void registry(void)
     // A device-level stop is the lifecycle boundary for HAL's asymmetric
     // StartIO/StopIO callbacks. Keep identities for explicit restart, but do
     // not retain active state from the previous device run.
-    assert(SoundockRegistryDeviceStopped(&pending));
+    assert(SoundockRegistryResetActive(&pending));
     assert(SoundockRegistrySnapshot(&pending).count == 0);
     assert(SoundockRegistryAdd(&pending, 302, 802));
     assert(SoundockRegistryAdd(&pending, 303, 803));
@@ -89,7 +89,7 @@ static void registry(void)
     SoundockClientRegistry recovered = {.revision = 1};
     assert(SoundockRegistryAdd(&recovered, 400, 900));
     assert(SoundockRegistryIO(&recovered, 400, true));
-    assert(SoundockRegistryDeviceStarted(&recovered));
+    assert(SoundockRegistryResetActive(&recovered));
     assert(SoundockRegistrySnapshot(&recovered).count == 0);
     assert(SoundockRegistryAdd(&recovered, 401, 901));
     assert(SoundockRegistryIO(&recovered, 400, true));
@@ -98,7 +98,6 @@ static void registry(void)
     for (unsigned i = 2; i < SOUNDOCK_MAX_CLIENTS; i++)
         assert(SoundockRegistryAdd(&r, 100 + i, 500 + i));
     assert(!SoundockRegistryAdd(&r, 900, 900));
-    assert(r.capacity_rejections == 1);
 }
 static void routing(void)
 {

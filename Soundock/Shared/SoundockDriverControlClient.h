@@ -42,7 +42,7 @@ bool SoundockDriverControlClientStart(SoundockDriverControlClient *client);
 void SoundockDriverControlClientDeviceStarted(SoundockDriverControlClient *);
 
 // Non-RT registry updates synchronously close old delivery before returning.
-void SoundockDriverControlClientAdd(SoundockDriverControlClient *, uint32_t, int32_t, const char *);
+void SoundockDriverControlClientAdd(SoundockDriverControlClient *, uint32_t, int32_t);
 void SoundockDriverControlClientRemove(SoundockDriverControlClient *, uint32_t);
 void SoundockDriverControlClientIO(SoundockDriverControlClient *, uint32_t, bool);
 // Realtime-safe observation used when HAL omits StartIO for an IOProc. The
