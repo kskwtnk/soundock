@@ -17,7 +17,7 @@ private final class DebugDiagnosticsRecorder {
             _ = FileManager.default.createFile(atPath: path, contents: nil)
         }
         handle = try? FileHandle(forWritingTo: url)
-        try? handle?.seekToEnd()
+        _ = try? handle?.seekToEnd()
     }
 
     deinit {
@@ -86,7 +86,6 @@ final class RouterViewModel: ObservableObject {
         ringClient = SoundockAppRingClientCreate()
         captureRoutes = SoundockCaptureRoutesCreate(ringClient)
         selectedInputUID = defaults.string(forKey: Keys.inputUID) ?? ""
-        updateMixerSources(systemEnabled: false, microphoneEnabled: false)
         if let ringClient {
             _ = SoundockAppRingClientStart(ringClient)
         }
@@ -330,7 +329,7 @@ final class RouterViewModel: ObservableObject {
             "app_to_driver_rings": Self.ringMetrics(capture.app_to_driver_rings),
             "app_to_driver_client_rings": clientRings
         ]
-        if let microphone = inputRouter.diagnosticsSnapshot() {
+        if !selectedInputUID.isEmpty, let microphone = inputRouter.diagnosticsSnapshot() {
             record["physical_microphone"] = Self.metrics(microphone)
         }
         diagnosticsRecorder.append(record)
@@ -432,13 +431,12 @@ final class RouterViewModel: ObservableObject {
                 }
                 // AUHAL emits normalized microphone PCM. C adds the common
                 // active-consumer mix and fans identical PCM out to all clients.
-                updateMixerSources(systemEnabled: false, microphoneEnabled: true)
                 try inputRouter.start(deviceUID: selectedInputUID,
                     writer: SoundockCaptureRoutesWriteMicrophone,
                     writerContext: UnsafeMutableRawPointer(captureRoutes), deviceService: service)
                 installInputPropertyListener(deviceID: deviceID)
             } else {
-                try inputRouter.startSystemOnly()
+                inputRouter.stop()
             }
             activeInputUID = selectedInputUID
             activeGeneration = generation
@@ -451,10 +449,6 @@ final class RouterViewModel: ObservableObject {
             inputRouterState = .failed(error.localizedDescription)
             errorMessage = error.localizedDescription
         }
-    }
-
-    private func updateMixerSources(systemEnabled: Bool, microphoneEnabled: Bool) {
-        inputRouter.setSources(systemEnabled: systemEnabled, microphoneEnabled: microphoneEnabled)
     }
 
     private static func microphonePermission() -> MicrophonePermissionState {

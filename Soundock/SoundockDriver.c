@@ -515,14 +515,8 @@ static OSStatus	SoundockDriver_AddDeviceClient(AudioServerPlugInDriverRef inDriv
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_AddDeviceClient: bad device ID");
 
 	if(inClientInfo) {
-        // Copy the optional bundle identity while HAL owns mBundleID; no retained
-        // CF object reaches RT. Truncation affects diagnostics only, never routing.
-        char bundle[256] = {0};
-        if(inClientInfo->mBundleID) (void)CFStringGetCString(inClientInfo->mBundleID,
-            bundle, sizeof(bundle), kCFStringEncodingUTF8);
-        bundle[sizeof(bundle)-1] = 0;
         SoundockDriverControlClientAdd(&gDevice_ControlClient,
-            inClientInfo->mClientID, inClientInfo->mProcessID, bundle);
+            inClientInfo->mClientID, inClientInfo->mProcessID);
     }
 
 Done:

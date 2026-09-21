@@ -47,14 +47,11 @@ static void SoundockAppRingClientConfigure(SoundockAppRingClient *c, xpc_object_
     SoundockAppRingClientRevoke(c);
     atomic_store(&c->state, kSoundockAppRingClientFailed);
     xpc_object_t memory = xpc_dictionary_get_value(m, SOUNDOCK_CONTROL_KEY_ROUTES);
-    if (xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_VERSION) !=
-            SOUNDOCK_CONTROL_PROTOCOL_VERSION ||
-        !memory || xpc_get_type(memory) != XPC_TYPE_SHMEM)
+    if (!memory || xpc_get_type(memory) != XPC_TYPE_SHMEM)
         return;
     void *address = NULL;
     size_t size = xpc_shmem_map(memory, &address);
-    uint64_t gen = xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_GENERATION);
-    if (!SoundockRouteBankValidate(address, size, gen) ||
+    if (!SoundockRouteBankValidate(address, size, announced) ||
         size != xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_MAPPED_SIZE) ||
         ((SoundockRouteBank *)address)->snapshot.revision !=
             xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_REVISION))
@@ -63,7 +60,7 @@ static void SoundockAppRingClientConfigure(SoundockAppRingClient *c, xpc_object_
             munmap(address, size);
         return;
     }
-    c->last_generation = gen;
+    c->last_generation = announced;
     c->routes.bank = address;
     c->routes.size = size;
     atomic_store_explicit(&c->routes.gate, 0, memory_order_release);

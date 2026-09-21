@@ -7,7 +7,6 @@ struct AudioDevice: Identifiable, Hashable {
     let name: String
     let inputChannels: Int
 
-    var inputLabel: String { name }
 }
 
 enum AudioDeviceError: LocalizedError {

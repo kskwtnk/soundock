@@ -94,7 +94,7 @@ int main(void)
     xpc_connection_activate(listener);
     test_endpoint = xpc_endpoint_create(listener);
     assert(SoundockDriverControlClientStart(&client));
-    SoundockDriverControlClientAdd(&client,100,test_pid,"test.consumer");
+    SoundockDriverControlClientAdd(&client,100,test_pid);
     SoundockDriverControlClientIO(&client,100,true);
     wait_for(ready);
     assert(atomic_load(&lookups) >= 2);

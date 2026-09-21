@@ -184,9 +184,7 @@ static void SoundockDriverControlClientConfigure(SoundockDriverControlClient *cl
         return;
     SoundockDriverControlClientRevoke(client);
     xpc_object_t memory = xpc_dictionary_get_value(event, SOUNDOCK_CONTROL_KEY_ROUTES);
-    if (xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) !=
-            SOUNDOCK_CONTROL_PROTOCOL_VERSION ||
-        !memory || xpc_get_type(memory) != XPC_TYPE_SHMEM)
+    if (!memory || xpc_get_type(memory) != XPC_TYPE_SHMEM)
         return;
     void *address = NULL;
     size_t size = xpc_shmem_map(memory, &address);
@@ -363,7 +361,7 @@ void SoundockDriverControlClientDeviceStarted(SoundockDriverControlClient *clien
         // The HAL lifecycle, not the current roster, determines the run
         // boundary. Clear any active entries left by an older asymmetric stop
         // sequence before the first StartIO of this device run.
-        const bool reset = SoundockRegistryDeviceStarted(&client->registry);
+        const bool reset = SoundockRegistryResetActive(&client->registry);
         client->device_io_running = true;
         SoundockConsumerSnapshot active = SoundockRegistrySnapshot(&client->registry);
         os_log_info(OS_LOG_DEFAULT,
@@ -377,8 +375,7 @@ void SoundockDriverControlClientDeviceStarted(SoundockDriverControlClient *clien
     });
 }
 
-void SoundockDriverControlClientAdd(SoundockDriverControlClient *client, uint32_t id, int32_t pid,
-                                    const char *bundle)
+void SoundockDriverControlClientAdd(SoundockDriverControlClient *client, uint32_t id, int32_t pid)
 {
     if (!client->control_queue)
         return;
@@ -390,9 +387,6 @@ void SoundockDriverControlClientAdd(SoundockDriverControlClient *client, uint32_
             int slot = SoundockRegistryFind(&client->registry, id);
             client->registry.process_start_usec[slot] =
                 SoundockDriverProcessStartUsec(pid);
-            if (bundle)
-                strlcpy(client->registry.bundle_ids[slot], bundle,
-                        sizeof(client->registry.bundle_ids[slot]));
             const SoundockConsumerSnapshot active = SoundockRegistrySnapshot(&client->registry);
             os_log_info(OS_LOG_DEFAULT,
                         "Soundock registered client %u process %d active %u pruned %u revision %llu",
@@ -497,7 +491,7 @@ void SoundockDriverControlClientDeviceStopped(SoundockDriverControlClient *clien
         // boundary. This handles HAL's one-StartIO/many-StopIO sequence while
         // retaining identities for a later explicit StartIO or observation.
         const bool stopped_client = SoundockRegistryIO(&client->registry, id, false);
-        const bool stopped_device = SoundockRegistryDeviceStopped(&client->registry);
+        const bool stopped_device = SoundockRegistryResetActive(&client->registry);
         SoundockDriverControlClientClearObserved(client);
         SoundockConsumerSnapshot active = SoundockRegistrySnapshot(&client->registry);
         client->device_io_running = false;
