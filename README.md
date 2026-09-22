@@ -52,10 +52,10 @@ sudo /bin/sh ./uninstall-soundock-0.3.0.sh --apply
 ```
 
 配布版app、driver、helper、LaunchDaemonを削除した後、Macを再起動します。
-Debug開発版の導入・削除は[開発ガイド](Soundock/README.md)を参照してください。
+Debug開発版の導入・削除は[開発ガイド](Soundock/docs/DEVELOPMENT.md)を参照してください。
 
 ## 開発者向け
 
-[開発ガイド](Soundock/README.md)にビルド手順と関連文書へのリンクがあります。
+[開発ガイド](Soundock/docs/DEVELOPMENT.md)にビルド手順と関連文書へのリンクがあります。
 
 Appleサンプル由来コードのライセンスは[Soundock/LICENSE.txt](Soundock/LICENSE.txt)にあります。

@@ -12,7 +12,7 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物�
 ## 作業時の参照と伝え方
 
 - 現在の機能と確認結果は[STATUS](Soundock/docs/STATUS.md)、使い方は[README](README.md)を参照する
-- 実装を変えるときは[構成](Soundock/docs/ARCHITECTURE.md)、ビルド・導入は[開発ガイド](Soundock/README.md)を参照する
+- 実装を変えるときは[構成](Soundock/docs/ARCHITECTURE.md)、ビルド・導入は[開発ガイド](Soundock/docs/DEVELOPMENT.md)を参照する
 - 結論、理由、必要な行動の順に短く伝える
   - 確認を依頼する場合は手順・前提・合否基準を用意する
 - 実装や確認結果が変わったときだけ関連文書を更新する

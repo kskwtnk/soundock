@@ -1,6 +1,6 @@
 # Soundock 開発ガイド
 
-利用者向けの導入・使い方は[リポジトリREADME](../README.md)、現在の機能と確認結果は[STATUS](docs/STATUS.md)を参照してください。
+利用者向けの導入・使い方は[リポジトリREADME](../../README.md)、現在の機能と確認結果は[STATUS](STATUS.md)を参照してください。
 
 ## ソース構成
 
@@ -71,7 +71,7 @@ sudo ./Soundock/Scripts/uninstall-soundock.sh --apply
 
 ## 変更時の確認
 
-共通mixの実機確認と音質診断は[検証手順](docs/COMMON_MIX_VALIDATION.md)を使います。
+共通mixの実機確認と音質診断は[検証手順](COMMON_MIX_VALIDATION.md)を使います。
 Soundock入力を使用しない別アプリの再生音は取り込みません。
 
 管理者権限なしでhelperの接続・共有メモリを確認する場合は`./Soundock/Scripts/test-control-service.sh`を使います。
@@ -79,8 +79,8 @@ Soundock入力を使用しない別アプリの再生音は取り込みません
 
 ## 関連文書
 
-- [STATUS](docs/STATUS.md) — 現在の機能、確認結果、配布状態
-- [ARCHITECTURE](docs/ARCHITECTURE.md) — 音声経路、識別子、変更時の注意
-- [COMMON_MIX_VALIDATION](docs/COMMON_MIX_VALIDATION.md) — 音声到達の確認と音質診断
-- [RELEASING](docs/RELEASING.md) — 配布する場合の署名・pkg・公証手順
-- [CHANGELOG](CHANGELOG.md) — リリースごとの変更
+- [STATUS](STATUS.md) — 現在の機能、確認結果、配布状態
+- [ARCHITECTURE](ARCHITECTURE.md) — 音声経路、識別子、変更時の注意
+- [COMMON_MIX_VALIDATION](COMMON_MIX_VALIDATION.md) — 音声到達の確認と音質診断
+- [RELEASING](RELEASING.md) — 配布する場合の署名・pkg・公証手順
+- [CHANGELOG](../CHANGELOG.md) — リリースごとの変更

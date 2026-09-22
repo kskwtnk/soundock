@@ -110,5 +110,5 @@ sudo /bin/sh ./uninstall-soundock-0.3.0.sh --apply
 ```
 
 Debug版は残ります。
-開発版の削除は[開発ガイド](../README.md)を参照してください。
+開発版の削除は[開発ガイド](DEVELOPMENT.md)を参照してください。
 旧版へ戻す場合も公証済みpkg一式を導入して再起動します。

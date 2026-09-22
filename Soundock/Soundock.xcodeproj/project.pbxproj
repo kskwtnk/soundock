@@ -56,7 +56,6 @@
 		A1000000000000000000007A /* SoundockRealtimeDiagnostics.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SoundockRealtimeDiagnostics.c; sourceTree = "<group>"; };
 		A1000000000000000000007B /* SoundockRealtimeDiagnostics.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SoundockRealtimeDiagnostics.h; sourceTree = "<group>"; };
 		A1000000000000000000007D /* SoundockControlObservation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundockControlObservation.swift; sourceTree = "<group>"; };
-		28A5BED065690C77037B414B /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		2D616EF115B8C82500D598BD /* SoundockDriver-Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = "SoundockDriver-Info.plist"; sourceTree = "<group>"; };
 		2D616EF215B8C82500D598BD /* SoundockDriver.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = SoundockDriver.c; sourceTree = "<group>"; };
 		2D7477A91578168D00412279 /* SoundockDriver.driver */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SoundockDriver.driver; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -93,7 +92,6 @@
 			children = (
 				A10000000000000000000030 /* SoundockApp */,
 				A10000000000000000000031 /* Shared */,
-				28A5BED065690C77037B414B /* README.md */,
 				2D46CA7817D6AD8A00049D4A /* Localizable.strings */,
 				2D616EF115B8C82500D598BD /* SoundockDriver-Info.plist */,
 				2D616EF215B8C82500D598BD /* SoundockDriver.c */,

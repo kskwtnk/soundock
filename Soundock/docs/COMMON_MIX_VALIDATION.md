@@ -11,7 +11,7 @@
 - Soundock Devを起動し、マイクを「なし」にする。System Audio Recordingを許可する
 - Soundock Dev Virtual Deviceを使用する他のアプリを終了する
 
-導入方法は[開発ガイド](../README.md)を参照してください。リポジトリ直下で実行します。
+導入方法は[開発ガイド](DEVELOPMENT.md)を参照してください。リポジトリ直下で実行します。
 
 ```sh
 /bin/sh ./Soundock/Scripts/run-common-mix-fixture.sh
