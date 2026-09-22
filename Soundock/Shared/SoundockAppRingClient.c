@@ -12,7 +12,6 @@ struct SoundockAppRingClient
     uint64_t last_generation;
     SoundockRouteView routes;
     _Atomic(uint32_t) state;
-    _Atomic(uint64_t) driver_ready_generation;
 };
 static void SoundockAppRingClientSendHello(xpc_connection_t c)
 {
@@ -30,7 +29,6 @@ static void SoundockAppRingClientRevoke(SoundockAppRingClient *c)
         munmap(c->routes.bank, c->routes.size);
     c->routes.bank = NULL;
     c->routes.size = 0;
-    atomic_store(&c->driver_ready_generation, UINT64_MAX);
 }
 static void SoundockAppRingClientConfigure(SoundockAppRingClient *c, xpc_object_t m)
 {
@@ -64,8 +62,6 @@ static void SoundockAppRingClientConfigure(SoundockAppRingClient *c, xpc_object_
     c->routes.bank = address;
     c->routes.size = size;
     atomic_store_explicit(&c->routes.gate, 0, memory_order_release);
-    atomic_store(&c->driver_ready_generation,
-                 xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION));
     atomic_store(&c->state, kSoundockAppRingClientConnected);
 }
 static void SoundockAppRingClientHandleEvent(SoundockAppRingClient *c, xpc_object_t m)
@@ -88,12 +84,6 @@ static void SoundockAppRingClientHandleEvent(SoundockAppRingClient *c, xpc_objec
         SoundockAppRingClientRevoke(c);
         atomic_store(&c->state, kSoundockAppRingClientConnecting);
     }
-    else if (!strcmp(cmd, SOUNDOCK_CONTROL_COMMAND_DRIVER_STATUS))
-    {
-        uint64_t gen = xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION);
-        if (!gen || (c->routes.bank && c->routes.bank->snapshot.generation == gen))
-            atomic_store(&c->driver_ready_generation, gen);
-    }
 }
 SoundockAppRingClient *SoundockAppRingClientCreate(void)
 {
@@ -102,7 +92,6 @@ SoundockAppRingClient *SoundockAppRingClientCreate(void)
         return NULL;
     SoundockRouteViewInit(&c->routes);
     atomic_init(&c->state, kSoundockAppRingClientStopped);
-    atomic_init(&c->driver_ready_generation, UINT64_MAX);
     c->cancelled = dispatch_group_create();
     c->control_queue =
         dispatch_queue_create("com.kskwtnk.soundock.app-control-client", DISPATCH_QUEUE_SERIAL);
@@ -212,10 +201,6 @@ uint32_t SoundockAppRingClientWriteAll(SoundockAppRingClient *c, uint64_t gen,
 SoundockAppRingClientState SoundockAppRingClientGetState(const SoundockAppRingClient *c)
 {
     return c ? (SoundockAppRingClientState)atomic_load(&c->state) : kSoundockAppRingClientFailed;
-}
-uint64_t SoundockAppRingClientGetDriverReadyGeneration(const SoundockAppRingClient *c)
-{
-    return c ? atomic_load(&c->driver_ready_generation) : UINT64_MAX;
 }
 SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *c)
 {

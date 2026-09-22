@@ -204,12 +204,6 @@ static void SoundockDriverControlClientConfigure(SoundockDriverControlClient *cl
     client->routes.size = size;
     atomic_store_explicit(&client->routes.gate, 0, memory_order_release);
     client->retry_delay_seconds = 1;
-    xpc_object_t ready = xpc_dictionary_create(NULL, NULL, 0);
-    xpc_dictionary_set_string(ready, SOUNDOCK_CONTROL_KEY_COMMAND,
-                              SOUNDOCK_CONTROL_COMMAND_DRIVER_READY);
-    xpc_dictionary_set_uint64(ready, SOUNDOCK_CONTROL_KEY_GENERATION, gen);
-    xpc_connection_send_message(client->connection, ready);
-    xpc_release(ready);
 }
 
 static void SoundockDriverControlClientHandleEvent(SoundockDriverControlClient *client,

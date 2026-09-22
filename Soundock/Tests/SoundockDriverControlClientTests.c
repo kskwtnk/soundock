@@ -50,6 +50,22 @@ static void wait_for(dispatch_semaphore_t signal)
     }
 }
 
+static void wait_for_mapping(void)
+{
+    for(unsigned attempt = 0; attempt < 8000; ++attempt)
+    {
+        __block bool mapped = false;
+        dispatch_sync(client.control_queue, ^{
+            mapped = client.routes.bank != NULL;
+        });
+        if(mapped)
+            return;
+        usleep(1000);
+    }
+    fprintf(stderr, "Driver mapping was not published.\n");
+    exit(1);
+}
+
 int main(void)
 {
     dispatch_queue_t queue = dispatch_queue_create("soundock.test.helper", DISPATCH_QUEUE_SERIAL);
@@ -82,11 +98,9 @@ int main(void)
             if(command && strcmp(command, SOUNDOCK_CONTROL_COMMAND_HELLO) == 0)
             {
                 xpc_connection_send_message(peer, configuration);
-            }
-            else if(command && strcmp(command, SOUNDOCK_CONTROL_COMMAND_DRIVER_READY) == 0)
-            {
-                assert(xpc_dictionary_get_uint64(message, SOUNDOCK_CONTROL_KEY_GENERATION) == 7);
-                dispatch_semaphore_signal(ready);
+                xpc_connection_send_barrier(peer, ^{
+                    dispatch_semaphore_signal(ready);
+                });
             }
         });
         xpc_connection_activate(peer);
@@ -97,6 +111,7 @@ int main(void)
     SoundockDriverControlClientAdd(&client,100,test_pid);
     SoundockDriverControlClientIO(&client,100,true);
     wait_for(ready);
+    wait_for_mapping();
     assert(atomic_load(&lookups) >= 2);
     assert(atomic_load(&lookup_flags) == XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
 
@@ -115,10 +130,11 @@ int main(void)
     assert(SoundockRouteRead(&client.routes,100,destination,2) == 0);
     assert(destination[0] == 0 && destination[3] == 0);
     wait_for(ready);
+    wait_for_mapping();
     assert(SoundockRingWrite(SoundockRouteRing(mixed,0), SoundockRouteStride(), 7, source, 2).frames == 2);
     assert(SoundockRouteRead(&client.routes,100,destination,2) == 2);
 
-    // Invalid configuration must close the endpoint, never acknowledge ready.
+    // Invalid configuration must close the endpoint.
     dispatch_sync(client.control_queue, ^{
         xpc_object_t invalid = xpc_dictionary_create(NULL, NULL, 0);
         xpc_dictionary_set_uint64(invalid,SOUNDOCK_CONTROL_KEY_REVISION,3);
@@ -141,6 +157,6 @@ int main(void)
     wait_for(settled);
     assert(atomic_load(&lookups) == stopped_lookups);
     assert(SoundockRouteRead(&client.routes,100,destination,2) == 0);
-    puts("Driver control retry, mapping, acknowledgement, revoke and stop tests passed");
+    puts("Driver control retry, mapping, revoke and stop tests passed");
     return 0;
 }

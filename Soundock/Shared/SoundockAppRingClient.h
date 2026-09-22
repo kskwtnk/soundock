@@ -51,9 +51,6 @@ void SoundockAppRingClientDestroy(SoundockAppRingClient *client);
 SoundockAppRingClientState SoundockAppRingClientGetState(
     const SoundockAppRingClient *client
 );
-// UINT64_MAX: helper does not report driver status (or app disconnected).
-// 0: no driver mapping acknowledged. Otherwise: validated driver generation.
-uint64_t SoundockAppRingClientGetDriverReadyGeneration(const SoundockAppRingClient *client);
 SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *client);
 // Non-RT snapshot of each independent client ring. Returns the number copied.
 uint32_t SoundockAppRingClientCopyClientStats(

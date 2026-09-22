@@ -508,7 +508,6 @@
 					"$(inherited)",
 					"DEBUG=1",
 					"SOUNDOCK_CONTROL_SERVICE_NAME=\\\"com.kskwtnk.soundock.driver-control.dev\\\"",
-					"SOUNDOCK_DRIVER_BUNDLE_ID=\\\"com.kskwtnk.soundock.driver.dev\\\"",
 					"SOUNDOCK_BOX_UID=\\\"com.kskwtnk.soundock.box.dev\\\"",
 					"SOUNDOCK_DEVICE_UID=\\\"com.kskwtnk.soundock.device.dev\\\"",
 					"SOUNDOCK_DEVICE_MODEL_UID=\\\"com.kskwtnk.soundock.device-model.dev\\\"",

@@ -23,7 +23,6 @@ A minimal user-space driver.
 #include <string.h>
 #include <sys/syslog.h>
 
-#include "Shared/SoundockClientDeliveryProbe.h"
 #include "Shared/SoundockDriverControlClient.h"
 
 //==================================================================================================
@@ -84,7 +83,6 @@ A minimal user-space driver.
 //	illustrate the minimal set of things a driver has to do. The sample driver has the following
 //	qualities:
 //	- a plug-in
-//		- custom property with the selector kPlugIn_CustomPropertyID = 'PCst'
 //	- a box
 //	- a device
 //		- supports a fixed 48000 Hz sample rate
@@ -92,11 +90,6 @@ A minimal user-space driver.
 //	- a single input stream
 //		- supports 2 channels of 32 bit float LPCM samples
 //		- serves the mixed global-system-audio and optional microphone input
-//	- controls
-//		- master input volume
-//		- master input mute
-//		- master input data source
-//		- all are for illustration purposes only and do not actually manipulate data
 
 
 //	Declare the internal object ID numbers for all the objects this driver implements. Note that
@@ -114,13 +107,11 @@ enum
 	kObjectID_Volume_Input_Master		= 5,
 	kObjectID_Mute_Input_Master			= 6,
 	kObjectID_DataSource_Input_Master	= 7,
-	// IDs 8-12 are reserved internal IDs from the sample layout. They are not
-	// published through the device's owned-object or stream lists.
 	kObjectID_Stream_Output				= 8,
 	kObjectID_Volume_Output_Master		= 9,
-	kObjectID_Mute_Output_Master		= 10,
+	kObjectID_Mute_Output_Master			= 10,
 	kObjectID_DataSource_Output_Master	= 11,
-	kObjectID_DataDestination_PlayThru_Master	= 12
+	kObjectID_DataDestination_PlayThru_Master = 12
 };
 
 //	Declare the stuff that tracks the state of the plug-in, the device and its sub-objects.
@@ -128,9 +119,6 @@ enum
 //	multiple devices were supported, this state would need to be encapsulated in one or more structs
 //	so that each object's state can be tracked individually.
 //	Note also that we share a single mutex across all objects to be thread safe for the same reason.
-#ifndef SOUNDOCK_DRIVER_BUNDLE_ID
-#define SOUNDOCK_DRIVER_BUNDLE_ID "com.kskwtnk.soundock.driver"
-#endif
 #ifndef SOUNDOCK_BOX_UID
 #define SOUNDOCK_BOX_UID "com.kskwtnk.soundock.box"
 #endif
@@ -144,11 +132,9 @@ enum
 #define SOUNDOCK_DEVICE_NAME_KEY "DeviceName"
 #endif
 
-#define										kPlugIn_BundleID				SOUNDOCK_DRIVER_BUNDLE_ID
 static pthread_mutex_t						gPlugIn_StateMutex				= PTHREAD_MUTEX_INITIALIZER;
 static UInt32								gPlugIn_RefCount				= 0;
 static AudioServerPlugInHostRef				gPlugIn_Host					= NULL;
-static const AudioObjectPropertySelector	kPlugIn_CustomPropertyID		= 'PCst';
 
 #define										kBox_UID						SOUNDOCK_BOX_UID
 static CFStringRef							gBox_Name						= NULL;
@@ -166,27 +152,18 @@ static Float64								gDevice_AnchorSampleTime		= 0.0;
 static UInt64								gDevice_AnchorHostTime			= 0;
 static SoundockDriverControlClient			gDevice_ControlClient			= { 0 };
 static SoundockRouteCycleCache				gDevice_InputCycleCache			= { 0 };
-#if DEBUG
-static _Atomic(UInt32)						gDevice_ClientDeliveryProbeMode =
-											kSoundockClientDeliveryProbeOff;
-#endif
-
 static bool									gStream_Input_IsActive			= true;
-static bool									gStream_Output_IsActive			= true;
-
 static const Float32						kVolume_MinDB					= -96.0;
 static const Float32						kVolume_MaxDB					= 6.0;
 static Float32								gVolume_Input_Master_Value		= 0.0;
 static Float32								gVolume_Output_Master_Value		= 0.0;
-
 static bool									gMute_Input_Master_Value		= false;
 static bool									gMute_Output_Master_Value		= false;
-
 static const UInt32							kDataSource_NumberItems			= 4;
 #define										kDataSource_ItemNamePattern		"Data Source Item %d"
 static UInt32								gDataSource_Input_Master_Value	= 0;
 static UInt32								gDataSource_Output_Master_Value	= 0;
-static UInt32								gDataDestination_PlayThru_Master_Value	= 0;
+static UInt32								gDataDestination_PlayThru_Master_Value = 0;
 
 //==================================================================================================
 #pragma mark -
@@ -638,12 +615,17 @@ static Boolean	SoundockDriver_HasProperty(AudioServerPlugInDriverRef inDriver, A
 		case kObjectID_Stream_Input:
 			theAnswer = SoundockDriver_HasStreamProperty(inDriver, inObjectID, inClientProcessID, inAddress);
 			break;
-		
+
 		case kObjectID_Volume_Input_Master:
 		case kObjectID_Mute_Input_Master:
 		case kObjectID_DataSource_Input_Master:
+		case kObjectID_Volume_Output_Master:
+		case kObjectID_Mute_Output_Master:
+		case kObjectID_DataSource_Output_Master:
+		case kObjectID_DataDestination_PlayThru_Master:
 			theAnswer = SoundockDriver_HasControlProperty(inDriver, inObjectID, inClientProcessID, inAddress);
 			break;
+		
 	};
 
 Done:
@@ -683,13 +665,17 @@ static OSStatus	SoundockDriver_IsPropertySettable(AudioServerPlugInDriverRef inD
 		case kObjectID_Stream_Input:
 			theAnswer = SoundockDriver_IsStreamPropertySettable(inDriver, inObjectID, inClientProcessID, inAddress, outIsSettable);
 			break;
-		
+
 		case kObjectID_Volume_Input_Master:
 		case kObjectID_Mute_Input_Master:
 		case kObjectID_DataSource_Input_Master:
+		case kObjectID_Volume_Output_Master:
+		case kObjectID_Mute_Output_Master:
+		case kObjectID_DataSource_Output_Master:
+		case kObjectID_DataDestination_PlayThru_Master:
 			theAnswer = SoundockDriver_IsControlPropertySettable(inDriver, inObjectID, inClientProcessID, inAddress, outIsSettable);
 			break;
-				
+		
 		default:
 			theAnswer = kAudioHardwareBadObjectError;
 			break;
@@ -731,13 +717,17 @@ static OSStatus	SoundockDriver_GetPropertyDataSize(AudioServerPlugInDriverRef in
 		case kObjectID_Stream_Input:
 			theAnswer = SoundockDriver_GetStreamPropertyDataSize(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, outDataSize);
 			break;
-		
+
 		case kObjectID_Volume_Input_Master:
 		case kObjectID_Mute_Input_Master:
 		case kObjectID_DataSource_Input_Master:
+		case kObjectID_Volume_Output_Master:
+		case kObjectID_Mute_Output_Master:
+		case kObjectID_DataSource_Output_Master:
+		case kObjectID_DataDestination_PlayThru_Master:
 			theAnswer = SoundockDriver_GetControlPropertyDataSize(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, outDataSize);
 			break;
-				
+		
 		default:
 			theAnswer = kAudioHardwareBadObjectError;
 			break;
@@ -780,13 +770,17 @@ static OSStatus	SoundockDriver_GetPropertyData(AudioServerPlugInDriverRef inDriv
 		case kObjectID_Stream_Input:
 			theAnswer = SoundockDriver_GetStreamPropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, outDataSize, outData);
 			break;
-		
+
 		case kObjectID_Volume_Input_Master:
 		case kObjectID_Mute_Input_Master:
 		case kObjectID_DataSource_Input_Master:
+		case kObjectID_Volume_Output_Master:
+		case kObjectID_Mute_Output_Master:
+		case kObjectID_DataSource_Output_Master:
+		case kObjectID_DataDestination_PlayThru_Master:
 			theAnswer = SoundockDriver_GetControlPropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, outDataSize, outData);
 			break;
-				
+		
 		default:
 			theAnswer = kAudioHardwareBadObjectError;
 			break;
@@ -827,13 +821,17 @@ static OSStatus	SoundockDriver_SetPropertyData(AudioServerPlugInDriverRef inDriv
 		case kObjectID_Stream_Input:
 			theAnswer = SoundockDriver_SetStreamPropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, inData, &theNumberPropertiesChanged, theChangedAddresses);
 			break;
-		
+
 		case kObjectID_Volume_Input_Master:
 		case kObjectID_Mute_Input_Master:
 		case kObjectID_DataSource_Input_Master:
+		case kObjectID_Volume_Output_Master:
+		case kObjectID_Mute_Output_Master:
+		case kObjectID_DataSource_Output_Master:
+		case kObjectID_DataDestination_PlayThru_Master:
 			theAnswer = SoundockDriver_SetControlPropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, inData, &theNumberPropertiesChanged, theChangedAddresses);
 			break;
-				
+		
 		default:
 			theAnswer = kAudioHardwareBadObjectError;
 			break;
@@ -881,8 +879,6 @@ static Boolean	SoundockDriver_HasPlugInProperty(AudioServerPlugInDriverRef inDri
 		case kAudioPlugInPropertyDeviceList:
 		case kAudioPlugInPropertyTranslateUIDToDevice:
 		case kAudioPlugInPropertyResourceBundle:
-		case kAudioObjectPropertyCustomPropertyInfoList:
-		case kPlugIn_CustomPropertyID:
 			theAnswer = true;
 			break;
 	};
@@ -922,12 +918,7 @@ static OSStatus	SoundockDriver_IsPlugInPropertySettable(AudioServerPlugInDriverR
 		case kAudioPlugInPropertyDeviceList:
 		case kAudioPlugInPropertyTranslateUIDToDevice:
 		case kAudioPlugInPropertyResourceBundle:
-		case kAudioObjectPropertyCustomPropertyInfoList:
 			*outIsSettable = false;
-			break;
-		
-		case kPlugIn_CustomPropertyID:
-			*outIsSettable = true;
 			break;
 		
 		default:
@@ -1013,18 +1004,6 @@ static OSStatus	SoundockDriver_GetPlugInPropertyDataSize(AudioServerPlugInDriver
 			*outDataSize = sizeof(CFStringRef);
 			break;
 			
-		case kAudioObjectPropertyCustomPropertyInfoList:
-			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
-			break;
-			
-		case kPlugIn_CustomPropertyID:
-			FailWithAction(inQualifierDataSize != sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyDataSize: the qualifier is the wrong size for kPlugIn_CustomPropertyID");
-			FailWithAction(inQualifierData == NULL, theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyDataSize: no qualifier for kPlugIn_CustomPropertyID");
-			DebugMsg("SoundockDriver_GetPlugInPropertyDataSize: the qualifier passed to us was:");
-			CFShow(*((CFPropertyListRef*)inQualifierData));
-			*outDataSize = sizeof(CFPropertyListRef);
-			break;
-			
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;
 			break;
@@ -1100,7 +1079,7 @@ static OSStatus	SoundockDriver_GetPlugInPropertyData(AudioServerPlugInDriverRef 
 			if(theNumberItemsToFetch > 1)
 			{
 				((AudioObjectID*)outData)[0] = kObjectID_Box;
-				((AudioObjectID*)outData)[0] = kObjectID_Device;
+				((AudioObjectID*)outData)[1] = kObjectID_Device;
 			}
 			else if(theNumberItemsToFetch > 0)
 			{
@@ -1200,30 +1179,8 @@ static OSStatus	SoundockDriver_GetPlugInPropertyData(AudioServerPlugInDriverRef 
 			//	The resource bundle is a path relative to the path of the plug-in's bundle.
 			//	To specify that the plug-in bundle itself should be used, we just return the
 			//	empty string.
-			FailWithAction(inDataSize < sizeof(AudioObjectID), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: not enough space for the return value of kAudioPlugInPropertyResourceBundle");
+			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: not enough space for the return value of kAudioPlugInPropertyResourceBundle");
 			*((CFStringRef*)outData) = CFSTR("");
-			*outDataSize = sizeof(CFStringRef);
-			break;
-			
-		case kAudioObjectPropertyCustomPropertyInfoList:
-			//	This property returns an array of AudioServerPlugInCustomPropertyInfo's that
-			//	describe the type of data used by any custom properties. For this example,
-			//	the plug-in supports a single property whose data type is a CFString and
-			//	whose qualifier is a CFString.
-			FailWithAction(inDataSize < sizeof(AudioServerPlugInCustomPropertyInfo), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: not enough space for the return value of kAudioObjectPropertyCustomPropertyInfoList");
-			((AudioServerPlugInCustomPropertyInfo*)outData)->mSelector = kPlugIn_CustomPropertyID;
-			((AudioServerPlugInCustomPropertyInfo*)outData)->mPropertyDataType = kAudioServerPlugInCustomPropertyDataTypeCFString;
-			((AudioServerPlugInCustomPropertyInfo*)outData)->mQualifierDataType = kAudioServerPlugInCustomPropertyDataTypeCFPropertyList;
-			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
-			break;
-			
-		case kPlugIn_CustomPropertyID:
-			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: not enough space for the return value of kPlugIn_CustomPropertyID");
-			FailWithAction(inQualifierDataSize != sizeof(CFPropertyListRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: the qualifier is the wrong size for kPlugIn_CustomPropertyID");
-			FailWithAction(inQualifierData == NULL, theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: no qualifier for kPlugIn_CustomPropertyID");
-			DebugMsg("SoundockDriver_GetPlugInPropertyData: the qualifier passed to us was:");
-			CFShow(*((CFPropertyListRef*)inQualifierData));
-			*((CFStringRef*)outData) = CFSTR("SoundockDriver PlugIn Custom Property");
 			*outDataSize = sizeof(CFStringRef);
 			break;
 			
@@ -1258,16 +1215,6 @@ static OSStatus	SoundockDriver_SetPlugInPropertyData(AudioServerPlugInDriverRef 
 	//	property in the SoundockDriver_GetPlugInPropertyData() method.
 	switch(inAddress->mSelector)
 	{
-		case kPlugIn_CustomPropertyID:
-			FailWithAction(inDataSize != sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_SetPlugInPropertyData: not enough space for the return value of kPlugIn_CustomPropertyID");
-			FailWithAction(inQualifierDataSize != sizeof(CFPropertyListRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_SetPlugInPropertyData: the qualifier is the wrong size for kPlugIn_CustomPropertyID");
-			FailWithAction(inQualifierData == NULL, theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_SetPlugInPropertyData: no qualifier for kPlugIn_CustomPropertyID");
-			DebugMsg("SoundockDriver_SetPlugInPropertyData: the qualifier passed to us was:");
-			CFShow(*((CFPropertyListRef*)inQualifierData));
-			DebugMsg("SoundockDriver_SetPlugInPropertyData: the data passed to us was:");
-			CFShow(*((CFStringRef*)inData));
-			break;
-			
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;
 			break;
@@ -1805,17 +1752,12 @@ static Boolean	SoundockDriver_HasDeviceProperty(AudioServerPlugInDriverRef inDri
 		case kAudioDevicePropertyClockDomain:
 		case kAudioDevicePropertyDeviceIsAlive:
 		case kAudioDevicePropertyDeviceIsRunning:
-		case kAudioObjectPropertyControlList:
 		case kAudioDevicePropertyNominalSampleRate:
 		case kAudioDevicePropertyAvailableNominalSampleRates:
 		case kAudioDevicePropertyIsHidden:
 		case kAudioDevicePropertyZeroTimeStampPeriod:
-		case kAudioDevicePropertyIcon:
 		case kAudioDevicePropertyStreams:
-#if DEBUG
-		case kAudioObjectPropertyCustomPropertyInfoList:
-		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
-#endif
+		case kAudioObjectPropertyControlList:
 			theAnswer = true;
 			break;
 			
@@ -1876,26 +1818,15 @@ static OSStatus	SoundockDriver_IsDevicePropertySettable(AudioServerPlugInDriverR
 		case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
 		case kAudioDevicePropertyLatency:
 		case kAudioDevicePropertyStreams:
-		case kAudioObjectPropertyControlList:
 		case kAudioDevicePropertySafetyOffset:
 		case kAudioDevicePropertyAvailableNominalSampleRates:
 		case kAudioDevicePropertyIsHidden:
 		case kAudioDevicePropertyPreferredChannelsForStereo:
 		case kAudioDevicePropertyPreferredChannelLayout:
 		case kAudioDevicePropertyZeroTimeStampPeriod:
-		case kAudioDevicePropertyIcon:
+		case kAudioObjectPropertyControlList:
 			*outIsSettable = false;
 			break;
-
-#if DEBUG
-		case kAudioObjectPropertyCustomPropertyInfoList:
-			*outIsSettable = false;
-			break;
-
-		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
-			*outIsSettable = true;
-			break;
-#endif
 		
 		case kAudioDevicePropertyNominalSampleRate:
 			*outIsSettable = true;
@@ -1962,7 +1893,7 @@ static OSStatus	SoundockDriver_GetDevicePropertyDataSize(AudioServerPlugInDriver
 					break;
 					
 				case kAudioObjectPropertyScopeInput:
-					*outDataSize = 3 * sizeof(AudioObjectID);
+						*outDataSize = 3 * sizeof(AudioObjectID);
 					break;
 					
 					case kAudioObjectPropertyScopeOutput:
@@ -2028,8 +1959,8 @@ static OSStatus	SoundockDriver_GetDevicePropertyDataSize(AudioServerPlugInDriver
 			};
 			break;
 
-			case kAudioObjectPropertyControlList:
-				*outDataSize = 2 * sizeof(AudioObjectID);
+		case kAudioObjectPropertyControlList:
+			*outDataSize = 2 * sizeof(AudioObjectID);
 			break;
 
 		case kAudioDevicePropertySafetyOffset:
@@ -2059,20 +1990,6 @@ static OSStatus	SoundockDriver_GetDevicePropertyDataSize(AudioServerPlugInDriver
 		case kAudioDevicePropertyZeroTimeStampPeriod:
 			*outDataSize = sizeof(UInt32);
 			break;
-
-		case kAudioDevicePropertyIcon:
-			*outDataSize = sizeof(CFURLRef);
-			break;
-
-#if DEBUG
-		case kAudioObjectPropertyCustomPropertyInfoList:
-			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
-			break;
-
-		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
-			*outDataSize = sizeof(CFStringRef);
-			break;
-#endif
 
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;
@@ -2172,8 +2089,8 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 			//	case, only that number of items will be returned
 			theNumberItemsToFetch = inDataSize / sizeof(AudioObjectID);
 			
-			//	The device owns its streams and controls. Note that what is returned here
-			//	depends on the scope requested.
+			// Keep the original control object IDs published: Core Audio can retain
+			// references to them across driver updates.
 			switch(inAddress->mScope)
 			{
 				case kAudioObjectPropertyScopeGlobal:
@@ -2322,8 +2239,7 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 			break;
 
 		case kAudioDevicePropertyLatency:
-			//	This property returns the presentation latency of the device. For this,
-			//	device, the value is 0 due to the fact that it always vends silence.
+			//	The virtual input does not add a fixed presentation delay.
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertyLatency for the device");
 			*((UInt32*)outData) = 0;
 			*outDataSize = sizeof(UInt32);
@@ -2376,28 +2292,21 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 			break;
 
 		case kAudioObjectPropertyControlList:
-			//	Calculate the number of items that have been requested. Note that this
-			//	number is allowed to be smaller than the actual size of the list. In such
-			//	case, only that number of items will be returned
 			theNumberItemsToFetch = inDataSize / sizeof(AudioObjectID);
 			if(theNumberItemsToFetch > 2)
 			{
 				theNumberItemsToFetch = 2;
 			}
-			
 			const AudioObjectID theControls[] = {
 				kObjectID_Volume_Input_Master,
 				kObjectID_Mute_Input_Master
 			};
 			memcpy(outData, theControls, theNumberItemsToFetch * sizeof(AudioObjectID));
-			
-			//	report how much we wrote
 			*outDataSize = theNumberItemsToFetch * sizeof(AudioObjectID);
 			break;
 
 		case kAudioDevicePropertySafetyOffset:
-			//	This property returns the how close to now the HAL can read and write. For
-			//	this, device, the value is 0 due to the fact that it always vends silence.
+			//	The virtual input requires no additional safety offset.
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertySafetyOffset for the device");
 			*((UInt32*)outData) = 0;
 			*outDataSize = sizeof(UInt32);
@@ -2486,49 +2395,6 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 			*outDataSize = sizeof(UInt32);
 			break;
 
-		case kAudioDevicePropertyIcon:
-			{
-				//	This is a CFURL that points to the device's Icon in the plug-in's resource bundle.
-				FailWithAction(inDataSize < sizeof(CFURLRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertyDeviceUID for the device");
-				CFBundleRef theBundle = CFBundleGetBundleWithIdentifier(CFSTR(kPlugIn_BundleID));
-				FailWithAction(theBundle == NULL, theAnswer = kAudioHardwareUnspecifiedError, Done, "SoundockDriver_GetDevicePropertyData: could not get the plug-in bundle for kAudioDevicePropertyIcon");
-				CFURLRef theURL = CFBundleCopyResourceURL(theBundle, CFSTR("DeviceIcon.icns"), NULL, NULL);
-				FailWithAction(theURL == NULL, theAnswer = kAudioHardwareUnspecifiedError, Done, "SoundockDriver_GetDevicePropertyData: could not get the URL for kAudioDevicePropertyIcon");
-				*((CFURLRef*)outData) = theURL;
-				*outDataSize = sizeof(CFURLRef);
-			}
-			break;
-
-#if DEBUG
-		case kAudioObjectPropertyCustomPropertyInfoList:
-			FailWithAction(inDataSize < sizeof(AudioServerPlugInCustomPropertyInfo), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the custom property list");
-			((AudioServerPlugInCustomPropertyInfo*)outData)->mSelector =
-				SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY;
-			((AudioServerPlugInCustomPropertyInfo*)outData)->mPropertyDataType =
-				kAudioServerPlugInCustomPropertyDataTypeCFString;
-			((AudioServerPlugInCustomPropertyInfo*)outData)->mQualifierDataType =
-				kAudioServerPlugInCustomPropertyDataTypeNone;
-			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
-			break;
-
-		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
-			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the delivery probe mode");
-			{
-				const UInt32 mode = atomic_load_explicit(
-					&gDevice_ClientDeliveryProbeMode, memory_order_acquire);
-				CFStringRef value = CFSTR("off");
-				if(mode == kSoundockClientDeliveryProbeReadInput)
-					value = CFSTR("read-input");
-				else if(mode == kSoundockClientDeliveryProbeProcessInputInPlace)
-					value = CFSTR("process-input-in-place");
-				else if(mode == kSoundockClientDeliveryProbeProcessInputOutOfPlace)
-					value = CFSTR("process-input-out-of-place");
-				*((CFStringRef*)outData) = value;
-				*outDataSize = sizeof(CFStringRef);
-			}
-			break;
-#endif
-			
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;
 			break;
@@ -2587,38 +2453,6 @@ static OSStatus	SoundockDriver_SetDevicePropertyData(AudioServerPlugInDriverRef 
 			}
 			break;
 
-#if DEBUG
-		case SOUNDOCK_CLIENT_DELIVERY_PROBE_PROPERTY:
-			FailWithAction(inDataSize != sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_SetDevicePropertyData: wrong delivery probe mode size");
-			FailWithAction(inData == NULL || *((CFStringRef const*)inData) == NULL,
-				theAnswer = kAudioHardwareIllegalOperationError, Done,
-				"SoundockDriver_SetDevicePropertyData: missing delivery probe mode");
-			{
-				const CFStringRef value = *((CFStringRef const*)inData);
-				UInt32 mode = kSoundockClientDeliveryProbeModeCount;
-				if(CFStringCompare(value, CFSTR("off"), 0) == kCFCompareEqualTo)
-					mode = kSoundockClientDeliveryProbeOff;
-				else if(CFStringCompare(value, CFSTR("read-input"), 0) == kCFCompareEqualTo)
-					mode = kSoundockClientDeliveryProbeReadInput;
-				else if(CFStringCompare(value, CFSTR("process-input-in-place"), 0) == kCFCompareEqualTo)
-					mode = kSoundockClientDeliveryProbeProcessInputInPlace;
-				else if(CFStringCompare(value, CFSTR("process-input-out-of-place"), 0) == kCFCompareEqualTo)
-					mode = kSoundockClientDeliveryProbeProcessInputOutOfPlace;
-				FailWithAction(mode >= kSoundockClientDeliveryProbeModeCount,
-					theAnswer = kAudioHardwareIllegalOperationError, Done,
-					"SoundockDriver_SetDevicePropertyData: invalid delivery probe mode");
-				pthread_mutex_lock(&gDevice_IOMutex);
-				const bool running = gDevice_IOIsRunning != 0u;
-				pthread_mutex_unlock(&gDevice_IOMutex);
-				FailWithAction(running, theAnswer = kAudioHardwareIllegalOperationError,
-					Done, "SoundockDriver_SetDevicePropertyData: delivery probe changed while IO runs");
-				atomic_store_explicit(
-					&gDevice_ClientDeliveryProbeMode, mode, memory_order_release);
-				*outNumberPropertiesChanged = 1u;
-				outChangedAddresses[0] = *inAddress;
-			}
-			break;
-#endif
 		
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;
@@ -2643,7 +2477,7 @@ static Boolean	SoundockDriver_HasStreamProperty(AudioServerPlugInDriverRef inDri
 	//	check the arguments
 	FailIf(inDriver != gAudioServerPlugInDriverRef, Done, "SoundockDriver_HasStreamProperty: bad driver reference");
 	FailIf(inAddress == NULL, Done, "SoundockDriver_HasStreamProperty: no address");
-	FailIf((inObjectID != kObjectID_Stream_Input) && (inObjectID != kObjectID_Stream_Output), Done, "SoundockDriver_HasStreamProperty: not a stream object");
+	FailIf(inObjectID != kObjectID_Stream_Input, Done, "SoundockDriver_HasStreamProperty: not the input stream");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -2686,7 +2520,7 @@ static OSStatus	SoundockDriver_IsStreamPropertySettable(AudioServerPlugInDriverR
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_IsStreamPropertySettable: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_IsStreamPropertySettable: no address");
 	FailWithAction(outIsSettable == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_IsStreamPropertySettable: no place to put the return value");
-	FailWithAction((inObjectID != kObjectID_Stream_Input) && (inObjectID != kObjectID_Stream_Output), theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_IsStreamPropertySettable: not a stream object");
+	FailWithAction(inObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_IsStreamPropertySettable: not the input stream");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -2735,7 +2569,7 @@ static OSStatus	SoundockDriver_GetStreamPropertyDataSize(AudioServerPlugInDriver
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyDataSize: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetStreamPropertyDataSize: no address");
 	FailWithAction(outDataSize == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetStreamPropertyDataSize: no place to put the return value");
-	FailWithAction((inObjectID != kObjectID_Stream_Input) && (inObjectID != kObjectID_Stream_Output), theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyDataSize: not a stream object");
+	FailWithAction(inObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyDataSize: not the input stream");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -2814,7 +2648,7 @@ static OSStatus	SoundockDriver_GetStreamPropertyData(AudioServerPlugInDriverRef 
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetStreamPropertyData: no address");
 	FailWithAction(outDataSize == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetStreamPropertyData: no place to put the return value size");
 	FailWithAction(outData == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetStreamPropertyData: no place to put the return value");
-	FailWithAction((inObjectID != kObjectID_Stream_Input) && (inObjectID != kObjectID_Stream_Output), theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyData: not a stream object");
+	FailWithAction(inObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyData: not the input stream");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required.
@@ -2852,7 +2686,7 @@ static OSStatus	SoundockDriver_GetStreamPropertyData(AudioServerPlugInDriverRef 
 		case kAudioObjectPropertyName:
 			//	This is the human readable name of the stream
 			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetStreamPropertyData: not enough space for the return value of kAudioObjectPropertyName for the stream");
-			*((CFStringRef*)outData) = (inObjectID == kObjectID_Stream_Input) ? CFSTR("InputStreamName") : CFSTR("OutputStreamName");
+			*((CFStringRef*)outData) = CFSTR("InputStreamName");
 			*outDataSize = sizeof(CFStringRef);
 			break;
 
@@ -2862,7 +2696,7 @@ static OSStatus	SoundockDriver_GetStreamPropertyData(AudioServerPlugInDriverRef 
 			//	value.
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetStreamPropertyData: not enough space for the return value of kAudioStreamPropertyIsActive for the stream");
 			pthread_mutex_lock(&gPlugIn_StateMutex);
-			*((UInt32*)outData) = (inObjectID == kObjectID_Stream_Input) ? gStream_Input_IsActive : gStream_Output_IsActive;
+			*((UInt32*)outData) = gStream_Input_IsActive;
 			pthread_mutex_unlock(&gPlugIn_StateMutex);
 			*outDataSize = sizeof(UInt32);
 			break;
@@ -2870,7 +2704,7 @@ static OSStatus	SoundockDriver_GetStreamPropertyData(AudioServerPlugInDriverRef 
 		case kAudioStreamPropertyDirection:
 			//	This returns whether the stream is an input stream or an output stream.
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetStreamPropertyData: not enough space for the return value of kAudioStreamPropertyDirection for the stream");
-			*((UInt32*)outData) = (inObjectID == kObjectID_Stream_Input) ? 1 : 0;
+			*((UInt32*)outData) = 1;
 			*outDataSize = sizeof(UInt32);
 			break;
 
@@ -2879,7 +2713,7 @@ static OSStatus	SoundockDriver_GetStreamPropertyData(AudioServerPlugInDriverRef 
 			//	such as a speaker or headphones, or a microphone. Values for this property
 			//	are defined in <CoreAudio/AudioHardwareBase.h>
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetStreamPropertyData: not enough space for the return value of kAudioStreamPropertyTerminalType for the stream");
-			*((UInt32*)outData) = (inObjectID == kObjectID_Stream_Input) ? kAudioStreamTerminalTypeMicrophone : kAudioStreamTerminalTypeSpeaker;
+			*((UInt32*)outData) = kAudioStreamTerminalTypeMicrophone;
 			*outDataSize = sizeof(UInt32);
 			break;
 
@@ -2979,7 +2813,7 @@ static OSStatus	SoundockDriver_SetStreamPropertyData(AudioServerPlugInDriverRef 
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetStreamPropertyData: no address");
 	FailWithAction(outNumberPropertiesChanged == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetStreamPropertyData: no place to return the number of properties that changed");
 	FailWithAction(outChangedAddresses == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetStreamPropertyData: no place to return the properties that changed");
-	FailWithAction((inObjectID != kObjectID_Stream_Input) && (inObjectID != kObjectID_Stream_Output), theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_SetStreamPropertyData: not a stream object");
+	FailWithAction(inObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_SetStreamPropertyData: not the input stream");
 	
 	//	initialize the returned number of changed properties
 	*outNumberPropertiesChanged = 0;
@@ -2994,27 +2828,13 @@ static OSStatus	SoundockDriver_SetStreamPropertyData(AudioServerPlugInDriverRef 
 			//	so we can just save the state and send the notification.
 			FailWithAction(inDataSize != sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_SetStreamPropertyData: wrong size for the data for kAudioDevicePropertyNominalSampleRate");
 			pthread_mutex_lock(&gPlugIn_StateMutex);
-			if(inObjectID == kObjectID_Stream_Input)
+			if(gStream_Input_IsActive != (*((const UInt32*)inData) != 0))
 			{
-				if(gStream_Input_IsActive != (*((const UInt32*)inData) != 0))
-				{
-					gStream_Input_IsActive = *((const UInt32*)inData) != 0;
-					*outNumberPropertiesChanged = 1;
-					outChangedAddresses[0].mSelector = kAudioStreamPropertyIsActive;
-					outChangedAddresses[0].mScope = kAudioObjectPropertyScopeGlobal;
-					outChangedAddresses[0].mElement = kAudioObjectPropertyElementMain;
-				}
-			}
-			else
-			{
-				if(gStream_Output_IsActive != (*((const UInt32*)inData) != 0))
-				{
-					gStream_Output_IsActive = *((const UInt32*)inData) != 0;
-					*outNumberPropertiesChanged = 1;
-					outChangedAddresses[0].mSelector = kAudioStreamPropertyIsActive;
-					outChangedAddresses[0].mScope = kAudioObjectPropertyScopeGlobal;
-					outChangedAddresses[0].mElement = kAudioObjectPropertyElementMain;
-				}
+				gStream_Input_IsActive = *((const UInt32*)inData) != 0;
+				*outNumberPropertiesChanged = 1;
+				outChangedAddresses[0].mSelector = kAudioStreamPropertyIsActive;
+				outChangedAddresses[0].mScope = kAudioObjectPropertyScopeGlobal;
+				outChangedAddresses[0].mElement = kAudioObjectPropertyElementMain;
 			}
 			pthread_mutex_unlock(&gPlugIn_StateMutex);
 			break;
@@ -4172,29 +3992,6 @@ Done:
 	return theAnswer;
 }
 
-#if DEBUG
-static void SoundockDriver_FillClientDeliveryProbe(
-	UInt32 inClientID,
-	UInt32 inIOBufferFrameSize,
-	void* outBuffer)
-{
-	if(outBuffer == NULL)
-		return;
-	// Knuth's multiplicative hash spreads neighboring HAL client IDs. The two
-	// channel DC values let the offline analyzer identify whether each IO
-	// context received a distinct result without allocation, locks, or logging.
-	const UInt32 signature = inClientID * UINT32_C(2654435761);
-	const Float32 left = 0.05f + 0.15f * (Float32)(signature & 0xffffu) / 65535.0f;
-	const Float32 right = 0.05f + 0.15f * (Float32)(signature >> 16u) / 65535.0f;
-	Float32* frames = outBuffer;
-	for(UInt32 frame = 0; frame < inIOBufferFrameSize; ++frame)
-	{
-		frames[2u * frame] = left;
-		frames[2u * frame + 1u] = right;
-	}
-}
-#endif
-
 static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID, UInt32 inOperationID, Boolean* outWillDo, Boolean* outWillDoInPlace)
 {
 	//	ReadInput clears the native buffer. ProcessInput reads the client's copy
@@ -4212,12 +4009,6 @@ static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDr
 	//	figure out if we support the operation
 	bool willDo = false;
 	bool willDoInPlace = true;
-#if DEBUG
-	const UInt32 probeMode = atomic_load_explicit(
-		&gDevice_ClientDeliveryProbeMode, memory_order_acquire);
-#else
-	const UInt32 probeMode = kSoundockClientDeliveryProbeOff;
-#endif
 	switch(inOperationID)
 	{
 		case kAudioServerPlugInIOOperationReadInput:
@@ -4225,11 +4016,8 @@ static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDr
 			willDoInPlace = true;
 			break;
 		case kAudioServerPlugInIOOperationProcessInput:
-			willDo = probeMode != kSoundockClientDeliveryProbeReadInput;
-			// Normal routing and probe mode 3 use a distinct secondary result.
-			// Probe mode 2 tests whether the main canonical buffer is client-local.
-			willDoInPlace =
-				probeMode == kSoundockClientDeliveryProbeProcessInputInPlace;
+			willDo = true;
+			willDoInPlace = false;
 			break;
 			
 	};
@@ -4291,37 +4079,13 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	// HAL may share the native ReadInput buffer between clients. ProcessInput is
 	// retained for active-client observation and one continuous SPSC consumption;
 	// all client rings contain the same common PCM.
-	#if DEBUG
-	const UInt32 probeMode = atomic_load_explicit(
-		&gDevice_ClientDeliveryProbeMode, memory_order_acquire);
-	#endif
 	if(inOperationID == kAudioServerPlugInIOOperationReadInput)
 	{
-		#if DEBUG
-		if(probeMode == kSoundockClientDeliveryProbeReadInput)
-			SoundockDriver_FillClientDeliveryProbe(
-				inClientID, inIOBufferFrameSize, ioMainBuffer);
-		else
-		#endif
 		if(ioMainBuffer != NULL)
 			memset(ioMainBuffer, 0, (size_t)inIOBufferFrameSize * 2u * sizeof(Float32));
 	}
 	else if(inOperationID == kAudioServerPlugInIOOperationProcessInput)
 	{
-		#if DEBUG
-		if(probeMode == kSoundockClientDeliveryProbeProcessInputInPlace)
-		{
-			SoundockDriver_FillClientDeliveryProbe(
-				inClientID, inIOBufferFrameSize, ioMainBuffer);
-			return noErr;
-		}
-		if(probeMode == kSoundockClientDeliveryProbeProcessInputOutOfPlace)
-		{
-			SoundockDriver_FillClientDeliveryProbe(
-				inClientID, inIOBufferFrameSize, ioSecondaryBuffer);
-			return noErr;
-		}
-		#endif
 		// This call only publishes an atomic client ID; all registry/XPC work is non-realtime.
 		SoundockDriverControlClientObserveProcessInput(&gDevice_ControlClient, inClientID);
 		// ProcessInput is advertised out-of-place above. Read one canonical ring
