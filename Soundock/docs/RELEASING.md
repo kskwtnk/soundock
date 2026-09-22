@@ -1,15 +1,18 @@
 # 配布する場合の手順
 
-署名済みpkgの作成・公証・公開手順です。コマンドはv0.3.0（app/driver version `0.3.0`、build `3`）を例にしています。新しいリリースではversionとbuild番号を置き換えてください。
+署名済みpkgの作成・公証・公開手順です。
+コマンドはv0.3.0（app/driver version `0.3.0`、build `3`）を例にしています。
+新しいリリースではversionとbuild番号を置き換えてください。
 
 ## 前提とビルド
 
-- XcodeとCommand Line Tools、Apple Developer Programを利用できる。
-- 同じTeam IDのDeveloper ID Application / Installer証明書・秘密鍵をKeychainに用意する。
-- 公証用の認証情報をKeychain profileに登録する。以下の例は`SoundockNotary`。
-- 配布するpkgで導入・更新・削除と短い音声確認を実施できるMacを用意する。
+- XcodeとCommand Line Tools、Apple Developer Programを利用できる
+- 同じTeam IDのDeveloper ID Application / Installer証明書・秘密鍵をKeychainに用意する
+- 公証用の認証情報をKeychain profileに登録する。以下の例は`SoundockNotary`
+- 配布するpkgで導入・更新・削除と短い音声確認を実施できるMacを用意する
 
-秘密鍵・パスワード・API keyをリポジトリやReleaseに保存しません。HALへの導入・削除と再起動はユーザー自身が実行します。
+秘密鍵・パスワード・API keyをリポジトリやReleaseに保存しません。
+HALへの導入・削除と再起動はユーザー自身が実行します。
 
 リポジトリ直下で対象commitと差分を確認します。
 
@@ -22,11 +25,11 @@ git diff --check
 `Soundock/Soundock.xcodeproj/project.pbxproj`の全app/driver configurationでversion/buildを揃え、公開済みの番号を異なる内容に再利用しません。
 
 ```sh
-cd Soundock
-./Scripts/build-local.sh
+./Soundock/Scripts/build-local.sh
 ```
 
-host testとDebug build・署名を確認します。同じsourceで確認済みなら文書変更だけを理由に再buildする必要はありません。
+host testとDebug build・署名を確認します。
+同じsourceで確認済みなら文書変更だけを理由に再buildする必要はありません。
 
 ## pkg作成と公証
 
@@ -35,33 +38,39 @@ host testとDebug build・署名を確認します。同じsourceで確認済み
 ```sh
 SOUNDOCK_DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
 SOUNDOCK_DEVELOPER_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
-./Scripts/build-release-package.sh 0.3.0
+./Soundock/Scripts/build-release-package.sh 0.3.0
 ```
 
-scriptはhost test、Release app/driver/helperのbuild・署名、版・識別子・pkg署名・更新policyを検査します。生成物は`.build/releases/`のpkg、削除script、sha256です。署名に失敗したad-hoc版を配布しません。helperはbuild機のarchitecture向けで、現在のpkgはApple Silicon向けです。`release-components.plist`は固定pathへの置換を指定するため、古いpkgでも既存構成品を置換する点に注意します。
+scriptはhost test、Release app/driver/helperのbuild・署名、版・識別子・pkg署名・更新policyを検査します。
+生成物は`.build/releases/`のpkg、削除script、sha256です。
+署名に失敗したad-hoc版を配布しません。
+helperはbuild機のarchitecture向けで、現在のpkgはApple Silicon向けです。
+`release-components.plist`は固定pathへの置換を指定するため、古いpkgでも既存構成品を置換する点に注意します。
 
 同じdirectoryから公証・stapleと配布物の検証を行います。
 
 ```sh
-xcrun notarytool submit .build/releases/Soundock-0.3.0.pkg \
+xcrun notarytool submit Soundock/.build/releases/Soundock-0.3.0.pkg \
   --keychain-profile "SoundockNotary" --wait
-xcrun stapler staple .build/releases/Soundock-0.3.0.pkg
-xcrun stapler validate .build/releases/Soundock-0.3.0.pkg
-pkgutil --check-signature .build/releases/Soundock-0.3.0.pkg
-spctl --assess --type install --verbose=4 .build/releases/Soundock-0.3.0.pkg
+xcrun stapler staple Soundock/.build/releases/Soundock-0.3.0.pkg
+xcrun stapler validate Soundock/.build/releases/Soundock-0.3.0.pkg
+pkgutil --check-signature Soundock/.build/releases/Soundock-0.3.0.pkg
+spctl --assess --type install --verbose=4 Soundock/.build/releases/Soundock-0.3.0.pkg
 ```
 
-公証の`Accepted`を確認してからstapleし、ticket・署名・Gatekeeper評価の成功を確認します。公証受付IDとbuild元commitを記録し、staple後にchecksumを更新します。
+公証の`Accepted`を確認してからstapleし、ticket・署名・Gatekeeper評価の成功を確認します。
+公証受付IDとbuild元commitを記録し、staple後にchecksumを更新します。
 
 ```sh
-cd .build/releases
+cd Soundock/.build/releases
 shasum -a 256 Soundock-0.3.0.pkg uninstall-soundock-0.3.0.sh > Soundock-0.3.0.sha256
 shasum -a 256 -c Soundock-0.3.0.sha256
 ```
 
 ## 配布するpkgの確認
 
-Apple Silicon搭載Mac、macOS 14.2以降、48 kHz出力と対応mic、ヘッドホン、ビデオ会議アプリとGPT-Liveを用意します。音声到達には会議相手役の別端末を使います。配布するものと同じpkg・sha256で確認します。
+Apple Silicon搭載Mac、macOS 14.2以降、48 kHz出力と対応mic、ヘッドホン、ビデオ会議アプリとGPT-Liveを用意します。
+音声到達には会議相手役の別端末を使います。配布するものと同じpkg・sha256で確認します。
 
 | 操作 | 確認内容 |
 |---|---|
@@ -73,22 +82,26 @@ Apple Silicon搭載Mac、macOS 14.2以降、48 kHz出力と対応mic、ヘッド
 ソースの`Soundock/`から導入されたチャンネルと署名を確認できます。
 
 ```sh
-./Scripts/verify-installed.sh --release
+./Soundock/Scripts/verify-installed.sh --release
 ```
 
-表示されるapp/driverの両方が`0.3.0 (3)`であることも確認します。helperは作成Macで次のchecksumを比較できます。
+表示されるapp/driverの両方が`0.3.0 (3)`であることも確認します。
+helperは作成Macで次のchecksumを比較できます。
 
 ```sh
 shasum -a 256 \
-  .build/control-service-release/com.kskwtnk.soundock.driver-control \
+  Soundock/.build/control-service-release/com.kskwtnk.soundock.driver-control \
   /Library/PrivilegedHelperTools/com.kskwtnk.soundock.driver-control
 ```
 
-このscriptだけではロードされたdriverや音声到達を確認できないため、再起動と音声確認を省略しません。確認結果は対象pkg・実施日とともにSTATUSへ反映します。
+このscriptだけではロードされたdriverや音声到達を確認できないため、再起動と音声確認を省略しません。
+確認結果は対象pkg・実施日とともにSTATUSへ反映します。
 
 ## 公開・削除・旧版への戻し方
 
-STATUS、CHANGELOG、利用者READMEを公開内容に揃え、対象commitに版のtagを付けます。GitHub Releaseには同じpkg、削除script、staple後sha256を添付します。Debug app、`.build`全体、診断PCM、会議録音、個人設定・認証情報は添付しません。
+STATUS、CHANGELOG、利用者READMEを公開内容に揃え、対象commitに版のtagを付けます。
+GitHub Releaseには同じpkg、削除script、staple後sha256を添付します。
+Debug app、`.build`全体、診断PCM、会議録音、個人設定・認証情報は添付しません。
 
 削除は利用者がダウンロード先で実行し、その後Macを再起動します。
 
@@ -96,4 +109,6 @@ STATUS、CHANGELOG、利用者READMEを公開内容に揃え、対象commitに�
 sudo /bin/sh ./uninstall-soundock-0.3.0.sh --apply
 ```
 
-Debug版は残ります。開発版の削除は[開発ガイド](../README.md)を参照してください。旧版へ戻す場合も公証済みpkg一式を導入して再起動します。v0.2.0へ戻すと再生音の取得・除外方式も変わります。app・driver・helperの部分更新は行いません。
+Debug版は残ります。
+開発版の削除は[開発ガイド](DEVELOPMENT.md)を参照してください。
+旧版へ戻す場合も公証済みpkg一式を導入して再起動します。

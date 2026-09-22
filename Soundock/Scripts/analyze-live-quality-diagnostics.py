@@ -30,7 +30,7 @@ RING_COUNTERS = (
 )
 
 
-def increase(records: list[dict[str, Any]], key: str) -> float:
+def sum_counter_deltas(records: list[dict[str, Any]], key: str) -> float:
     total = 0.0
     for before, after in zip(records, records[1:]):
         left = float(before.get(key, 0))
@@ -40,7 +40,7 @@ def increase(records: list[dict[str, Any]], key: str) -> float:
 
 
 def metric_summary(records: list[dict[str, Any]]) -> dict[str, float]:
-    result = {key: increase(records, key) for key in COUNTERS}
+    result = {key: sum_counter_deltas(records, key) for key in COUNTERS}
     samples = result["analyzed_samples"]
     result["interval_rms"] = math.sqrt(result["square_sum"] / samples) if samples else 0.0
     result["interval_peak"] = max(
@@ -67,14 +67,14 @@ def metric_summary(records: list[dict[str, Any]]) -> dict[str, float]:
 
 
 def ring_summary(records: list[dict[str, Any]]) -> dict[str, float]:
-    result = {key: increase(records, key) for key in RING_COUNTERS}
+    result = {key: sum_counter_deltas(records, key) for key in RING_COUNTERS}
     fills = [float(item.get("fill_frames", 0)) for item in records]
     result["fill_min"] = min(fills, default=0.0)
     result["fill_max"] = max(fills, default=0.0)
     return result
 
 
-def load(path: pathlib.Path) -> list[dict[str, Any]]:
+def load_timeline(path: pathlib.Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for number, line in enumerate(path.read_text().splitlines(), 1):
         try:
@@ -84,7 +84,7 @@ def load(path: pathlib.Path) -> list[dict[str, Any]]:
     return sorted(records, key=lambda item: float(item.get("unix_time", 0)))
 
 
-def intervals(records: list[dict[str, Any]]) -> list[tuple[str, float, float]]:
+def find_phase_intervals(records: list[dict[str, Any]]) -> list[tuple[str, float, float]]:
     starts: dict[str, float] = {}
     found: list[tuple[str, float, float]] = []
     for item in records:
@@ -99,7 +99,7 @@ def intervals(records: list[dict[str, Any]]) -> list[tuple[str, float, float]]:
     return found
 
 
-def fmt(value: float) -> str:
+def format_metric(value: float) -> str:
     return f"{value:.6g}"
 
 
@@ -108,11 +108,11 @@ def main(arguments: list[str]) -> int:
         print(f"使用方法: {arguments[0]} timeline.jsonl", file=sys.stderr)
         return 2
     try:
-        records = load(pathlib.Path(arguments[1]))
+        records = load_timeline(pathlib.Path(arguments[1]))
     except (OSError, ValueError) as error:
         print(f"失敗: timelineを読み込めません: {error}", file=sys.stderr)
         return 1
-    phases = intervals(records)
+    phases = find_phase_intervals(records)
     if not phases:
         print("失敗: 開始と終了が揃った測定phaseがありません", file=sys.stderr)
         return 1
@@ -160,18 +160,18 @@ def main(arguments: list[str]) -> int:
                     (
                         phase,
                         stage,
-                        fmt(summary["effective_frame_rate"]),
-                        f"{fmt(summary['min_callback_frames'])}..{fmt(summary['max_callback_frames'])}",
-                        fmt(summary["interval_peak"]),
-                        fmt(summary["interval_rms"]),
-                        fmt(summary["clipped_samples"]),
-                        fmt(summary["nonfinite_samples"]),
-                        fmt(summary["silent_frames"]),
-                        fmt(summary["max_silent_run_frames"]),
-                        fmt(summary["large_sample_deltas"]),
-                        fmt(summary["max_sample_delta"]),
-                        fmt(summary["timestamp_discontinuities"]),
-                        fmt(summary["max_timestamp_error_frames"]),
+                        format_metric(summary["effective_frame_rate"]),
+                        f"{format_metric(summary['min_callback_frames'])}..{format_metric(summary['max_callback_frames'])}",
+                        format_metric(summary["interval_peak"]),
+                        format_metric(summary["interval_rms"]),
+                        format_metric(summary["clipped_samples"]),
+                        format_metric(summary["nonfinite_samples"]),
+                        format_metric(summary["silent_frames"]),
+                        format_metric(summary["max_silent_run_frames"]),
+                        format_metric(summary["large_sample_deltas"]),
+                        format_metric(summary["max_sample_delta"]),
+                        format_metric(summary["timestamp_discontinuities"]),
+                        format_metric(summary["max_timestamp_error_frames"]),
                     )
                 )
             )
@@ -180,12 +180,12 @@ def main(arguments: list[str]) -> int:
                 continue
             summary = ring_summary(values)
             print(
-                f"{phase}\t{stage}\tfill={fmt(summary['fill_min'])}..{fmt(summary['fill_max'])}"
-                f"\tunderrun={fmt(summary['underrun_frames'])}"
-                f"\toverrun={fmt(summary['overrun_frames'])}"
-                f"\tdiscard={fmt(summary['discarded_frames'])}"
-                f"\twrite={fmt(summary['write_frame_index'])}"
-                f"\tread={fmt(summary['read_frame_index'])}"
+                f"{phase}\t{stage}\tfill={format_metric(summary['fill_min'])}..{format_metric(summary['fill_max'])}"
+                f"\tunderrun={format_metric(summary['underrun_frames'])}"
+                f"\toverrun={format_metric(summary['overrun_frames'])}"
+                f"\tdiscard={format_metric(summary['discarded_frames'])}"
+                f"\twrite={format_metric(summary['write_frame_index'])}"
+                f"\tread={format_metric(summary['read_frame_index'])}"
             )
         app_records = [item for item in phase_records if item.get("source") == "soundock-app"]
         if app_records:
