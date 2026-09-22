@@ -34,6 +34,9 @@ PAYLOAD_DIR="$WORK_DIR/payload"
 APP_BUNDLE="$PROJECT_DIR/.build/release-app/Build/Products/Release/Soundock.app"
 DRIVER_BUNDLE="$PROJECT_DIR/.build/release-driver/Build/Products/Release/SoundockDriver.driver"
 HELPER="$PROJECT_DIR/.build/control-service-release/com.kskwtnk.soundock.driver-control"
+PAYLOAD_APP="$PAYLOAD_DIR/Applications/Soundock.app"
+PAYLOAD_DRIVER="$PAYLOAD_DIR/Library/Audio/Plug-Ins/HAL/SoundockDriver.driver"
+PAYLOAD_HELPER="$PAYLOAD_DIR/Library/PrivilegedHelperTools/com.kskwtnk.soundock.driver-control"
 APP_ENTITLEMENTS="$PROJECT_DIR/SoundockApp/SoundockApp.entitlements"
 PACKAGE="$RELEASE_DIR/Soundock-$VERSION.pkg"
 EXPANDED_PACKAGE="$WORK_DIR/expanded-package"
@@ -78,19 +81,6 @@ if [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Cont
   exit 65
 fi
 
-/usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp \
-  --entitlements "$APP_ENTITLEMENTS" "$APP_BUNDLE"
-/usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp "$DRIVER_BUNDLE"
-/usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
-/usr/bin/codesign --verify --deep --strict --verbose=2 "$DRIVER_BUNDLE"
-/usr/bin/codesign --verify --strict --verbose=2 "$HELPER"
-HELPER_IDENTIFIER=$(/usr/bin/codesign -d --verbose=4 "$HELPER" 2>&1 | \
-  /usr/bin/sed -n 's/^Identifier=//p')
-if [ "$HELPER_IDENTIFIER" != "com.kskwtnk.soundock.driver-control" ]; then
-  echo "Release control service must use the production identifier." >&2
-  exit 65
-fi
-
 /bin/mkdir -p "$PAYLOAD_DIR/Applications" \
   "$PAYLOAD_DIR/Library/Audio/Plug-Ins/HAL" \
   "$PAYLOAD_DIR/Library/PrivilegedHelperTools" \
@@ -105,6 +95,24 @@ fi
   "$PAYLOAD_DIR/Library/LaunchDaemons/com.kskwtnk.soundock.driver-control.plist"
 /usr/bin/xattr -cr "$PAYLOAD_DIR"
 
+# Sign the final payload after every copy and metadata transformation. Nothing may
+# modify these files between signing and pkgbuild.
+/usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp \
+  --entitlements "$APP_ENTITLEMENTS" "$PAYLOAD_APP"
+/usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp \
+  "$PAYLOAD_DRIVER"
+/usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp \
+  "$PAYLOAD_HELPER"
+/usr/bin/codesign --verify --deep --strict --verbose=2 "$PAYLOAD_APP"
+/usr/bin/codesign --verify --deep --strict --verbose=2 "$PAYLOAD_DRIVER"
+/usr/bin/codesign --verify --strict --verbose=2 "$PAYLOAD_HELPER"
+HELPER_IDENTIFIER=$(/usr/bin/codesign -d --verbose=4 "$PAYLOAD_HELPER" 2>&1 | \
+  /usr/bin/sed -n 's/^Identifier=//p')
+if [ "$HELPER_IDENTIFIER" != "com.kskwtnk.soundock.driver-control" ]; then
+  echo "Release control service must use the production identifier." >&2
+  exit 65
+fi
+
 /usr/bin/pkgbuild --root "$PAYLOAD_DIR" \
   --component-plist "$SCRIPT_DIR/release-components.plist" \
   --identifier com.kskwtnk.soundock.installer \
@@ -114,7 +122,7 @@ fi
   --sign "$INSTALLER_IDENTITY" \
   "$PACKAGE"
 /usr/sbin/pkgutil --check-signature "$PACKAGE"
-/usr/sbin/pkgutil --expand "$PACKAGE" "$EXPANDED_PACKAGE"
+/usr/sbin/pkgutil --expand-full "$PACKAGE" "$EXPANDED_PACKAGE"
 PACKAGE_INFO="$EXPANDED_PACKAGE/PackageInfo"
 if [ "$(/usr/bin/xmllint --xpath 'string(/pkg-info/@relocatable)' "$PACKAGE_INFO")" != "false" ] || \
    [ "$(/usr/bin/xmllint --xpath 'count(/pkg-info/bundle-version/bundle)' "$PACKAGE_INFO")" != "0" ] || \
@@ -125,6 +133,12 @@ if [ "$(/usr/bin/xmllint --xpath 'string(/pkg-info/@relocatable)' "$PACKAGE_INFO
   echo "Package component policy does not guarantee fixed-path app and driver replacement." >&2
   exit 65
 fi
+/usr/bin/codesign --verify --deep --strict --verbose=2 \
+  "$EXPANDED_PACKAGE/Payload/Applications/Soundock.app"
+/usr/bin/codesign --verify --deep --strict --verbose=2 \
+  "$EXPANDED_PACKAGE/Payload/Library/Audio/Plug-Ins/HAL/SoundockDriver.driver"
+/usr/bin/codesign --verify --strict --verbose=2 \
+  "$EXPANDED_PACKAGE/Payload/Library/PrivilegedHelperTools/com.kskwtnk.soundock.driver-control"
 /bin/cp "$SCRIPT_DIR/uninstall-soundock.sh" "$RELEASE_DIR/uninstall-soundock-$VERSION.sh"
 /bin/chmod 755 "$RELEASE_DIR/uninstall-soundock-$VERSION.sh"
 (
