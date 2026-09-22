@@ -22,7 +22,7 @@ def tone_amplitude(samples: list[float] | array.array, frequency: float) -> floa
     return 2 * math.hypot(real, imaginary) / len(samples)
 
 
-def validate(path: pathlib.Path, frequencies: list[float]) -> tuple[bool, str]:
+def validate_recording(path: pathlib.Path, frequencies: list[float]) -> tuple[bool, str]:
     samples = array.array("f")
     with path.open("rb") as source:
         samples.frombytes(source.read())
@@ -56,7 +56,7 @@ def main(arguments: list[str]) -> int:
         )
         return 2
     try:
-        passed, details = validate(
+        passed, details = validate_recording(
             pathlib.Path(arguments[1]), [float(value) for value in arguments[2:]]
         )
     except (OSError, ValueError) as error:

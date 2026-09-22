@@ -9,7 +9,8 @@
 - `SoundockDriver.c` — 入力専用の仮想デバイス
 - `SoundockControlService/` — appとdriverへ共有メモリを渡すsystem helper
 - `Shared/` — SPSCリング、制御protocol、mixer、callback向けC実装
-- `Tests/`・`Scripts/` — 回帰テスト、実機確認、ビルド・導入・配布用ツール
+- `Tests/` — テスト本体、fixture、probe、解析ツールのテスト
+- `Scripts/` — テストのビルド・実行、解析、ビルド・導入・配布の入口
 
 ## ローカルビルド
 

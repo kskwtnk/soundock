@@ -28,12 +28,12 @@ class CommonMixAnalyzerTests(unittest.TestCase):
     def test_all_expected_tones_pass(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = self.write(pathlib.Path(temporary), "both.f32", [440.0, 660.0])
-            self.assertTrue(ANALYZER.validate(path, [440.0, 660.0])[0])
+            self.assertTrue(ANALYZER.validate_recording(path, [440.0, 660.0])[0])
 
     def test_missing_tone_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = self.write(pathlib.Path(temporary), "one.f32", [440.0])
-            self.assertFalse(ANALYZER.validate(path, [440.0, 660.0])[0])
+            self.assertFalse(ANALYZER.validate_recording(path, [440.0, 660.0])[0])
 
 
 if __name__ == "__main__":

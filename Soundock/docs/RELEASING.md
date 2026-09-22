@@ -106,7 +106,7 @@ Debug app、`.build`全体、診断PCM、会議録音、個人設定・認証情
 削除は利用者がダウンロード先で実行し、その後Macを再起動します。
 
 ```sh
-sudo /bin/sh ./Soundock/uninstall-soundock-0.3.0.sh --apply
+sudo /bin/sh ./uninstall-soundock-0.3.0.sh --apply
 ```
 
 Debug版は残ります。
