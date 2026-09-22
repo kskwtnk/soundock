@@ -16,12 +16,12 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・自�
 1. [リリースページ](https://github.com/kskwtnk/soundock/releases)から、最新のpkgファイルをダウンロードする
 2. 使用中の会議・録音アプリを終了し、Finderでpkgファイルを開いてインストールする
 3. 音声ドライバとhelperの更新を反映するために、Macを再起動する
-4. `/Applications/Soundock.app`を開き、物理マイクを選ぶ
+4. `/Applications/Soundock.app`を開き、メニューバーの波形アイコンから物理マイクを選ぶ
 5. ビデオ会議アプリとChatGPTの入力を、両方とも`Soundock Virtual Device`に設定する
 6. macOSに求められた「システムオーディオ録音」と「マイク」を許可する
 7. 会議と音声会話を開始し、会議相手・自分・GPTの声が必要な相手へ届くことを確認する
 
-利用中はSoundockを起動しておきます。
+利用中はSoundockを起動しておきます。操作画面はメニューバーの波形アイコンから開きます。
 出力先は普段のヘッドホンのままで構いません。
 
 アプリのアップデート時もpkgでapp・driver・helper一式を導入し、Macを再起動します。

@@ -5,11 +5,10 @@ struct SoundockApp: App {
     @StateObject private var model = RouterViewModel()
 
     var body: some Scene {
-        WindowGroup {
+        MenuBarExtra("Soundock", systemImage: "waveform") {
             ContentView()
                 .environmentObject(model)
         }
-        .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
+        .menuBarExtraStyle(.window)
     }
 }
