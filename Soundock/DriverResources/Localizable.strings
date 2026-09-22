@@ -8,7 +8,6 @@ Localized strings displayed by the device.
 DeviceName = "Soundock Virtual Device";
 DeviceNameDev = "Soundock Dev Virtual Device";
 InputStreamName = "Soundock Virtual Input";
-OutputStreamName = "Soundock Virtual Output";
 ManufacturerName = "Soundock";
 MasterElementName = "Master";
 LeftElementName = "Left";

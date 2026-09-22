@@ -29,7 +29,6 @@ typedef struct SoundockControlState
     size_t mapped_size;
     xpc_object_t mixed_ring_object;
     uint64_t generation;
-    uint64_t driver_ready_generation;
 } SoundockControlState;
 
 static SoundockControlState gState;
@@ -55,7 +54,6 @@ static void SoundockDestroyRing(void)
     gState.mixed_ring = NULL;
     gState.mixed_ring_object = NULL;
     gState.mapped_size = 0;
-    gState.driver_ready_generation = 0;
 }
 static bool SoundockCreateRing(void)
 {
@@ -119,21 +117,6 @@ static void SoundockSendRevoke(xpc_connection_t peer)
     xpc_release(message);
 }
 
-static void SoundockSendDriverStatus(void)
-{
-    if (gState.app == NULL)
-    {
-        return;
-    }
-    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
-    xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
-                              SOUNDOCK_CONTROL_COMMAND_DRIVER_STATUS);
-    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION,
-                              gState.driver_ready_generation);
-    xpc_connection_send_message(gState.app, message);
-    xpc_release(message);
-}
-
 static void SoundockSendConfiguration(xpc_connection_t peer)
 {
     if (peer == NULL || gState.mixed_ring_object == NULL)
@@ -150,8 +133,6 @@ static void SoundockSendConfiguration(xpc_connection_t peer)
                               (uint64_t)gState.mapped_size);
     xpc_dictionary_set_value(message, SOUNDOCK_CONTROL_KEY_ROUTES, gState.mixed_ring_object);
     xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_REVISION, gState.consumers.revision);
-    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_DRIVER_READY_GENERATION,
-                              gState.driver_ready_generation);
     xpc_connection_send_message(peer, message);
     xpc_release(message);
 }
@@ -231,8 +212,6 @@ static void SoundockRegisterPeer(xpc_connection_t peer, const char *role)
             xpc_connection_cancel(gState.driver);
         }
         SoundockReleaseConnection(&gState.driver);
-        gState.driver_ready_generation = 0u;
-        SoundockSendDriverStatus();
         gState.driver = xpc_retain(peer);
         SoundockSendRevoke(gState.app);
         SoundockDestroyRing();
@@ -281,8 +260,6 @@ static void SoundockHandleMessage(xpc_connection_t peer, xpc_object_t event)
             {
                 SoundockReleaseConnection(&gState.driver);
                 memset(&gState.consumers, 0, sizeof(gState.consumers));
-                gState.driver_ready_generation = 0u;
-                SoundockSendDriverStatus();
                 SoundockSendRevoke(gState.app);
                 SoundockDestroyRing();
             }
@@ -325,17 +302,6 @@ static void SoundockHandleMessage(xpc_connection_t peer, xpc_object_t event)
         {
             SoundockSendConfiguration(gState.driver);
             SoundockSendConfiguration(gState.app);
-        }
-        return;
-    }
-    if (command != NULL && strcmp(command, SOUNDOCK_CONTROL_COMMAND_DRIVER_READY) == 0)
-    {
-        const uint64_t generation =
-            xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_GENERATION);
-        if (peer == gState.driver && gState.mixed_ring != NULL && generation == gState.generation)
-        {
-            gState.driver_ready_generation = generation;
-            SoundockSendDriverStatus();
         }
         return;
     }

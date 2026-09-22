@@ -13,11 +13,11 @@ xcrun clang -std=c11 -fblocks -O2 -Wall -Wextra -Werror \
 
 xcrun clang -std=c11 -fblocks -O2 -Wall -Wextra -Werror \
   -I "$PROJECT_DIR/Shared" \
-  "$PROJECT_DIR/Tests/SoundockControlStatusTests.c" \
+  "$PROJECT_DIR/Tests/SoundockControlServiceTests.c" \
   "$PROJECT_DIR/Shared/SoundockRingBuffer.c" \
   -framework CoreFoundation -framework Security \
-  -o "$BUILD_DIR/SoundockControlStatusTests"
-"$BUILD_DIR/SoundockControlStatusTests"
+  -o "$BUILD_DIR/SoundockControlServiceTests"
+"$BUILD_DIR/SoundockControlServiceTests"
 
 xcrun clang -std=c11 -fblocks -O2 -Wall -Wextra -Werror \
   -I "$PROJECT_DIR/Shared" \
