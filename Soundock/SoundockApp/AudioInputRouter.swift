@@ -10,7 +10,6 @@ typealias AudioInputFrameWriter = @convention(c) (
 
 enum AudioInputRouterError: LocalizedError {
     case componentUnavailable
-    case deviceUnavailable(String)
     case unsupportedFormat(String)
     case coreAudio(OSStatus, String)
 
@@ -18,8 +17,6 @@ enum AudioInputRouterError: LocalizedError {
         switch self {
         case .componentUnavailable:
             return "オーディオ入力コンポーネントを利用できません。"
-        case let .deviceUnavailable(uid):
-            return "選択した物理マイクを利用できません（\(uid)）。"
         case let .unsupportedFormat(reason):
             return "選択した物理マイクは対応していません: \(reason)。"
         case let .coreAudio(status, _):
@@ -78,31 +75,19 @@ final class AudioInputRouter {
 #endif
 
     func start(
-        deviceUID: String,
+        deviceID: AudioDeviceID,
+        inputChannels: UInt32,
         writer: AudioInputFrameWriter,
-        writerContext: UnsafeMutableRawPointer? = nil,
-        deviceService: AudioDeviceService = AudioDeviceService()
+        writerContext: UnsafeMutableRawPointer? = nil
     ) throws {
         stop()
 #if DEBUG
         SoundockRealtimeObserverReset(realtimeObserver)
 #endif
 
-        guard let device = try deviceService.devices().first(where: { $0.uid == deviceUID }) else {
-            let error = AudioInputRouterError.deviceUnavailable(deviceUID)
-            throw error
-        }
-        guard device.inputChannels == 1 || device.inputChannels == 2 else {
-            let reason = "モノラルまたはステレオの入力が必要です"
-            throw AudioInputRouterError.unsupportedFormat(reason)
-        }
-        guard let deviceID = try deviceService.prepareMVPInput(device) else {
-            let reason = "入力は48 kHzに対応している必要があります"
-            throw AudioInputRouterError.unsupportedFormat(reason)
-        }
-        try start(
+        try startPrepared(
             deviceID: deviceID,
-            inputChannels: UInt32(device.inputChannels),
+            inputChannels: inputChannels,
             writer: writer,
             writerContext: writerContext
         )
@@ -128,7 +113,7 @@ final class AudioInputRouter {
         captureState = nil
     }
 
-    private func start(
+    private func startPrepared(
         deviceID: AudioDeviceID,
         inputChannels: UInt32,
         writer: AudioInputFrameWriter,

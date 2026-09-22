@@ -431,9 +431,10 @@ final class RouterViewModel: ObservableObject {
                 }
                 // AUHAL emits normalized microphone PCM. C adds the common
                 // active-consumer mix and fans identical PCM out to all clients.
-                try inputRouter.start(deviceUID: selectedInputUID,
+                try inputRouter.start(deviceID: deviceID,
+                    inputChannels: UInt32(device.inputChannels),
                     writer: SoundockCaptureRoutesWriteMicrophone,
-                    writerContext: UnsafeMutableRawPointer(captureRoutes), deviceService: service)
+                    writerContext: UnsafeMutableRawPointer(captureRoutes))
                 installInputPropertyListener(deviceID: deviceID)
             } else {
                 inputRouter.stop()
@@ -464,7 +465,7 @@ final class RouterViewModel: ObservableObject {
     var systemAudioCaptureFailureMessage: String? {
         let flags = systemAudioCaptureFailureFlags
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS != 0 {
-            return "システム音声の入力processを解決できない登録があります。古いHAL登録は自動的に掃除されます。残る場合は対象アプリとSoundock Devを再起動してください。"
+            return "システム音声の入力processを解決できない登録があります。古いHAL登録は自動的に掃除されます。残る場合は対象アプリとSoundockアプリを再起動してください。"
         }
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP != 0 {
             // There is no public preflight API for kTCCServiceAudioCapture.
@@ -473,10 +474,10 @@ final class RouterViewModel: ObservableObject {
             return "システム音声tapを開始できません（OSStatus \(systemAudioCaptureLastError)）。システム設定のシステムオーディオ録音許可も確認してください。"
         }
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION != 0 {
-            return "システム音声用のrouteを作成できません。Soundock Devを再起動してください。"
+            return "システム音声用のrouteを作成できません。Soundockアプリを再起動してください。"
         }
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING != 0 {
-            return "音声routeの共有メモリを準備できません。Soundock Devを再起動してください。"
+            return "音声routeの共有メモリを準備できません。Soundockアプリを再起動してください。"
         }
         return nil
     }

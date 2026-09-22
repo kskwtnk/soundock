@@ -31,7 +31,26 @@ struct AudioDeviceService {
     /// Resolves a persistent UID again immediately before configuring an AUHAL.
     /// AudioDeviceID values are not persistent across device re-enumeration.
     func deviceID(forUID uid: String) throws -> AudioDeviceID? {
-        try devicesIncludingVirtual().first(where: { $0.uid == uid })?.id
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var qualifier = uid as CFString
+        var deviceID = AudioDeviceID(kAudioObjectUnknown)
+        var byteCount = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = withUnsafePointer(to: &qualifier) {
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                UInt32(MemoryLayout<CFString>.size),
+                $0,
+                &byteCount,
+                &deviceID
+            )
+        }
+        try check(status, "Translating audio device UID")
+        return deviceID == AudioDeviceID(kAudioObjectUnknown) ? nil : deviceID
     }
 
     func nominalSampleRate(for deviceID: AudioDeviceID) throws -> Double {
@@ -49,21 +68,13 @@ struct AudioDeviceService {
         return value
     }
 
-    func supportsMVPInput(_ device: AudioDevice) throws -> Bool {
-        guard device.inputChannels == 1 || device.inputChannels == 2 else { return false }
-        guard let id = try deviceID(forUID: device.uid) else { return false }
-        if abs(try nominalSampleRate(for: id) - 48_000.0) < 0.5 {
-            return true
-        }
-        return try canSetNominalSampleRate(48_000.0, for: id)
-    }
-
     func prepareMVPInput(_ device: AudioDevice) throws -> AudioDeviceID? {
-        guard try supportsMVPInput(device),
+        guard device.inputChannels == 1 || device.inputChannels == 2,
               let id = try deviceID(forUID: device.uid) else { return nil }
         guard abs(try nominalSampleRate(for: id) - 48_000.0) >= 0.5 else {
             return id
         }
+        guard try canSetNominalSampleRate(48_000.0, for: id) else { return nil }
 
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyNominalSampleRate,
@@ -99,40 +110,29 @@ struct AudioDeviceService {
             "Reading the audio device list"
         )
 
-        return try ids.compactMap { id in
-            let uid = try stringProperty(id, kAudioDevicePropertyDeviceUID)
+        return ids.compactMap { id in
+            guard let uid = try? stringProperty(id, kAudioDevicePropertyDeviceUID) else {
+                return nil
+            }
             guard uid != Self.virtualDeviceUID else { return nil }
-            let transportType = try uint32Property(id, kAudioDevicePropertyTransportType)
+            guard let transportType = try? uint32Property(
+                id, kAudioDevicePropertyTransportType
+            ) else { return nil }
             guard transportType != kAudioDeviceTransportTypeVirtual,
                   transportType != kAudioDeviceTransportTypeAggregate else {
                 return nil
             }
-            return AudioDevice(
-                id: id,
-                uid: uid,
-                name: try stringProperty(id, kAudioObjectPropertyName),
-                inputChannels: try channelCount(id, scope: kAudioObjectPropertyScopeInput)
-            )
+            guard let name = try? stringProperty(id, kAudioObjectPropertyName),
+                  let inputChannels = try? channelCount(
+                    id, scope: kAudioObjectPropertyScopeInput
+                  ) else { return nil }
+            return AudioDevice(id: id, uid: uid, name: name, inputChannels: inputChannels)
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     func virtualDeviceIsInstalled() -> Bool {
-        guard let devices = try? devicesIncludingVirtual() else { return false }
-        return devices.contains { $0.uid == Self.virtualDeviceUID }
-    }
-
-    private func devicesIncludingVirtual() throws -> [(id: AudioDeviceID, uid: String)] {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var byteCount: UInt32 = 0
-        try check(AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &byteCount), "Reading device list size")
-        var ids = Array(repeating: AudioDeviceID(kAudioObjectUnknown), count: Int(byteCount) / MemoryLayout<AudioDeviceID>.size)
-        try check(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &byteCount, &ids), "Reading device list")
-        return try ids.map { ($0, try stringProperty($0, kAudioDevicePropertyDeviceUID)) }
+        (try? deviceID(forUID: Self.virtualDeviceUID)) != nil
     }
 
     private func stringProperty(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> String {
