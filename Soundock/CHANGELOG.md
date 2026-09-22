@@ -35,6 +35,28 @@ Zoomアプリ、Meet（Firefox・Chrome）とGPT-Liveでの利用を確認済み
 - 共有メモリ更新後の音声再開、診断CSVの列数不一致、書込み失敗と保存先の表示を修正
 - Developer ID署名・公証・staple済みpkgを作成
 
+## [0.1.2](https://github.com/kskwtnk/soundock/releases/tag/v0.1.2) - 診断用Preview
+
+`v0.1.1`で確認したQuickTimeへのマイク音・システム音声が届かない事象を、音声sampleを保存せずに入力経路の数値から切り分ける診断用previewです。
+
+- control service接続状態、マイクAUHAL callbackとsystem tap callbackの回数・framesを表示
+- App→Driver ringのgeneration、write/read位置、fillとtap ringのfill・overrunを表示
+- CSV診断の開始・停止を追加
+- `Soundock-0.1.2.pkg`、SHA-256 checksum、削除スクリプトを添付
+- `v0.1.1`の上へ導入して再起動し、QuickTimeで`Soundock Virtual Device`を録音して診断値を確認
+
+この版は無音問題を解決したものではなく、別Macでの診断値から原因を確定するためのpreviewです。
+
+## [0.1.1](https://github.com/kskwtnk/soundock/releases/tag/v0.1.1) - Preview
+
+`v0.1.0`で物理マイクの権限を要求できなかった問題を修正しました。
+
+- Soundock.appの署名に物理マイク入力用の`com.apple.security.device.audio-input` entitlementを追加
+- `Soundock-0.1.1.pkg`、SHA-256 checksum、削除スクリプトを添付
+- `v0.1.0`へ上書き導入後にMacを再起動し、物理マイクを選択してマイク許可を確認
+
+別Macでの物理マイク許可・実音声入力、clean machineでの新規導入・更新・削除、長時間安定性、Intel Macおよび複数macOSでの互換性は未確認です。
+
 ## [0.1.0]
 
 - global system-audio tap、入力使用processの自動除外、物理マイクとのmixを実装
