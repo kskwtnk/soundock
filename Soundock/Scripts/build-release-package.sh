@@ -102,6 +102,7 @@ fi
 /usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp \
   "$PAYLOAD_DRIVER"
 /usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp \
+  --identifier com.kskwtnk.soundock.driver-control \
   "$PAYLOAD_HELPER"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$PAYLOAD_APP"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$PAYLOAD_DRIVER"
