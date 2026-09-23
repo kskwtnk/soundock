@@ -72,7 +72,7 @@ sudo ./Soundock/Scripts/uninstall-soundock.sh --apply
 ## 変更時の確認
 
 共通mixの実機確認と音質診断は[検証手順](COMMON_MIX_VALIDATION.md)を使います。
-Soundock入力を使用しない別アプリの再生音は取り込みません。
+初期設定の「すべてのシステム音」は別アプリの再生音も取り込みます。「Soundockを入力にしているものだけ」では取り込みません。
 
 管理者権限なしでhelperの接続・共有メモリを確認する場合は`./Soundock/Scripts/test-control-service.sh`を使います。
 この試験はGUIのlaunchd領域に一時serviceを登録・削除します。

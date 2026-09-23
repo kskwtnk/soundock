@@ -347,13 +347,14 @@ void SoundockSystemTapDestroy(SoundockSystemTap *tap)
     }
 }
 
-bool SoundockSystemTapStartIncludingProcesses(
+bool SoundockSystemTapStart(
     SoundockSystemTap *tap,
     const AudioObjectID *processes,
-    uint32_t process_count
+    uint32_t process_count,
+    bool capture_all
 ) API_AVAILABLE(macos(14.2))
 {
-    if(tap == NULL || processes == NULL || process_count == 0u)
+    if(tap == NULL || (!capture_all && (processes == NULL || process_count == 0u)))
     {
         return false;
     }
@@ -381,14 +382,14 @@ bool SoundockSystemTapStartIncludingProcesses(
         }
         [process_objects addObject:@(processes[index])];
     }
-    CATapDescription *description =
-        [[CATapDescription alloc] initStereoMixdownOfProcesses:process_objects];
-    // The inclusive-stem fixture verifies this direction. A single tap now
-    // mixes every active virtual-input consumer output into one common signal.
-    description.exclusive = NO;
+    CATapDescription *description = capture_all
+        ? [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[]]
+        : [[CATapDescription alloc] initStereoMixdownOfProcesses:process_objects];
+    description.exclusive = capture_all;
     description.mixdown = YES;
     description.mono = NO;
-    description.name = @"Soundock Active Consumer Mix Tap";
+    description.name = capture_all
+        ? @"Soundock Global Mix Tap" : @"Soundock Active Consumer Mix Tap";
     description.UUID = [NSUUID UUID];
     description.privateTap = YES;
     description.muteBehavior = CATapUnmuted;
@@ -478,7 +479,7 @@ bool SoundockSystemTapStartIncludingProcesses(
     }
 
     os_log_info(OS_LOG_DEFAULT,
-                "Soundock inclusive tap ready processes %u tap %u aggregate %u exclusive %d "
+                "Soundock tap ready processes %u tap %u aggregate %u exclusive %d "
                 "tap-uid %{public}@ description-uuid %{public}@",
                 process_count, tap->tap_id, tap->aggregate_id, description.exclusive,
                 tap_uid, description.UUID.UUIDString);
@@ -612,7 +613,7 @@ void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *r)
         free(r);
     }
 }
-bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone)
+bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone, bool capture_all)
 {
     if (!r)
         return false;
@@ -627,7 +628,7 @@ bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone)
         return false;
     }
     bool ok = true;
-    for (unsigned i = 0; i < r->snapshot.count; i++)
+    for (unsigned i = 0; !capture_all && i < r->snapshot.count; i++)
     {
         int32_t pid = r->snapshot.clients[i].pid;
         bool exists = false;
@@ -659,7 +660,7 @@ bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone)
                     r->snapshot.generation);
     }
 
-    if(ok && r->count > 0u)
+    if(ok && r->snapshot.count > 0u)
     {
         SoundockCommonCaptureRoute *route = &r->common;
         route->client = r->client;
@@ -686,8 +687,8 @@ bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone)
                     route->control);
             }
             if(@available(macOS 14.2, *))
-                route->running = SoundockSystemTapStartIncludingProcesses(
-                    route->tap, r->processes, r->count);
+                route->running = SoundockSystemTapStart(
+                    route->tap, r->processes, r->count, capture_all);
             else
                 r->last_error = kAudioHardwareUnsupportedOperationError;
             if(!route->running)
@@ -696,7 +697,7 @@ bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone)
                 if(r->last_error == noErr)
                     r->last_error = SoundockSystemTapGetLastError(route->tap);
                 os_log_error(OS_LOG_DEFAULT,
-                             "Soundock common inclusive route unavailable processes %u error %d",
+                             "Soundock common route unavailable processes %u error %d",
                              r->count, (int)SoundockSystemTapGetLastError(route->tap));
                 ok = false;
             }
@@ -746,12 +747,11 @@ bool SoundockCaptureRoutesChanged(SoundockCaptureRoutes *r)
                     return true;
             }
         }
-        if(r->count > 0u && !r->common.running)
+        if(r->snapshot.count > 0u && !r->common.running)
             return true;
     }
     return false;
 }
-uint32_t SoundockCaptureRoutesProcessCount(SoundockCaptureRoutes *r) { return r ? r->count : 0; }
 uint32_t SoundockCaptureRoutesGetFailureFlags(const SoundockCaptureRoutes *r)
 {
     return r ? r->failure_flags : SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING;

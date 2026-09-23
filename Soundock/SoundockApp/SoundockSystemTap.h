@@ -33,10 +33,9 @@ SoundockSystemTap *SoundockSystemTapCreate(
 );
 void SoundockSystemTapDestroy(SoundockSystemTap *tap);
 
-// Non-RT. Captures a stereo mix of only the specified Core Audio process
-// AudioObjectIDs. The arguments are never PIDs.
-bool SoundockSystemTapStartIncludingProcesses(
-    SoundockSystemTap *, const AudioObjectID *, uint32_t)
+// Non-RT. In scoped mode, process IDs are Core Audio AudioObjectIDs, never PIDs.
+bool SoundockSystemTapStart(
+    SoundockSystemTap *, const AudioObjectID *, uint32_t, bool capture_all)
     API_AVAILABLE(macos(14.2));
 
 // When no physical microphone is selected, the tap is the sole producer for
@@ -69,9 +68,8 @@ typedef struct SoundockCaptureRoutes SoundockCaptureRoutes;
 SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *);
 void SoundockCaptureRoutesStop(SoundockCaptureRoutes *);
 void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *);
-bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *, bool microphone);
+bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *, bool microphone, bool capture_all);
 bool SoundockCaptureRoutesChanged(SoundockCaptureRoutes *);
-uint32_t SoundockCaptureRoutesProcessCount(SoundockCaptureRoutes *);
 uint32_t SoundockCaptureRoutesGetFailureFlags(const SoundockCaptureRoutes *);
 OSStatus SoundockCaptureRoutesGetLastError(const SoundockCaptureRoutes *);
 // Non-RT aggregate snapshot. It contains metrics and identities only; PCM is

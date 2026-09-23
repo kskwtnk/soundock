@@ -16,6 +16,12 @@ struct ContentView: View {
             }
         }
 
+        Picker("再生音", selection: $model.captureMode) {
+            ForEach(RouterViewModel.CaptureMode.allCases, id: \.self) { mode in
+                Text(mode.title).tag(mode)
+            }
+        }
+
         if !actionableStatusMessages.isEmpty || model.errorMessage != nil {
             Divider()
             ForEach(actionableStatusMessages, id: \.self) { message in
