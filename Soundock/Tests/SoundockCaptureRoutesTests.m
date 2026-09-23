@@ -217,7 +217,7 @@ int main(void)
         for(unsigned microphone = 0u; microphone < 2u; ++microphone)
         {
             const unsigned before = descriptions;
-            assert(SoundockCaptureRoutesConfigure(routes, microphone != 0u));
+            assert(SoundockCaptureRoutesConfigure(routes, microphone != 0u, false));
             assert(descriptions == before + 1u);
             AssertIncludedProcesses((AudioObjectID[]){1010u, 1011u, 1012u}, 3u);
             SimulateCommonSystem(routes);
@@ -232,7 +232,7 @@ int main(void)
         fail_resolution = true;
         const unsigned before_failed_resolution = descriptions;
         assert(SoundockCaptureRoutesChanged(routes));
-        assert(!SoundockCaptureRoutesConfigure(routes, true));
+        assert(!SoundockCaptureRoutesConfigure(routes, true, false));
         assert(descriptions == before_failed_resolution);
         float mic[8] = { 0.5f };
         float output[8] = { 0 };
@@ -248,7 +248,7 @@ int main(void)
         };
         InstallSnapshot(client, single);
         const unsigned before_single = descriptions;
-        assert(SoundockCaptureRoutesConfigure(routes, false));
+        assert(SoundockCaptureRoutesConfigure(routes, false, false));
         assert(descriptions == before_single + 1u);
         AssertIncludedProcesses((AudioObjectID[]){1010u}, 1u);
         SimulateCommonSystem(routes);

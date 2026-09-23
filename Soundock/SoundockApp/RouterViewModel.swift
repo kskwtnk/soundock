@@ -35,6 +35,18 @@ private final class DebugDiagnosticsRecorder {
 
 @MainActor
 final class RouterViewModel: ObservableObject {
+    enum CaptureMode: String, CaseIterable {
+        case soundockUsers
+        case allSystemAudio
+
+        var title: String {
+            switch self {
+            case .soundockUsers: "Soundockを入力にしているものだけ"
+            case .allSystemAudio: "すべてのシステム音"
+            }
+        }
+    }
+
     enum MicrophonePermissionState: String {
         case notRequired = "Not required"
         case notDetermined = "Not determined"
@@ -57,8 +69,15 @@ final class RouterViewModel: ObservableObject {
             if !isRefreshingDevices { configureInputRouter() }
         }
     }
+    @Published var captureMode: CaptureMode {
+        didSet {
+            defaults.set(captureMode.rawValue, forKey: Keys.captureMode)
+            configureInputRouter()
+        }
+    }
     private enum Keys {
         static let inputUID = "selectedPhysicalInputUID"
+        static let captureMode = "captureMode"
     }
 
     private let defaults: UserDefaults
@@ -76,6 +95,7 @@ final class RouterViewModel: ObservableObject {
     )
     private var isRefreshingDevices = false
     private var activeInputUID = ""
+    private var activeCaptureMode: CaptureMode = .soundockUsers
     private var activeGeneration: UInt64 = 0
     private var hasConfiguredRoutes = false
 #if DEBUG
@@ -87,6 +107,8 @@ final class RouterViewModel: ObservableObject {
         ringClient = SoundockAppRingClientCreate()
         captureRoutes = SoundockCaptureRoutesCreate(ringClient)
         selectedInputUID = defaults.string(forKey: Keys.inputUID) ?? ""
+        captureMode = CaptureMode(rawValue: defaults.string(forKey: Keys.captureMode) ?? "")
+            ?? .soundockUsers
         if let ringClient {
             _ = SoundockAppRingClientStart(ringClient)
         }
@@ -389,9 +411,11 @@ final class RouterViewModel: ObservableObject {
         var consumers = SoundockConsumerSnapshot()
         let generation = SoundockAppRingClientCopyConsumers(ringClient, &consumers)
             ? consumers.generation : 0
-        if !force, driverInstalled, activeInputUID == selectedInputUID, hasConfiguredRoutes,
+        if !force, driverInstalled, activeInputUID == selectedInputUID,
+           activeCaptureMode == captureMode, hasConfiguredRoutes,
            activeGeneration == generation { return }
-        let sourceChanged = hasConfiguredRoutes && (force || activeInputUID != selectedInputUID)
+        let sourceChanged = hasConfiguredRoutes &&
+            (force || activeInputUID != selectedInputUID || activeCaptureMode != captureMode)
         if sourceChanged && activeGeneration == generation {
             // Revoke delivery before draining/stopping sources.
             _ = SoundockAppRingClientRequestGenerationReset(ringClient)
@@ -425,10 +449,11 @@ final class RouterViewModel: ObservableObject {
             return
         }
         do {
-            let ready = SoundockCaptureRoutesConfigure(captureRoutes, wantsMicrophone)
+            let ready = SoundockCaptureRoutesConfigure(
+                captureRoutes, wantsMicrophone, captureMode == .allSystemAudio)
             systemAudioCaptureFailureFlags = SoundockCaptureRoutesGetFailureFlags(captureRoutes)
             systemAudioCaptureLastError = SoundockCaptureRoutesGetLastError(captureRoutes)
-            if SoundockCaptureRoutesProcessCount(captureRoutes) > 0 && wantsMicrophone {
+            if ready && consumers.count > 0 && wantsMicrophone {
                 guard let device = inputDevices.first(where: { $0.uid == selectedInputUID }),
                       let deviceID = try service.prepareMVPInput(device) else {
                     throw AudioInputRouterError.unsupportedFormat("48 kHz入力が必要です。")
@@ -444,6 +469,7 @@ final class RouterViewModel: ObservableObject {
                 inputRouter.stop()
             }
             activeInputUID = selectedInputUID
+            activeCaptureMode = captureMode
             activeGeneration = generation
             hasConfiguredRoutes = true
             inputRouterState = ready ? .running : .unavailable("システム音声または入力processを利用できません。")
