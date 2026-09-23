@@ -70,6 +70,7 @@ final class RouterViewModel: ObservableObject {
     private var inputPropertyListener: AudioObjectPropertyListenerBlock?
     private var monitoredInputDeviceID = AudioDeviceID(kAudioObjectUnknown)
     private var microphonePermissionRequestInFlight = false
+    private var refreshTimer: AnyCancellable?
     private var controlObservation = SoundockControlObservation(
         state: kSoundockAppRingClientStopped.rawValue
     )
@@ -91,6 +92,9 @@ final class RouterViewModel: ObservableObject {
         }
         refresh()
         installDeviceListListener()
+        refreshTimer = Timer.publish(every: 1, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in self?.refreshRouterStatus() }
     }
 
     deinit {
