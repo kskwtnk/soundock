@@ -45,11 +45,11 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・自�
 ## アンインストール
 
 Release添付の`uninstall-soundock-<version>.sh`をダウンロードし、内容を確認して実行します。
-以下はv0.3.0の例です。
+以下はv0.4.0の例です。
 
 ```sh
 cd ~/Downloads
-sudo /bin/sh ./uninstall-soundock-0.3.0.sh --apply
+sudo /bin/sh ./uninstall-soundock-0.4.0.sh --apply
 ```
 
 配布版app、driver、helper、LaunchDaemonを削除した後、Macを再起動します。

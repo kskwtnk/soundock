@@ -23,7 +23,8 @@ Zoomアプリ、Meet（Firefox・Chrome）での利用を確認しています�
 メニューバー常駐、メニューからのマイク選択・状態表示・終了をユーザーが実機で確認済みです。
 
 自動検証はmacOS 26.7 / Xcode 27.0 / macOS 27.0 SDKで、host test、Debug app/driver/helperのbuild・ad-hoc署名、共通mix fixtureのbuildを確認済みです。
-「すべてのシステム音」モードはDebug appのbuildを確認済みです。ユーザーがMeetとGPT-Liveを使い、基本的な音声到達を実機で確認しました。配布pkgでの確認は未実施です。
+「すべてのシステム音」モードはDebug appのbuildを確認済みです。ユーザーがMeetとGPT-Liveを使い、基本的な音声到達を実機で確認しました。
+v0.4.0の公証済み配布pkgは2026-09-23にユーザーが導入・再起動し、appとdriverの`0.4.0 (4)`表示とMeet・GPT-Liveの音声到達を確認しました。新規導入・削除は未確認です。
 
 ## 利用上の制約
 
@@ -39,7 +40,7 @@ Zoomアプリ、Meet（Firefox・Chrome）での利用を確認しています�
 
 ## 配布状態
 
-[v0.3.0](https://github.com/kskwtnk/soundock/releases/tag/v0.3.0)を公開済みです。
+[v0.4.0](https://github.com/kskwtnk/soundock/releases/tag/v0.4.0)を公開済みです。
 Developer ID署名・公証・staple済みのpkg、削除スクリプト、checksumを配布しています。
 
 音声経路は[構成](ARCHITECTURE.md)、変更時の確認方法は[共通mixの検証](COMMON_MIX_VALIDATION.md)を参照してください。
