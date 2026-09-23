@@ -23,7 +23,7 @@ Zoomアプリ、Meet（Firefox・Chrome）での利用を確認しています�
 メニューバー常駐、メニューからのマイク選択・状態表示・終了をユーザーが実機で確認済みです。
 
 自動検証はmacOS 26.7 / Xcode 27.0 / macOS 27.0 SDKで、host test、Debug app/driver/helperのbuild・ad-hoc署名、共通mix fixtureのbuildを確認済みです。
-「すべてのシステム音」モードはDebug appのbuildを確認済みで、実機での音声到達は未確認です。
+「すべてのシステム音」モードはDebug appのbuildを確認済みです。ユーザーがMeetとGPT-Liveを使い、基本的な音声到達を実機で確認しました。配布pkgでの確認は未実施です。
 
 ## 利用上の制約
 
@@ -33,6 +33,7 @@ Zoomアプリ、Meet（Firefox・Chrome）での利用を確認しています�
 - 共通音声には自己音も含み、echoの抑制は各アプリの処理に依存する
 - 現行の音声経路にはmacOS 14.2以降が必要
 - 音声取得の準備失敗時はmicだけの正常継続を保証しない
+- 設定変更後に一時的な無音を観測したことがある。再現せず、原因は未確定
 - 配布pkgはApple Silicon向け
   - helperがarm64のみのためIntel Macでは利用できない
 
