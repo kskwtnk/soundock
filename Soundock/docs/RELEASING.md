@@ -1,7 +1,7 @@
 # 配布する場合の手順
 
 署名済みpkgの作成・公証・公開手順です。
-コマンドはv0.3.0（app/driver version `0.3.0`、build `3`）を例にしています。
+コマンドはv0.4.0（app/driver version `0.4.0`、build `4`）を例にしています。
 新しいリリースではversionとbuild番号を置き換えてください。
 
 ## 前提とビルド
@@ -38,7 +38,7 @@ host testとDebug build・署名を確認します。
 ```sh
 SOUNDOCK_DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
 SOUNDOCK_DEVELOPER_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
-./Soundock/Scripts/build-release-package.sh 0.3.0
+./Soundock/Scripts/build-release-package.sh 0.4.0
 ```
 
 scriptはhost test、Release app/driver/helperのbuild・署名、版・識別子・pkg署名・更新policyを検査します。
@@ -50,12 +50,12 @@ helperはbuild機のarchitecture向けで、現在のpkgはApple Silicon向け�
 同じdirectoryから公証・stapleと配布物の検証を行います。
 
 ```sh
-xcrun notarytool submit Soundock/.build/releases/Soundock-0.3.0.pkg \
+xcrun notarytool submit Soundock/.build/releases/Soundock-0.4.0.pkg \
   --keychain-profile "SoundockNotary" --wait
-xcrun stapler staple Soundock/.build/releases/Soundock-0.3.0.pkg
-xcrun stapler validate Soundock/.build/releases/Soundock-0.3.0.pkg
-pkgutil --check-signature Soundock/.build/releases/Soundock-0.3.0.pkg
-spctl --assess --type install --verbose=4 Soundock/.build/releases/Soundock-0.3.0.pkg
+xcrun stapler staple Soundock/.build/releases/Soundock-0.4.0.pkg
+xcrun stapler validate Soundock/.build/releases/Soundock-0.4.0.pkg
+pkgutil --check-signature Soundock/.build/releases/Soundock-0.4.0.pkg
+spctl --assess --type install --verbose=4 Soundock/.build/releases/Soundock-0.4.0.pkg
 ```
 
 公証の`Accepted`を確認してからstapleし、ticket・署名・Gatekeeper評価の成功を確認します。
@@ -63,8 +63,8 @@ spctl --assess --type install --verbose=4 Soundock/.build/releases/Soundock-0.3.
 
 ```sh
 cd Soundock/.build/releases
-shasum -a 256 Soundock-0.3.0.pkg uninstall-soundock-0.3.0.sh > Soundock-0.3.0.sha256
-shasum -a 256 -c Soundock-0.3.0.sha256
+shasum -a 256 Soundock-0.4.0.pkg uninstall-soundock-0.4.0.sh > Soundock-0.4.0.sha256
+shasum -a 256 -c Soundock-0.4.0.sha256
 ```
 
 ## 配布するpkgの確認
@@ -85,7 +85,7 @@ Apple Silicon搭載Mac、macOS 14.2以降、48 kHz出力と対応mic、ヘッド
 ./Soundock/Scripts/verify-installed.sh --release
 ```
 
-表示されるapp/driverの両方が`0.3.0 (3)`であることも確認します。
+表示されるapp/driverの両方が`0.4.0 (4)`であることも確認します。
 helperは作成Macで次のchecksumを比較できます。
 
 ```sh
@@ -106,7 +106,7 @@ Debug app、`.build`全体、診断PCM、会議録音、個人設定・認証情
 削除は利用者がダウンロード先で実行し、その後Macを再起動します。
 
 ```sh
-sudo /bin/sh ./uninstall-soundock-0.3.0.sh --apply
+sudo /bin/sh ./uninstall-soundock-0.4.0.sh --apply
 ```
 
 Debug版は残ります。
