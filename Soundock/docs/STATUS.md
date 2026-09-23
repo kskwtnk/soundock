@@ -7,7 +7,7 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物�
 
 ## 備えている機能
 
-- 入力専用の`Soundock Virtual Device`を1台公開
+- 入力専用の`Soundock`を1台公開
   - 48 kHz、2 ch、interleaved Float32 PCM
 - Soundock入力を実使用中のprocessを自動検出し、その再生音と選択した物理マイクを共通の音声にする
 - 全利用アプリに同じ音声を渡す。物理マイクは「なし」も選択でき、通常の出力先は変更しない

@@ -60,4 +60,4 @@ fi
 /usr/bin/install -o root -g wheel -m 644 "$PLIST_SOURCE" "$PLIST_TARGET"
 
 echo "Installed development driver and helper only. Production Soundock paths were not changed."
-echo "Restart macOS before using Soundock Dev Virtual Device."
+echo "Restart macOS before using Soundock Dev."

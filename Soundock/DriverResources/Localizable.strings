@@ -5,8 +5,8 @@ Abstract:
 Localized strings displayed by the device.
 */
 
-DeviceName = "Soundock Virtual Device";
-DeviceNameDev = "Soundock Dev Virtual Device";
+DeviceName = "Soundock";
+DeviceNameDev = "Soundock Dev";
 InputStreamName = "Soundock Virtual Input";
 ManufacturerName = "Soundock";
 MasterElementName = "Master";

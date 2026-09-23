@@ -76,7 +76,7 @@ Apple Silicon搭載Mac、macOS 14.2以降、48 kHz出力と対応mic、ヘッド
 |---|---|
 | 新規導入 | pkgをFinderから導入して再起動。appと仮想入力が現れ、権限を許可できる。 |
 | 更新 | 既存appと音声アプリを終了し、pkg一式を上書き導入して再起動。app/driver/helperが同じ配布物に揃う。 |
-| 音声 | [共通mixの実アプリ確認](COMMON_MIX_VALIDATION.md)で、会議相手・mic・GPTの声の到達と聴感を確認する。入力名は`Soundock Virtual Device`を使う。 |
+| 音声 | [共通mixの実アプリ確認](COMMON_MIX_VALIDATION.md)で、会議相手・mic・GPTの声の到達と聴感を確認する。入力名は`Soundock`を使う。 |
 | 削除 | 添付scriptで削除して再起動。配布版app・仮想入力・helper・LaunchDaemonが残らない。 |
 
 ソースの`Soundock/`から導入されたチャンネルと署名を確認できます。
