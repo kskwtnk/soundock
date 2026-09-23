@@ -95,7 +95,7 @@ static AudioDeviceID SoundockDevDevice(void)
         "translate Soundock Dev UID");
     if(device == kAudioObjectUnknown)
     {
-        fprintf(stderr, "Soundock Dev Virtual Device is not installed.\n");
+        fprintf(stderr, "Soundock Dev is not installed.\n");
         exit(1);
     }
     return device;

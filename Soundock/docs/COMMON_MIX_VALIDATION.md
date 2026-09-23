@@ -9,7 +9,7 @@
 - macOS 14.2以降、通常出力48 kHz、低音量のヘッドホン
 - 同じsourceからDebug app/driver/helperをbuildし、必要な導入とMac再起動を完了
 - Soundock Devを起動し、マイクを「なし」にする。System Audio Recordingを許可する
-- Soundock Dev Virtual Deviceを使用する他のアプリを終了する
+- Soundock Devを使用する他のアプリを終了する
 
 導入方法は[開発ガイド](DEVELOPMENT.md)を参照してください。リポジトリ直下で実行します。
 
@@ -30,12 +30,12 @@ PASS: both clients received the common active-consumer mix
 ## ビデオ会議アプリとGPT-Live
 
 1. 2台の端末で同じビデオ会議に参加する。Soundock側はヘッドホンを使い、もう一方を会議相手役にする
-2. Soundockで物理micを選び、ビデオ会議アプリとChatGPTの入力を両方`Soundock Dev Virtual Device`にする
+2. Soundockで物理micを選び、ビデオ会議アプリとChatGPTの入力を両方`Soundock Dev`にする
 3. 会議相手・Soundock側のmic・GPT-Liveの返答を順に発生させ、必要な相手へ届くことを確認する
 4. 会議のみ→ChatGPT起動→Live待機→Live発話→発話終了→ChatGPT停止を通して、持続的な歪み・音切れがないことを聴く
 5. 会議相手に自己音が繰り返し返らず、GPTが自身の返答を再認識しないことを確認する
 
-公開版では入力名を`Soundock Virtual Device`に置き換えます。
+公開版では入力名を`Soundock`に置き換えます。
 echoの抑制は各アプリの処理にも依存します。
 
 ## Debug限定の音質診断
@@ -49,7 +49,7 @@ echoの抑制は各アプリの処理にも依存します。
 - 同じsourceのDebug app/driver/helperを用意し、必要な導入・再起動を完了
 - System Audio RecordingとMicrophoneを許可し、ヘッドホンを使用
 - Soundock、Soundock Dev、ビデオ会議アプリ、ChatGPT、Codexデスクトップを終了
-- 利用アプリの入力をSoundock Dev Virtual Deviceへ設定済み
+- 利用アプリの入力をSoundock Devへ設定済み
 
 リポジトリ直下で実行します。
 

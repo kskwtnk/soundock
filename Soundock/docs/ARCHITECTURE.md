@@ -66,7 +66,7 @@ coreaudiod内のdriverからCore Audio client HAL APIを呼びません。
 | Driver bundle ID | `com.kskwtnk.soundock.driver` | `com.kskwtnk.soundock.driver.dev` |
 | Driver bundle | `SoundockDriver.driver` | `SoundockDevDriver.driver` |
 | Device UID | `com.kskwtnk.soundock.device` | `com.kskwtnk.soundock.device.dev` |
-| 表示名 | `Soundock Virtual Device` | `Soundock Dev Virtual Device` |
+| 表示名 | `Soundock` | `Soundock Dev` |
 | Mach service | `com.kskwtnk.soundock.driver-control` | `com.kskwtnk.soundock.driver-control.dev` |
 
 配布版のBox UIDは`com.kskwtnk.soundock.box`、Model UIDは`com.kskwtnk.soundock.device-model`です。

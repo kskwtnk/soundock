@@ -121,7 +121,7 @@ capture_phase microphone-only \
 capture_phase system-plus-microphone \
   "物理マイクを選択したまま、音割れのないシステム音声を再生し、一定の調子で話してください。"
 capture_phase meet-only \
-  "ビデオ会議アプリだけを起動し、入力にSoundock Dev Virtual Deviceを選択して、マイク音声と会議相手の音声を流してください。"
+  "ビデオ会議アプリだけを起動し、入力にSoundock Devを選択して、マイク音声と会議相手の音声を流してください。"
 capture_phase chatgpt-open \
   "ChatGPTを起動しますが、GPT-Liveは開始しないでください。ビデオ会議アプリでは直前と同じ音声状態を保ってください。"
 capture_phase gpt-live-idle \
