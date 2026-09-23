@@ -8,7 +8,7 @@
 
 - macOS 14.2以降、通常出力48 kHz、低音量のヘッドホン
 - 同じsourceからDebug app/driver/helperをbuildし、必要な導入とMac再起動を完了
-- Soundock Devを起動し、マイクを「なし」にする。System Audio Recordingを許可する
+- Soundock Devを起動し、再生音を「Soundockを入力にしているものだけ」、マイクを「なし」にする。System Audio Recordingを許可する
 - Soundock Devを使用する他のアプリを終了する
 
 導入方法は[開発ガイド](DEVELOPMENT.md)を参照してください。リポジトリ直下で実行します。
@@ -59,7 +59,7 @@ echoの抑制は各アプリの処理にも依存します。
 
 案内に従って音源とアプリの状態を切り替え、各10秒保持します。
 systemのみの段階では、入力も開いている診断process自身が440 Hzを再生します。
-別の再生アプリを使う場合も、Soundock入力を実使用中である必要があります。
+初期設定で別の再生アプリを使う場合も、Soundock入力を実使用中である必要があります。
 
 結果は`Soundock/.build/live-quality-results/<timestamp>/`へ保存します。
 `timeline.jsonl`にapp・probe・phase markerをまとめ、`summary.txt`に各段階の差分を出力します。
