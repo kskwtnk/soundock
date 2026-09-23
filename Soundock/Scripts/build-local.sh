@@ -8,11 +8,11 @@ SIGN_IDENTITY=${SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY:--}
 /bin/sh "$SCRIPT_DIR/test-host.sh"
 SOUNDOCK_SIGN_IDENTITY="$SIGN_IDENTITY" "$SCRIPT_DIR/build-control-service.sh" --dev
 
-xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \
+xcodebuild -quiet -project "$PROJECT_DIR/Soundock.xcodeproj" \
   -scheme Soundock -configuration Debug -sdk macosx \
   -derivedDataPath "$PROJECT_DIR/.build/app" CODE_SIGNING_ALLOWED=NO build
 
-xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \
+xcodebuild -quiet -project "$PROJECT_DIR/Soundock.xcodeproj" \
   -scheme SoundockDriver -configuration Debug -sdk macosx \
   -derivedDataPath "$PROJECT_DIR/.build/driver" CODE_SIGNING_ALLOWED=NO build
 
