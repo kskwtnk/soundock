@@ -1,6 +1,6 @@
 # プロトタイプの現状
 
-更新日: 2026-09-22
+更新日: 2026-09-23
 
 Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物理マイク・GPTの音声を共有できます。
 物理マイクを選び、両アプリの入力をSoundockにすることで目的を満たしており、現状でプロトタイプとして完成しています。
@@ -20,6 +20,7 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物�
 ビデオ会議アプリとGPT-Liveの双方向の音声到達・聴感品質をユーザーが確認済みです。
 Zoomアプリ、Meet（Firefox・Chrome）での利用を確認しています。
 既存の実機記録はmacOS 26.6.2・Apple Silicon・48 kHz出力・ヘッドホンです。
+メニューバー常駐、メニューからのマイク選択・状態表示・終了をユーザーが実機で確認済みです。
 
 自動検証はmacOS 26.7 / Xcode 27.0 / macOS 27.0 SDKで、host test、Debug app/driver/helperのbuild・ad-hoc署名、共通mix fixtureのbuildを確認済みです。
 

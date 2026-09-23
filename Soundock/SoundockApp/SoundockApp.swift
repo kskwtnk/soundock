@@ -9,6 +9,5 @@ struct SoundockApp: App {
             ContentView()
                 .environmentObject(model)
         }
-        .menuBarExtraStyle(.window)
     }
 }
