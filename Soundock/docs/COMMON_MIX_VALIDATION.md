@@ -59,7 +59,7 @@ echoの抑制は各アプリの処理にも依存します。
 
 案内に従って音源とアプリの状態を切り替え、各10秒保持します。
 systemのみの段階では、入力も開いている診断process自身が440 Hzを再生します。
-初期設定で別の再生アプリを使う場合も、Soundock入力を実使用中である必要があります。
+「Soundockを入力にしているものだけ」で別の再生アプリを使う場合も、Soundock入力を実使用中である必要があります。
 
 結果は`Soundock/.build/live-quality-results/<timestamp>/`へ保存します。
 `timeline.jsonl`にapp・probe・phase markerをまとめ、`summary.txt`に各段階の差分を出力します。

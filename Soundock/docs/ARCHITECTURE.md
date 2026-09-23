@@ -18,16 +18,16 @@ Soundock.app ─ XPC/Mach ─ system control helper ─ XPC/Mach ─ SoundockDri
 
 - 物理入力を列挙してUIDで選択を保存する
   - Soundock自身、Virtual device、Aggregate deviceは候補から除外する
-- 初期設定ではdriverが知らせるactive clientのPIDをprocess objectへ解決し、重複PIDをまとめて1本のprivate stereo tapに含める
-- 「すべてのシステム音」ではglobal stereo tapを使い、active clientのPID解決は取り込み条件にしない
-- 0 clientではtapを作らず、初期設定で1 processだけの場合も自身の再生音を含める
+- 初期設定の「すべてのシステム音」ではglobal stereo tapを使い、active clientのPID解決は取り込み条件にしない
+- 「Soundockを入力にしているものだけ」ではdriverが知らせるactive clientのPIDをprocess objectへ解決し、重複PIDをまとめて1本のprivate stereo tapに含める
+- 0 clientではtapを作らず、対象が1 processだけの場合も自身の再生音を含める
 - マイクが「なし」ならtap callbackが共通mixを直接全client ringへ書く
 - マイク選択時はtapがローカルSPSCへ書き、AUHAL callbackがマイクとmixして全client ringへ書く
   - producerは1つ
 - 48 kHz stereo Float32に正規化し、system全体とmicにそれぞれ既定gain 0.5を1回適用する
   - 非有限値を0にし、最終sampleを[-1, 1]へclampする
 
-初期設定でのprocess解決、またはtap・allocation・mappingの準備失敗時はmic配送gateも開きません。
+対象process限定モードでのprocess解決、またはtap・allocation・mappingの準備失敗時はmic配送gateも開きません。
 入力と再生が別processの場合の関連付けは推測せず、同一ブラウザ音声process内のタブは分離しません。
 通常の出力先は変更せず、仮想出力・mic monitoring・対象アプリ選択UIは持ちません。
 

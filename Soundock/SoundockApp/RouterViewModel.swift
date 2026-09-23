@@ -36,8 +36,8 @@ private final class DebugDiagnosticsRecorder {
 @MainActor
 final class RouterViewModel: ObservableObject {
     enum CaptureMode: String, CaseIterable {
-        case soundockUsers
         case allSystemAudio
+        case soundockUsers
 
         var title: String {
             switch self {
@@ -95,7 +95,7 @@ final class RouterViewModel: ObservableObject {
     )
     private var isRefreshingDevices = false
     private var activeInputUID = ""
-    private var activeCaptureMode: CaptureMode = .soundockUsers
+    private var activeCaptureMode: CaptureMode = .allSystemAudio
     private var activeGeneration: UInt64 = 0
     private var hasConfiguredRoutes = false
 #if DEBUG
@@ -108,7 +108,7 @@ final class RouterViewModel: ObservableObject {
         captureRoutes = SoundockCaptureRoutesCreate(ringClient)
         selectedInputUID = defaults.string(forKey: Keys.inputUID) ?? ""
         captureMode = CaptureMode(rawValue: defaults.string(forKey: Keys.captureMode) ?? "")
-            ?? .soundockUsers
+            ?? .allSystemAudio
         if let ringClient {
             _ = SoundockAppRingClientStart(ringClient)
         }
