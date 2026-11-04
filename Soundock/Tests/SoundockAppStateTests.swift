@@ -1,26 +1,27 @@
 @main
 struct SoundockAppStateTests {
     static func main() {
-        let stopped: UInt32 = 0
-        let connecting: UInt32 = 1
-        let connected: UInt32 = 2
-        var observation = SoundockControlObservation(state: stopped)
-        precondition(!observation.update(state: stopped, generation: 0))
-        precondition(observation.update(state: connecting, generation: 0))
-        precondition(observation.update(state: connected, generation: 1))
-        precondition(!observation.update(state: connected, generation: 1))
-        // Reproduce a reset that completes before the next one-second poll.
-        precondition(observation.update(state: connected, generation: 2))
-        precondition(!observation.update(state: connected, generation: 2))
-        // Missing stats must not cause repeated stop/start or forget the mapping.
-        precondition(!observation.update(state: connected, generation: 0))
-        precondition(!observation.update(state: connected, generation: 2))
-        // A slower reset is still observed normally.
-        precondition(observation.update(state: connecting, generation: 2))
-        precondition(observation.update(state: connected, generation: 3))
-        // Service restarts can reset the counter rather than increment it.
-        precondition(observation.update(state: connected, generation: 1))
-
+        let airPods = SoundockInputConfiguration(uid: "airpods", deviceID: 147, channels: 1, sampleRate: 24_000)
+        var failureGate = SoundockInputFailureGate()
+        precondition(failureGate.allows(airPods))
+        failureGate.record(airPods)
+        // Mapping changes and unrelated device notifications do not unblock a
+        // permanently failing microphone; only its identity/format or a user retry.
+        for _ in 0..<100 { precondition(!failureGate.allows(airPods)) }
+        precondition(failureGate.allows(SoundockInputConfiguration(
+            uid: "airpods", deviceID: 147, channels: 1, sampleRate: 16_000)))
+        precondition(failureGate.allows(SoundockInputConfiguration(
+            uid: "airpods", deviceID: 148, channels: 1, sampleRate: 24_000)))
+        failureGate.clear()
+        precondition(failureGate.allows(airPods))
+        // Temporary HAL errors get three attempts, never a notification-driven loop.
+        failureGate.record(airPods, permanent: false, now: 10)
+        precondition(!failureGate.allows(airPods, now: 11))
+        precondition(failureGate.allows(airPods, now: 12))
+        failureGate.record(airPods, permanent: false, now: 12)
+        precondition(failureGate.allows(airPods, now: 14))
+        failureGate.record(airPods, permanent: false, now: 14)
+        precondition(!failureGate.allows(airPods, now: 1000))
         print("App state regression tests passed")
     }
 }

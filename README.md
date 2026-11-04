@@ -9,7 +9,10 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・自�
 - Apple Silicon搭載Mac、macOS 14.2以降
 - インストール・アンインストールができる管理者アカウント
 - 「システムオーディオ録音」と「マイク」の許可
-- 48 kHzの音声出力、48 kHz対応のマイク、ヘッドホンまたはイヤホン
+- 48 kHzの音声出力、ヘッドホンまたはイヤホン
+- マイクを使用する場合は1chまたは2chの物理マイク
+
+v0.4.1では、物理マイクのサンプルレートを変更せず、24 kHzなどの入力を内部で48 kHzへ変換します。AirPodsでの実機確認は未実施です。
 
 ## インストールと使い方
 
@@ -45,11 +48,11 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・自�
 ## アンインストール
 
 Release添付の`uninstall-soundock-<version>.sh`をダウンロードし、内容を確認して実行します。
-以下はv0.4.0の例です。
+以下はv0.4.1の例です。
 
 ```sh
 cd ~/Downloads
-sudo /bin/sh ./uninstall-soundock-0.4.0.sh --apply
+sudo /bin/sh ./uninstall-soundock-0.4.1.sh --apply
 ```
 
 配布版app、driver、helper、LaunchDaemonを削除した後、Macを再起動します。

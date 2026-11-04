@@ -63,7 +63,7 @@ typedef struct SoundockCaptureDiagnosticsSnapshot {
     uint32_t process_object_ids[SOUNDOCK_MAX_CLIENTS];
 } SoundockCaptureDiagnosticsSnapshot;
 
-// Main/non-RT owner. Stop the single AUHAL writer before Stop/Configure/Destroy.
+// Serial non-RT owner. Stop AUHAL and drain its conversion writer before lifecycle changes.
 typedef struct SoundockCaptureRoutes SoundockCaptureRoutes;
 SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *);
 void SoundockCaptureRoutesStop(SoundockCaptureRoutes *);
@@ -76,7 +76,7 @@ OSStatus SoundockCaptureRoutesGetLastError(const SoundockCaptureRoutes *);
 // never retained. Returns false when routes are unavailable.
 bool SoundockCaptureRoutesGetDiagnostics(
     SoundockCaptureRoutes *, SoundockCaptureDiagnosticsSnapshot *);
-// Single AUHAL callback passes normalized stereo mic here.
+// Single conversion worker passes 48 kHz normalized stereo microphone PCM here.
 uint32_t SoundockCaptureRoutesWriteMicrophone(void *, const float *, uint32_t);
 
 #ifdef __cplusplus
