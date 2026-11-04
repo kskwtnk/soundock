@@ -1,3 +1,4 @@
+import AVFoundation
 import AudioToolbox
 import CoreAudio
 import Foundation
@@ -47,11 +48,11 @@ private struct AudioInputCaptureState {
 
 final class AudioInputRouter {
     private static let maxCallbackFrames: UInt32 = 4096
-    private static let sampleRate = 48_000.0
     private let realtimeObserver: OpaquePointer?
     private var audioUnit: AudioUnit?
     private var captureState: UnsafeMutablePointer<AudioInputCaptureState>?
     private var isInitialized = false
+    private var sampleConverter: MicrophoneSampleConverter?
 
     init() {
 #if DEBUG
@@ -74,9 +75,11 @@ final class AudioInputRouter {
     }
 #endif
 
-    func start(
+    // Preparation validates AUHAL and conversion before creating a process tap.
+    func prepare(
         deviceID: AudioDeviceID,
         inputChannels: UInt32,
+        sampleRate: Double,
         writer: AudioInputFrameWriter,
         writerContext: UnsafeMutableRawPointer? = nil
     ) throws {
@@ -84,14 +87,30 @@ final class AudioInputRouter {
 #if DEBUG
         SoundockRealtimeObserverReset(realtimeObserver)
 #endif
-
+        let converter = try MicrophoneSampleConverter(
+            sampleRate: sampleRate, writer: writer, writerContext: writerContext)
+        sampleConverter = converter
         try startPrepared(
             deviceID: deviceID,
             inputChannels: inputChannels,
-            writer: writer,
-            writerContext: writerContext
+            sampleRate: sampleRate,
+            writer: SoundockTapRingWriteFrames,
+            writerContext: UnsafeMutableRawPointer(converter.ring)
         )
     }
+
+    func start() throws {
+        guard let unit = audioUnit else { throw AudioInputRouterError.componentUnavailable }
+        sampleConverter?.start()
+        do {
+            try check(AudioOutputUnitStart(unit), "Starting the AUHAL input unit")
+        } catch {
+            stop()
+            throw error
+        }
+    }
+
+    var conversionError: String? { sampleConverter?.errorMessage }
 
     func stop() {
         if let unit = audioUnit {
@@ -101,6 +120,8 @@ final class AudioInputRouter {
             }
             _ = AudioComponentInstanceDispose(unit)
         }
+        sampleConverter?.stop()
+        sampleConverter = nil
         isInitialized = false
         audioUnit = nil
 
@@ -116,6 +137,7 @@ final class AudioInputRouter {
     private func startPrepared(
         deviceID: AudioDeviceID,
         inputChannels: UInt32,
+        sampleRate: Double,
         writer: AudioInputFrameWriter,
         writerContext: UnsafeMutableRawPointer?
     ) throws {
@@ -135,7 +157,7 @@ final class AudioInputRouter {
 
         do {
             audioUnit = unit
-            try configure(unit: unit, deviceID: deviceID, inputChannels: inputChannels)
+            try configure(unit: unit, deviceID: deviceID, inputChannels: inputChannels, sampleRate: sampleRate)
             try installInputCallback(
                 unit: unit,
                 inputChannels: inputChannels,
@@ -144,14 +166,13 @@ final class AudioInputRouter {
             )
             try check(AudioUnitInitialize(unit), "Initializing the AUHAL input unit")
             isInitialized = true
-            try check(AudioOutputUnitStart(unit), "Starting the AUHAL input unit")
         } catch {
             stop()
             throw error
         }
     }
 
-    private func configure(unit: AudioUnit, deviceID: AudioDeviceID, inputChannels: UInt32) throws {
+    private func configure(unit: AudioUnit, deviceID: AudioDeviceID, inputChannels: UInt32, sampleRate: Double) throws {
         var enableInput: UInt32 = 1
         try check(AudioUnitSetProperty(
             unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1,
@@ -171,7 +192,7 @@ final class AudioInputRouter {
         ), "Selecting the physical microphone")
 
         var format = AudioStreamBasicDescription(
-            mSampleRate: Self.sampleRate,
+            mSampleRate: sampleRate,
             mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: kAudioFormatFlagsNativeFloatPacked,
             mBytesPerPacket: inputChannels * UInt32(MemoryLayout<Float>.size),
@@ -302,4 +323,89 @@ private func soundockInputCaptureCallback(
 #endif
     _ = state.writer?(state.writerContext, stereo, inNumberFrames)
     return noErr
+}
+
+// The AUHAL callback only copies native-rate PCM to the existing SPSC ring.
+// Conversion and the single common-mix writer run on this non-realtime queue.
+final class MicrophoneSampleConverter {
+    let ring: OpaquePointer
+    private let queue = DispatchQueue(label: "com.kskwtnk.soundock.microphone-conversion", qos: .userInitiated)
+    private let converter: AVAudioConverter
+    private let input: AVAudioPCMBuffer
+    private let output: AVAudioPCMBuffer
+    private let writer: AudioInputFrameWriter
+    private let writerContext: UnsafeMutableRawPointer?
+    private var timer: DispatchSourceTimer?
+    private var failure: String?
+
+    init(sampleRate: Double, writer: @escaping AudioInputFrameWriter,
+         writerContext: UnsafeMutableRawPointer?) throws {
+        guard sampleRate.isFinite, sampleRate > 0,
+              let source = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                  sampleRate: sampleRate, channels: 2, interleaved: true),
+              let target = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                  sampleRate: 48_000, channels: 2, interleaved: true),
+              let converter = AVAudioConverter(from: source, to: target),
+              let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 4096),
+              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 4096),
+              let ring = SoundockTapRingCreate(16384) else {
+            throw AudioInputRouterError.unsupportedFormat("入力形式を48 kHzへ変換できません")
+        }
+        self.ring = ring
+        self.converter = converter
+        self.input = input
+        self.output = output
+        self.writer = writer
+        self.writerContext = writerContext
+    }
+
+    deinit {
+        stop()
+        SoundockTapRingDestroy(ring)
+    }
+
+    var errorMessage: String? { queue.sync { failure } }
+
+    func start() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(3), leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in self?.drain() }
+        self.timer = timer
+        timer.resume()
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+        queue.sync {} // Drain the sole writer before the route/context is freed.
+    }
+
+    // Also used by the device-free conversion regression check, without a timer.
+    func drain() {
+        guard failure == nil else { return }
+        // Bound each pass so stop/reconfiguration cannot wait for an endless producer.
+        for _ in 0..<16 {
+            var error: NSError?
+            output.frameLength = 0
+            let status = converter.convert(to: output, error: &error) { [self] requested, inputStatus in
+                let available = SoundockTapRingGetStats(ring).fill_frames
+                let frames = min(UInt32(available), min(requested, input.frameCapacity))
+                guard frames > 0, let samples = input.floatChannelData?[0] else {
+                    inputStatus.pointee = .noDataNow
+                    return nil
+                }
+                input.frameLength = SoundockTapRingReadFrames(UnsafeMutableRawPointer(ring), samples, frames)
+                inputStatus.pointee = input.frameLength > 0 ? .haveData : .noDataNow
+                return input.frameLength > 0 ? input : nil
+            }
+            if status == .error {
+                failure = error?.localizedDescription ?? "マイク音声の形式変換に失敗しました。"
+                return
+            }
+            if output.frameLength > 0, let samples = output.floatChannelData?[0] {
+                _ = writer(writerContext, samples, output.frameLength)
+            }
+            if status != .haveData { return }
+        }
+    }
 }

@@ -3,9 +3,9 @@
 ## 音声と制御の経路
 
 ```text
-選択した範囲の再生音 ─ process tap ─────────────────────┐
-                                                           ├─ 共通mix ─ 共有ring ─ cycle単位の複製 ─ 仮想入力
-選択した物理マイク  ────────── AUHAL ──────┘
+選択した範囲の再生音 ─ process tap ──────────────┐
+                                                                ├─ 共通mix ─ 共有ring ─ cycle単位の複製 ─ 仮想入力
+選択した物理マイク ─ AUHAL ─ native-rate ring ─ 48 kHz変換 ─┘
 
 Soundock.app ─ XPC/Mach ─ system control helper ─ XPC/Mach ─ SoundockDriver.driver
 ```
@@ -22,10 +22,15 @@ Soundock.app ─ XPC/Mach ─ system control helper ─ XPC/Mach ─ SoundockDri
 - 「Soundockを入力にしているものだけ」ではdriverが知らせるactive clientのPIDをprocess objectへ解決し、重複PIDをまとめて1本のprivate stereo tapに含める
 - 0 clientではtapを作らず、対象が1 processだけの場合も自身の再生音を含める
 - マイクが「なし」ならtap callbackが共通mixを直接全client ringへ書く
-- マイク選択時はtapがローカルSPSCへ書き、AUHAL callbackがマイクとmixして全client ringへ書く
-  - producerは1つ
+- マイク選択時はtapがローカルSPSCへ書く。AUHAL callbackは物理マイクの実際のサンプルレートで取得し、monoをstereoへ揃えて別の事前確保SPSCへ書く
+  - 非RTの専用queueで`AVAudioConverter`により48 kHzへ変換し、既存の共通mix処理から全client ringへ書く。producerはこの変換workerの1つ
+  - 物理マイクのサンプルレートは変更しない。converterとbufferは取得開始前に準備し、停止時はAUHALと変換workerをdrainしてから経路を破棄する
 - 48 kHz stereo Float32に正規化し、system全体とmicにそれぞれ既定gain 0.5を1回適用する
   - 非有限値を0にし、最終sampleを[-1, 1]へclampする
+
+経路の作成・開始・停止・破棄はUIとは別の直列queueで実行します。設定中の通知は最新の選択へまとめ、古い結果をUIへ反映しません。
+マイクの形式確認とAUHAL・converterの準備はtap作成前に行います。同じ入力形式の恒久的な失敗は、mappingの世代変更や内部デバイスの変更通知では再試行しません。HALの一時的な失敗は2秒以上間隔を空けて最大3回試し、入力の識別・形式・接続状態の変更、またはユーザーによる再選択で再判定します。
+音源または稼働中のtapの構成が変わる場合は、古い配送bankを1回無効化し、新しいgenerationを受け取ってから再開します。
 
 対象process限定モードでのprocess解決、またはtap・allocation・mappingの準備失敗時はmic配送gateも開きません。
 入力と再生が別processの場合の関連付けは推測せず、同一ブラウザ音声process内のタブは分離しません。

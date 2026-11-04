@@ -33,6 +33,214 @@ private final class DebugDiagnosticsRecorder {
 }
 #endif
 
+struct AudioRouteSelection {
+    let inputUID: String
+    let captureAll: Bool
+    let driverInstalled: Bool
+    let permissionGranted: Bool
+    let retryRevision: UInt64
+}
+
+struct AudioRouteStatus {
+    var state: AudioInputRouterState = .stopped
+    var failureFlags: UInt32 = 0
+    var lastError: OSStatus = noErr
+    var inputDeviceID: AudioDeviceID = kAudioObjectUnknown
+    var inputSampleRate = 0.0
+#if DEBUG
+    var capture = SoundockCaptureDiagnosticsSnapshot()
+    var captureAvailable = false
+    var microphone: SoundockRealtimeSnapshot?
+#endif
+}
+
+// All lifecycle calls run on RouterViewModel's serial route queue. The UI never
+// waits for HAL device creation, source teardown or the microphone worker.
+final class AudioRouteController: @unchecked Sendable {
+    // Sendable is unchecked because these resources are confined to routeQueue.
+    private let queue: DispatchQueue
+    private let resolveInput: (String) throws -> SoundockInputConfiguration?
+    private let inputRouter = AudioInputRouter()
+    private var ringClient = SoundockAppRingClientCreate()
+    private var captureRoutes: OpaquePointer?
+    private var activeInput: SoundockInputConfiguration?
+    private var activeCaptureAll = true
+    private var activeGeneration: UInt64 = 0
+    private var activeRevision: UInt64 = 0
+    private var configured = false
+    private var retryAfter = 0.0
+    private var retryRevision: UInt64 = 0
+    private var failureGate = SoundockInputFailureGate()
+    private var inputFailureMessage = ""
+    private var status = AudioRouteStatus()
+
+    init(queue: DispatchQueue,
+         resolveInput: @escaping (String) throws -> SoundockInputConfiguration? = {
+             try AudioDeviceService().inputConfiguration(forUID: $0)
+         }) {
+        self.queue = queue
+        self.resolveInput = resolveInput
+        captureRoutes = SoundockCaptureRoutesCreate(ringClient)
+    }
+
+    func shutdown() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        inputRouter.stop()
+        SoundockCaptureRoutesDestroy(captureRoutes)
+        captureRoutes = nil
+        SoundockAppRingClientDestroy(ringClient)
+        ringClient = nil
+    }
+
+    func start() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        _ = SoundockAppRingClientStart(ringClient)
+    }
+
+    private func stop(revoke: Bool) {
+        if revoke && configured {
+            // Invalidate once before draining the old producer, never in a
+            // recurring failure handler. A new mapping arrives asynchronously.
+            _ = SoundockAppRingClientRequestGenerationReset(ringClient)
+        }
+        inputRouter.stop()
+        SoundockCaptureRoutesStop(captureRoutes)
+        configured = false
+    }
+
+    func update(_ selection: AudioRouteSelection) -> AudioRouteStatus {
+        dispatchPrecondition(condition: .onQueue(queue))
+        if retryRevision != selection.retryRevision {
+            retryRevision = selection.retryRevision
+            failureGate.clear()
+        }
+        updateRoutes(selection)
+#if DEBUG
+        status.captureAvailable = SoundockCaptureRoutesGetDiagnostics(captureRoutes, &status.capture)
+        status.microphone = inputRouter.diagnosticsSnapshot()
+#endif
+        return status
+    }
+
+    private func updateRoutes(_ selection: AudioRouteSelection) {
+        guard let ringClient else {
+            status.state = .unavailable("音声の共有メモリを作成できません。")
+            return
+        }
+        guard selection.driverInstalled else {
+            stop(revoke: true)
+            status = AudioRouteStatus()
+            return
+        }
+        guard selection.permissionGranted else {
+            stop(revoke: true)
+            failureGate.clear()
+            status.state = .permissionDenied
+            return
+        }
+        var consumers = SoundockConsumerSnapshot()
+        guard SoundockAppRingClientGetState(ringClient) == kSoundockAppRingClientConnected,
+              SoundockAppRingClientCopyConsumers(ringClient, &consumers) else {
+            stop(revoke: false)
+            if SoundockAppRingClientGetState(ringClient) == kSoundockAppRingClientFailed {
+                _ = SoundockAppRingClientStart(ringClient)
+            }
+            status.state = .connecting
+            return
+        }
+
+        var input: SoundockInputConfiguration?
+        do {
+            if !selection.inputUID.isEmpty {
+                input = try resolveInput(selection.inputUID)
+                guard input != nil else {
+                    throw AudioInputRouterError.unsupportedFormat("マイクが接続されていません")
+                }
+            }
+        } catch {
+            stop(revoke: true)
+            status.state = .failed(error.localizedDescription)
+            return
+        }
+        status.inputDeviceID = input?.deviceID ?? kAudioObjectUnknown
+        status.inputSampleRate = input?.sampleRate ?? 0
+        if let input, !failureGate.allows(input, now: ProcessInfo.processInfo.systemUptime) {
+            status.state = .failed(inputFailureMessage)
+            return
+        }
+        if let error = inputRouter.conversionError, let activeInput {
+            failureGate.record(activeInput)
+            inputFailureMessage = error
+            stop(revoke: true)
+            status.state = .failed(error)
+            return
+        }
+        let sameSource = activeInput == input && activeCaptureAll == selection.captureAll
+        if configured && sameSource && activeGeneration == consumers.generation {
+            // A transient tap failure may retry, but device-list notifications
+            // caused by our own aggregate must not accelerate that retry.
+            if ProcessInfo.processInfo.systemUptime < retryAfter && activeRevision == consumers.revision { return }
+            if !SoundockCaptureRoutesChanged(captureRoutes) { return }
+        }
+        if configured && status.state == .running && activeGeneration == consumers.generation {
+            stop(revoke: true)
+            status.state = .connecting
+            return
+        }
+        stop(revoke: false)
+        status.failureFlags = 0
+        status.lastError = noErr
+        do {
+            if let input {
+                guard input.isAlive else {
+                    throw AudioInputRouterError.unsupportedFormat("マイクが接続されていません")
+                }
+                guard input.sampleRate.isFinite && input.sampleRate > 0 else {
+                    throw AudioInputRouterError.unsupportedFormat("入力のサンプルレートを取得できません")
+                }
+                guard input.channels == 1 || input.channels == 2 else {
+                    throw AudioInputRouterError.unsupportedFormat("1または2チャンネルの入力が必要です")
+                }
+                if consumers.count > 0 {
+                    try inputRouter.prepare(
+                        deviceID: input.deviceID, inputChannels: UInt32(input.channels),
+                        sampleRate: input.sampleRate, writer: SoundockCaptureRoutesWriteMicrophone,
+                        writerContext: UnsafeMutableRawPointer(captureRoutes))
+                }
+            }
+            let ready = SoundockCaptureRoutesConfigure(
+                captureRoutes, input != nil, selection.captureAll)
+            status.failureFlags = SoundockCaptureRoutesGetFailureFlags(captureRoutes)
+            status.lastError = SoundockCaptureRoutesGetLastError(captureRoutes)
+            if ready && consumers.count > 0 && input != nil {
+                try inputRouter.start()
+            } else {
+                inputRouter.stop()
+            }
+            activeInput = input
+            activeCaptureAll = selection.captureAll
+            activeGeneration = consumers.generation
+            activeRevision = consumers.revision
+            configured = true
+            failureGate.clear()
+            retryAfter = ready ? 0 : ProcessInfo.processInfo.systemUptime + 5
+            status.state = ready ? .running : .unavailable("システム音声または入力processを利用できません。")
+        } catch {
+            if let input {
+                let permanent: Bool
+                if case AudioInputRouterError.coreAudio = error { permanent = false }
+                else { permanent = true }
+                failureGate.record(input, permanent: permanent, now: ProcessInfo.processInfo.systemUptime)
+            }
+            inputFailureMessage = error.localizedDescription
+            stop(revoke: false)
+            status.state = .failed(error.localizedDescription)
+            NSLog("Soundock microphone configuration failed: %@ (%@)",
+                error.localizedDescription, String(describing: error))
+        }
+    }
+}
+
 @MainActor
 final class RouterViewModel: ObservableObject {
     enum CaptureMode: String, CaseIterable {
@@ -65,12 +273,14 @@ final class RouterViewModel: ObservableObject {
 
     @Published var selectedInputUID: String {
         didSet {
+            selectionRevision &+= 1
             defaults.set(selectedInputUID, forKey: Keys.inputUID)
             if !isRefreshingDevices { configureInputRouter() }
         }
     }
     @Published var captureMode: CaptureMode {
         didSet {
+            selectionRevision &+= 1
             defaults.set(captureMode.rawValue, forKey: Keys.captureMode)
             configureInputRouter()
         }
@@ -82,36 +292,29 @@ final class RouterViewModel: ObservableObject {
 
     private let defaults: UserDefaults
     private let service = AudioDeviceService()
-    private let inputRouter = AudioInputRouter()
-    private let ringClient: OpaquePointer?
-    private let captureRoutes: OpaquePointer?
+    private let routeController: AudioRouteController
+    private let routeQueue = DispatchQueue(label: "com.kskwtnk.soundock.routes", qos: .userInitiated)
+    private var configurationInFlight = false
+    private var configurationPending = false
+    private var selectionRevision: UInt64 = 0
     private var deviceListListener: AudioObjectPropertyListenerBlock?
     private var inputPropertyListener: AudioObjectPropertyListenerBlock?
     private var monitoredInputDeviceID = AudioDeviceID(kAudioObjectUnknown)
     private var microphonePermissionRequestInFlight = false
     private var refreshTimer: AnyCancellable?
-    private var controlObservation = SoundockControlObservation(
-        state: kSoundockAppRingClientStopped.rawValue
-    )
     private var isRefreshingDevices = false
-    private var activeInputUID = ""
-    private var activeCaptureMode: CaptureMode = .allSystemAudio
-    private var activeGeneration: UInt64 = 0
-    private var hasConfiguredRoutes = false
 #if DEBUG
     private let diagnosticsRecorder = DebugDiagnosticsRecorder()
 #endif
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        ringClient = SoundockAppRingClientCreate()
-        captureRoutes = SoundockCaptureRoutesCreate(ringClient)
+        routeController = AudioRouteController(queue: routeQueue)
         selectedInputUID = defaults.string(forKey: Keys.inputUID) ?? ""
         captureMode = CaptureMode(rawValue: defaults.string(forKey: Keys.captureMode) ?? "")
             ?? .allSystemAudio
-        if let ringClient {
-            _ = SoundockAppRingClientStart(ringClient)
-        }
+        let controller = routeController
+        routeQueue.async { controller.start() }
         refresh()
         installDeviceListListener()
         refreshTimer = Timer.publish(every: 1, on: .main, in: .common)
@@ -120,6 +323,8 @@ final class RouterViewModel: ObservableObject {
     }
 
     deinit {
+        let controller = routeController
+        routeQueue.async { controller.shutdown() }
         if let inputPropertyListener,
            monitoredInputDeviceID != AudioDeviceID(kAudioObjectUnknown) {
             var addresses = [
@@ -160,11 +365,6 @@ final class RouterViewModel: ObservableObject {
                 .main,
                 deviceListListener
             )
-        }
-        inputRouter.stop()
-        SoundockCaptureRoutesDestroy(captureRoutes)
-        if let ringClient {
-            SoundockAppRingClientDestroy(ringClient)
         }
     }
 
@@ -262,13 +462,12 @@ final class RouterViewModel: ObservableObject {
             let all = try service.devices()
             inputDevices = all.filter { $0.inputChannels > 0 }
             driverInstalled = service.virtualDeviceIsInstalled()
-            errorMessage = nil
             isRefreshingDevices = true
             selectFallbacksIfNeeded()
             isRefreshingDevices = false
             if forceInputReconfigure || previousInputs != inputDevices ||
-                previousDriverInstalled != driverInstalled || activeInputUID != selectedInputUID {
-                configureInputRouter(force: forceInputReconfigure)
+                previousDriverInstalled != driverInstalled {
+                configureInputRouter()
             }
         } catch {
             isRefreshingDevices = false
@@ -277,41 +476,13 @@ final class RouterViewModel: ObservableObject {
     }
 
     func refreshRouterStatus() {
-        let currentPermission = selectedInputUID.isEmpty
-            ? MicrophonePermissionState.notRequired
-            : Self.microphonePermission()
-        if currentPermission != microphonePermissionState {
-            microphonePermissionState = currentPermission
-            configureInputRouter(force: true)
-        }
-        if let ringClient {
-            let mixedStats = SoundockAppRingClientGetMixedStats(ringClient)
-            let clientState = SoundockAppRingClientGetState(ringClient)
-            // A revoke/configure round trip can finish between timer ticks.
-            // Connected -> Connected still needs a restart when the mapping changed.
-            if controlObservation.update(
-                state: clientState.rawValue, generation: mixedStats.generation
-            ) {
-                configureInputRouter()
-            }
-        }
-        if SoundockCaptureRoutesChanged(captureRoutes) {
-            configureInputRouter(force: true)
-        }
-        if let ringClient, SoundockAppRingClientGetState(ringClient) == kSoundockAppRingClientFailed {
-            inputRouter.stop()
-            SoundockCaptureRoutesStop(captureRoutes)
-            _ = SoundockAppRingClientStart(ringClient)
-        }
-#if DEBUG
-        recordDiagnostics()
-#endif
+        configureInputRouter()
     }
 
 #if DEBUG
-    private func recordDiagnostics() {
-        var capture = SoundockCaptureDiagnosticsSnapshot()
-        let captureAvailable = SoundockCaptureRoutesGetDiagnostics(captureRoutes, &capture)
+    private func recordDiagnostics(_ status: AudioRouteStatus) {
+        let capture = status.capture
+        let captureAvailable = status.captureAvailable
         let clients: [[String: Any]] = withUnsafeBytes(of: capture.consumers.clients) { raw in
             Array(raw.bindMemory(to: SoundockConsumer.self).prefix(Int(capture.consumers.count))).map {
                 ["client_id": $0.client_id, "pid": $0.pid, "incarnation": $0.incarnation]
@@ -344,6 +515,8 @@ final class RouterViewModel: ObservableObject {
             "unix_time": Date().timeIntervalSince1970,
             "capture_available": captureAvailable,
             "router_state": String(describing: inputRouterState),
+            "input_uid": selectedInputUID,
+            "input_sample_rate": status.inputSampleRate,
             "generation": capture.consumers.generation,
             "revision": capture.consumers.revision,
             "clients": clients,
@@ -355,7 +528,7 @@ final class RouterViewModel: ObservableObject {
             "app_to_driver_rings": Self.ringMetrics(capture.app_to_driver_rings),
             "app_to_driver_client_rings": clientRings
         ]
-        if !selectedInputUID.isEmpty, let microphone = inputRouter.diagnosticsSnapshot() {
+        if !selectedInputUID.isEmpty, let microphone = status.microphone {
             record["physical_microphone"] = Self.metrics(microphone)
         }
         diagnosticsRecorder.append(record)
@@ -404,81 +577,56 @@ final class RouterViewModel: ObservableObject {
     }
 #endif
 
-    private func configureInputRouter(force: Bool = false) {
-        guard let ringClient else { return }
-        // Reconfiguration needs a coherent non-RT snapshot, not a best-effort
-        // statistics read that can miss the callback gate under contention.
-        var consumers = SoundockConsumerSnapshot()
-        let generation = SoundockAppRingClientCopyConsumers(ringClient, &consumers)
-            ? consumers.generation : 0
-        if !force, driverInstalled, activeInputUID == selectedInputUID,
-           activeCaptureMode == captureMode, hasConfiguredRoutes,
-           activeGeneration == generation { return }
-        let sourceChanged = hasConfiguredRoutes &&
-            (force || activeInputUID != selectedInputUID || activeCaptureMode != captureMode)
-        if sourceChanged && activeGeneration == generation {
-            // Revoke delivery before draining/stopping sources.
-            _ = SoundockAppRingClientRequestGenerationReset(ringClient)
+    private func configureInputRouter() {
+        microphonePermissionState = selectedInputUID.isEmpty ? .notRequired : Self.microphonePermission()
+        if microphonePermissionState == .notDetermined && !microphonePermissionRequestInFlight {
+            microphonePermissionRequestInFlight = true
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
+                Task { @MainActor in
+                    self?.microphonePermissionRequestInFlight = false
+                    self?.configureInputRouter()
+                }
+            }
         }
-        removeInputPropertyListener()
-        inputRouter.stop()
-        SoundockCaptureRoutesStop(captureRoutes)
-        hasConfiguredRoutes = false
-        systemAudioCaptureFailureFlags = 0
-        systemAudioCaptureLastError = noErr
-        inputRouterState = .stopped
-        guard driverInstalled else { return }
-        guard SoundockAppRingClientGetState(ringClient) == kSoundockAppRingClientConnected else {
-            inputRouterState = .connecting
+        let selection = AudioRouteSelection(
+            inputUID: selectedInputUID, captureAll: captureMode == .allSystemAudio,
+            driverInstalled: driverInstalled,
+            permissionGranted: selectedInputUID.isEmpty || microphonePermissionState == .authorized,
+            retryRevision: selectionRevision)
+        guard !configurationInFlight else {
+            configurationPending = true
             return
         }
-        let wantsMicrophone = !selectedInputUID.isEmpty
-        microphonePermissionState = wantsMicrophone ? Self.microphonePermission() : .notRequired
-        if wantsMicrophone && microphonePermissionState != .authorized {
-            // Selected but unavailable microphone is a failed route, not a silent fallback.
-            if microphonePermissionState == .notDetermined && !microphonePermissionRequestInFlight {
-                microphonePermissionRequestInFlight = true
-                AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
-                    Task { @MainActor in
-                        self?.microphonePermissionRequestInFlight = false
-                        self?.configureInputRouter(force: true)
+        configurationInFlight = true
+        configurationPending = false
+        let controller = routeController
+        routeQueue.async { [weak self] in
+            let status = controller.update(selection)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.configurationInFlight = false
+                if self.configurationPending {
+                    self.configureInputRouter()
+                    return
+                }
+                self.inputRouterState = status.state
+                self.systemAudioCaptureFailureFlags = status.failureFlags
+                self.systemAudioCaptureLastError = status.lastError
+                if case let .failed(message) = status.state {
+                    self.errorMessage = message
+                } else {
+                    self.errorMessage = nil
+                }
+                if self.monitoredInputDeviceID != status.inputDeviceID {
+                    self.removeInputPropertyListener()
+                    if status.inputDeviceID != kAudioObjectUnknown {
+                        self.installInputPropertyListener(deviceID: status.inputDeviceID)
                     }
                 }
+#if DEBUG
+                self.recordDiagnostics(status)
+#endif
             }
-            inputRouterState = .permissionDenied
-            return
-        }
-        do {
-            let ready = SoundockCaptureRoutesConfigure(
-                captureRoutes, wantsMicrophone, captureMode == .allSystemAudio)
-            systemAudioCaptureFailureFlags = SoundockCaptureRoutesGetFailureFlags(captureRoutes)
-            systemAudioCaptureLastError = SoundockCaptureRoutesGetLastError(captureRoutes)
-            if ready && consumers.count > 0 && wantsMicrophone {
-                guard let device = inputDevices.first(where: { $0.uid == selectedInputUID }),
-                      let deviceID = try service.prepareMVPInput(device) else {
-                    throw AudioInputRouterError.unsupportedFormat("48 kHz入力が必要です。")
-                }
-                // AUHAL emits normalized microphone PCM. C adds the common
-                // active-consumer mix and fans identical PCM out to all clients.
-                try inputRouter.start(deviceID: deviceID,
-                    inputChannels: UInt32(device.inputChannels),
-                    writer: SoundockCaptureRoutesWriteMicrophone,
-                    writerContext: UnsafeMutableRawPointer(captureRoutes))
-                installInputPropertyListener(deviceID: deviceID)
-            } else {
-                inputRouter.stop()
-            }
-            activeInputUID = selectedInputUID
-            activeCaptureMode = captureMode
-            activeGeneration = generation
-            hasConfiguredRoutes = true
-            inputRouterState = ready ? .running : .unavailable("システム音声または入力processを利用できません。")
-        } catch {
-            inputRouter.stop()
-            SoundockCaptureRoutesStop(captureRoutes)
-            _ = SoundockAppRingClientRequestGenerationReset(ringClient)
-            inputRouterState = .failed(error.localizedDescription)
-            errorMessage = error.localizedDescription
         }
     }
 
