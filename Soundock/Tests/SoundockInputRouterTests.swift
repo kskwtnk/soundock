@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 
 private final class CapturedAudio {
@@ -13,6 +14,7 @@ private func collectAudio(_ context: UnsafeMutableRawPointer?, _ samples: Unsafe
 
 @main
 struct SoundockInputRouterTests {
+    @MainActor
     static func main() throws {
         checkRouteFailures()
         for rate in [16_000.0, 24_000.0, 44_100.0, 48_000.0, 96_000.0] {
@@ -65,8 +67,47 @@ struct SoundockInputRouterTests {
             _ = try MicrophoneSampleConverter(sampleRate: 0, writer: collectAudio, writerContext: nil)
             preconditionFailure("invalid sample rate accepted")
         } catch AudioInputRouterError.unsupportedFormat { }
+        checkMenuNotifications()
     }
 
+    @MainActor
+    static func checkMenuNotifications() {
+        let defaults = UserDefaults(suiteName: "soundock.menu-regression.\(UUID())")!
+        defaults.setVolatileDomain(["selectedPhysicalInputUID": ""], forName: UserDefaults.argumentDomain)
+        // The existing C stubs prevent capture; initial HAL enumeration is read-only.
+        let model = RouterViewModel(defaults: defaults)
+        model.refreshRouterStatus()
+        var notifications = 0
+        let subscription = model.objectWillChange.sink { notifications += 1 }
+        var status = AudioRouteStatus()
+        status.state = .running
+        model.applyVisibleRouteStatus(status)
+        precondition(notifications > 0, "state changes must still reach the menu")
+        notifications = 0
+        for _ in 0..<100 {
+            model.refreshRouterStatus()
+            model.applyVisibleRouteStatus(status)
+        }
+        precondition(notifications == 0, "unchanged polling must not rebuild the menu")
+        status.state = .failed("test microphone failure")
+        status.failureFlags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP
+        status.lastError = kAudioHardwareNotReadyError
+        model.applyVisibleRouteStatus(status)
+        precondition(model.errorMessage == "test microphone failure")
+        precondition(model.systemAudioCaptureFailureFlags == SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP)
+        precondition(model.systemAudioCaptureLastError == kAudioHardwareNotReadyError)
+        precondition(notifications > 0)
+        notifications = 0
+        for _ in 0..<100 { model.applyVisibleRouteStatus(status) }
+        precondition(notifications == 0, "unchanged failures must not rebuild the menu")
+        status = AudioRouteStatus()
+        status.state = .running
+        model.applyVisibleRouteStatus(status)
+        precondition(model.errorMessage == nil && model.systemAudioCaptureFailureFlags == 0)
+        precondition(model.systemAudioCaptureLastError == noErr && notifications > 0)
+        withExtendedLifetime(subscription) {}
+        print("Unchanged menu state/permission polling is silent; errors and recovery still publish")
+    }
     static func checkRouteFailures() {
         let queue = DispatchQueue(label: "soundock.route-regression")
         let input = SoundockInputConfiguration(uid: "unsupported", deviceID: 147, channels: 3, sampleRate: 24_000)

@@ -460,8 +460,10 @@ final class RouterViewModel: ObservableObject {
             let previousInputs = inputDevices
             let previousDriverInstalled = driverInstalled
             let all = try service.devices()
-            inputDevices = all.filter { $0.inputChannels > 0 }
-            driverInstalled = service.virtualDeviceIsInstalled()
+            let inputs = all.filter { $0.inputChannels > 0 }
+            let installed = service.virtualDeviceIsInstalled()
+            if inputDevices != inputs { inputDevices = inputs }
+            if driverInstalled != installed { driverInstalled = installed }
             isRefreshingDevices = true
             selectFallbacksIfNeeded()
             isRefreshingDevices = false
@@ -471,7 +473,8 @@ final class RouterViewModel: ObservableObject {
             }
         } catch {
             isRefreshingDevices = false
-            errorMessage = error.localizedDescription
+            let message = error.localizedDescription
+            if errorMessage != message { errorMessage = message }
         }
     }
 
@@ -578,7 +581,8 @@ final class RouterViewModel: ObservableObject {
 #endif
 
     private func configureInputRouter() {
-        microphonePermissionState = selectedInputUID.isEmpty ? .notRequired : Self.microphonePermission()
+        let permission = selectedInputUID.isEmpty ? MicrophonePermissionState.notRequired : Self.microphonePermission()
+        if microphonePermissionState != permission { microphonePermissionState = permission }
         if microphonePermissionState == .notDetermined && !microphonePermissionRequestInFlight {
             microphonePermissionRequestInFlight = true
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
@@ -609,14 +613,7 @@ final class RouterViewModel: ObservableObject {
                     self.configureInputRouter()
                     return
                 }
-                self.inputRouterState = status.state
-                self.systemAudioCaptureFailureFlags = status.failureFlags
-                self.systemAudioCaptureLastError = status.lastError
-                if case let .failed(message) = status.state {
-                    self.errorMessage = message
-                } else {
-                    self.errorMessage = nil
-                }
+                self.applyVisibleRouteStatus(status)
                 if self.monitoredInputDeviceID != status.inputDeviceID {
                     self.removeInputPropertyListener()
                     if status.inputDeviceID != kAudioObjectUnknown {
@@ -628,6 +625,21 @@ final class RouterViewModel: ObservableObject {
 #endif
             }
         }
+    }
+
+    // Menu tracking must not be interrupted by unchanged polling results.
+    func applyVisibleRouteStatus(_ status: AudioRouteStatus) {
+        if inputRouterState != status.state { inputRouterState = status.state }
+        if systemAudioCaptureFailureFlags != status.failureFlags {
+            systemAudioCaptureFailureFlags = status.failureFlags
+        }
+        if systemAudioCaptureLastError != status.lastError {
+            systemAudioCaptureLastError = status.lastError
+        }
+        let message: String?
+        if case let .failed(reason) = status.state { message = reason }
+        else { message = nil }
+        if errorMessage != message { errorMessage = message }
     }
 
     private static func microphonePermission() -> MicrophonePermissionState {
