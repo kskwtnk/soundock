@@ -8,7 +8,7 @@
 
 - XcodeとCommand Line Tools、Apple Developer Programを利用できる
 - 同じTeam IDのDeveloper ID Application / Installer証明書・秘密鍵をKeychainに用意する
-- 公証用の認証情報をKeychain profileに登録する。以下の例は`SoundockNotary`
+- 公証用の認証情報をKeychain profileに登録する（以下の例では`SoundockNotary`）
 - 配布するpkgで導入・更新・削除と短い音声確認を実施できるMacを用意する
 
 秘密鍵・パスワード・API keyをリポジトリやReleaseに保存しません。
@@ -72,7 +72,8 @@ spctl --assess --type install --verbose=4 Soundock/.build/releases/Soundock-0.4.
 ## 配布するpkgの確認
 
 Apple Silicon搭載Mac、macOS 14.2以降、48 kHz出力、1chまたは2chの物理マイク、ヘッドホン、ビデオ会議アプリとGPT-Liveを用意します。
-音声到達には会議相手役の別端末を使います。配布するものと同じpkg・sha256で確認します。
+音声到達には会議相手役の別端末を使います。
+配布するものと同じpkg・sha256で確認します。
 
 | 操作 | 確認内容 |
 |---|---|
@@ -104,7 +105,8 @@ v0.4.1では、[低いサンプルレートのマイクと切り替え](COMMON_M
 
 STATUS、CHANGELOG、利用者READMEを公開内容に揃え、対象commitに版のtagを付けます。
 GitHub Releaseには同じpkg、削除script、staple後sha256を添付します。
-リリースノートには[CHANGELOG](../CHANGELOG.md)の該当バージョンの本文を使います。変更内容・更新方法・確認範囲を含み、未確認の項目は確認済みに置き換えません。
+リリースノートには[CHANGELOG](../CHANGELOG.md)の該当バージョンの本文を使い、変更内容と更新方法を記載します。
+確認結果はSTATUSに記載します。
 Debug app、`.build`全体、診断PCM、会議録音、個人設定・認証情報は添付しません。
 
 削除は利用者がダウンロード先で実行し、その後Macを再起動します。

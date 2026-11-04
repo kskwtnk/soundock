@@ -20,7 +20,8 @@ XcodeとCommand Line Toolsを用意して実行します。
 ./Soundock/Scripts/build-local.sh
 ```
 
-host test、app/driver/helperのDebug build、ad-hoc署名と検証を行い、生成物をGit管理外の`.build/`へ出力します。
+host testとapp/driver/helperのDebug build・署名検証を行い、生成物をGit管理外の`.build/`へ出力します。
+署名は標準でad-hoc署名を使用します。
 host testだけなら`/bin/sh ./Soundock/Scripts/test-host.sh`を使います。
 Release pkg buildも同じテスト入口を使います。
 
@@ -40,7 +41,8 @@ SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)"   ./S
 ## 開発版の導入・削除
 
 Debug版はapp、driver、仮想入力、helperのidentityが配布版と異なり、配布版を残して導入できます。
-以下はHALへの書込みを伴うため、内容を確認したうえでユーザー自身が実行します。
+以下のコマンドはHALへの書き込みを伴います。
+内容を確認してから実行してください。
 
 ```sh
 sudo ./Soundock/Scripts/install-dev.sh --apply \
@@ -48,7 +50,9 @@ sudo ./Soundock/Scripts/install-dev.sh --apply \
   "$PWD/Soundock/.build/control-service-dev/com.kskwtnk.soundock.driver-control.dev"
 ```
 
-Macを再起動し、build先の`Soundock Dev.app`を起動します。配布版との音声取得の干渉を避けるため、通常はSoundockとSoundock Devの一方だけを起動します。導入内容は次で確認できます。
+Macを再起動し、build先の`Soundock Dev.app`を起動します。
+配布版との音声取得の干渉を避けるため、通常はSoundockとSoundock Devの一方だけを起動します。
+導入内容は次で確認できます。
 
 ```sh
 ./Soundock/Scripts/verify-installed.sh --dev
@@ -72,7 +76,8 @@ sudo ./Soundock/Scripts/uninstall-soundock.sh --apply
 ## 変更時の確認
 
 共通mixの実機確認と音質診断は[検証手順](COMMON_MIX_VALIDATION.md)を使います。
-初期設定の「すべてのシステム音」は別アプリの再生音も取り込みます。「Soundockを入力にしているものだけ」では取り込みません。
+「すべてのシステム音」は、Macで再生するすべての音を取り込みます。
+「Soundockを入力にしているものだけ」は、Soundockを入力として使用中のアプリの再生音を取り込みます。
 
 管理者権限なしでhelperの接続・共有メモリを確認する場合は`./Soundock/Scripts/test-control-service.sh`を使います。
 この試験はGUIのlaunchd領域に一時serviceを登録・削除します。
