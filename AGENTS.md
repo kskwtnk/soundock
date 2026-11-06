@@ -7,12 +7,12 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物�
 
 新しい作業はユーザーの依頼に基づいて扱います。
 
-実装本体と成果物・一時ファイルは`Soundock/`以下に置きます。
+実装本体は`Sources/`に置き、成果物はGit管理外の`.build/`に出力します。
 
 ## 作業時の参照と伝え方
 
-- 現在の機能と確認結果は[STATUS](Soundock/docs/STATUS.md)、使い方は[README](README.md)を参照する
-- 実装を変えるときは[構成](Soundock/docs/ARCHITECTURE.md)、ビルド・導入は[開発ガイド](Soundock/docs/DEVELOPMENT.md)を参照する
+- 現在の機能と確認結果は[STATUS](Docs/STATUS.md)、使い方は[README](README.md)を参照する
+- 実装を変えるときは[構成](Docs/ARCHITECTURE.md)、ビルド・導入は[開発ガイド](Docs/DEVELOPMENT.md)を参照する
 - 結論、理由、必要な行動の順に短く伝える
   - 確認を依頼する場合は手順・前提・合否基準を用意する
 - 実装や確認結果が変わったときだけ関連文書を更新する
@@ -45,7 +45,7 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物�
 - Device UID: `com.kskwtnk.soundock.device`
 - Box UID: `com.kskwtnk.soundock.box`
 - Model UID: `com.kskwtnk.soundock.device-model`
-- 仮想入力名: `Soundock Virtual Device`
+- 仮想入力名: `Soundock`
 - 音声形式: 48 kHz、2 ch、interleaved Float32 PCM
 - Deployment target: app macOS 13.0 / driver macOS 12.0
   - 現行のprocess tap経路にはmacOS 14.2以降が必要
@@ -53,7 +53,7 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物�
 識別子とApple定義のAudioServerPlugIn Type UUIDは、明示的な移行設計なしに変更しません。
 Debug版は配布版と別identityです。
 
-対応表は[構成](Soundock/docs/ARCHITECTURE.md)にあります。
+対応表は[構成](Docs/ARCHITECTURE.md)にあります。
 
 ## 音声処理の安全性
 
@@ -66,7 +66,7 @@ Debug版は配布版と別identityです。
 
 ## ビルド・配布・Git
 
-通常は`Soundock/Scripts/build-local.sh`でhost test、app/driver/helperのDebug build、ad-hoc署名と検証を行います。
+通常は`Scripts/build-local.sh`でhost test、app/driver/helperのDebug build、ad-hoc署名と検証を行います。
 変更箇所に応じて構文、bundle ID、driver factory symbol、共通mixの回帰を確認します。
 文書のみの変更では音声の実機再試験を要求しません。
 実施した検証と省略した検証は区別して報告します。
@@ -82,4 +82,4 @@ AudioDriverKit entitlementやMac App Store単独配布は、この構成の前�
 - コミットはレビュー可能な単位に分け、PRには変更内容と実施した検証を書く
   - コミットメッセージはコンベンショナルコミット形式で英語で記載する
   - プルリクエストのタイトルと本文は日本語で記載する
-- Appleサンプル由来コードの[LICENSE](Soundock/LICENSE.txt)を維持する
+- Appleサンプル由来コードの[LICENSE](LICENSE.txt)を維持する
