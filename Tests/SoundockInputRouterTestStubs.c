@@ -78,53 +78,30 @@ bool SoundockAppRingClientRequestGenerationReset(SoundockAppRingClient *client) 
 bool SoundockAppRingClientRequestAddDevice(SoundockAppRingClient *client) {
     return client && client->key == 1u;
 }
-SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *client) {
-    (void)client; return calloc(1, 1);
-}
-void SoundockCaptureRoutesStop(SoundockCaptureRoutes *routes) { (void)routes; route_generation = 0; }
-void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *routes) { free(routes); }
-bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *routes, bool microphone, bool capture_all) {
-    (void)routes; (void)microphone; (void)capture_all;
-    ++configure_count; route_generation = generation; return !fail_tap;
-}
-bool SoundockCaptureRoutesChanged(SoundockCaptureRoutes *routes) {
-    (void)routes; return route_generation != generation || fail_tap;
-}
-uint32_t SoundockCaptureRoutesGetFailureFlags(const SoundockCaptureRoutes *routes) {
-    (void)routes; return fail_tap ? SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP : 0;
-}
-OSStatus SoundockCaptureRoutesGetLastError(const SoundockCaptureRoutes *routes) {
-    (void)routes; return fail_tap ? kAudioHardwareNotReadyError : noErr;
-}
-uint32_t SoundockCaptureRoutesWriteMicrophone(void *context, const float *samples, uint32_t frames) {
-    (void)context; (void)samples; return frames;
-}
-struct SoundockTimedCaptureGraph { uint32_t frames; };
-SoundockTimedCaptureGraph *SoundockTimedCaptureGraphCreate(
+struct SoundockInputCaptureGraph { uint32_t frames; };
+SoundockInputCaptureGraph *SoundockInputCaptureGraphCreate(
     SoundockAppRingClient *const *clients, uint32_t destination_count, uint64_t requested_generation,
     const AudioObjectID *processes, uint32_t source_count, const bool *selection,
-    bool microphone, uint32_t block_frames, double ticks_per_frame) {
-    (void)processes; (void)source_count; (void)selection; (void)microphone; (void)ticks_per_frame;
+    bool microphone) {
+    (void)processes; (void)source_count; (void)selection; (void)microphone;
     if (!clients || !destination_count || requested_generation != generation) return NULL;
     if ((size_t)destination_count * source_count > sizeof(last_selection) / sizeof(last_selection[0]))
         return NULL;
     last_destinations = destination_count; last_sources = source_count;
     memset(last_selection, 0, sizeof(last_selection));
     if (source_count) memcpy(last_selection, selection, (size_t)destination_count * source_count * sizeof(bool));
-    SoundockTimedCaptureGraph *graph = calloc(1, sizeof(*graph));
-    if (graph) graph->frames = block_frames;
+    SoundockInputCaptureGraph *graph = calloc(1, sizeof(*graph));
     return graph;
 }
-bool SoundockTimedCaptureGraphStartTaps(SoundockTimedCaptureGraph *graph) {
+bool SoundockInputCaptureGraphStart(SoundockInputCaptureGraph *graph) {
     ++configure_count; route_generation = generation; return graph && !fail_tap;
 }
-uint32_t SoundockTimedCaptureGraphRender(SoundockTimedCaptureGraph *graph, uint64_t host_time) {
-    (void)host_time; return graph ? graph->frames : 0u;
+void SoundockInputCaptureGraphActivate(SoundockInputCaptureGraph *graph) { (void)graph; }
+bool SoundockInputCaptureGraphGetDiagnostics(
+    SoundockInputCaptureGraph *graph, SoundockCaptureDiagnosticsSnapshot *snapshot) {
+    (void)graph; (void)snapshot; return false;
 }
-uint32_t SoundockTimedCaptureGraphGetWarnings(const SoundockTimedCaptureGraph *graph) {
-    (void)graph; return 0u;
-}
-void SoundockTimedCaptureGraphDestroy(SoundockTimedCaptureGraph *graph) { free(graph); }
-uint32_t SoundockTimedCaptureGraphWriteMicrophone(void *context, const float *samples, uint32_t frames) {
+void SoundockInputCaptureGraphDestroy(SoundockInputCaptureGraph *graph) { free(graph); }
+uint32_t SoundockInputCaptureGraphWriteMicrophone(void *context, const float *samples, uint32_t frames) {
     (void)context; (void)samples; return frames;
 }

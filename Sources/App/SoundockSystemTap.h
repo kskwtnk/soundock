@@ -15,7 +15,6 @@ extern "C" {
 #endif
 
 typedef struct SoundockSystemTap SoundockSystemTap;
-typedef struct SoundockTimedTapRing SoundockTimedTapRing;
 
 typedef uint32_t (*SoundockSystemTapFrameWriter)(
     void *context,
@@ -55,10 +54,6 @@ void SoundockSystemTapSetSystemOnlyWriter(
     void *writer_context,
     SoundockMixerControl *mixer_control
 );
-// Non-RT, while stopped. In timed mode the tap writes host-timestamped source
-// packets instead of the legacy ring or system-only writer. The owner must stop
-// the timed ring's consumer before stopping/reconfiguring this tap.
-bool SoundockSystemTapSetTimedRing(SoundockSystemTap *, SoundockTimedTapRing *);
 void SoundockSystemTapStop(SoundockSystemTap *tap);
 OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap);
 
@@ -80,10 +75,6 @@ typedef struct SoundockCaptureRoutes SoundockCaptureRoutes;
 SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *);
 void SoundockCaptureRoutesStop(SoundockCaptureRoutes *);
 void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *);
-bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *, bool microphone, bool capture_all);
-bool SoundockCaptureRoutesChanged(SoundockCaptureRoutes *);
-uint32_t SoundockCaptureRoutesGetFailureFlags(const SoundockCaptureRoutes *);
-OSStatus SoundockCaptureRoutesGetLastError(const SoundockCaptureRoutes *);
 // Non-RT aggregate snapshot. It contains metrics and identities only; PCM is
 // never retained. Returns false when routes are unavailable.
 bool SoundockCaptureRoutesGetDiagnostics(
@@ -114,55 +105,21 @@ uint32_t SoundockCaptureMixDestinations(
     const float *microphone, uint32_t microphone_frames,
     float *scratch, uint32_t frame_count);
 
-typedef struct SoundockTimedCaptureSource {
-    SoundockTimedTapRing *ring;
-    float *buffer;
-    uint32_t capacity_frames;
-} SoundockTimedCaptureSource;
-
-// Reads one host-time window from each source, then renders that same aligned
-// block to every destination. Source buffers and views are preallocated and
-// must not overlap. The single caller owns the consumer side of every ring.
-// Missing frames become silence; timing validation fails before consuming any
-// source. The caller must provide a microphone block for the same time window.
-uint32_t SoundockCaptureMixTimedWindow(
-    const SoundockCaptureMixDestination *destinations, uint32_t destination_count,
-    uint64_t generation, const SoundockMixerConfiguration *configuration,
-    const SoundockTimedCaptureSource *sources, SoundockMixerSource *source_views,
-    uint32_t source_count, uint64_t host_time,
-    const float *microphone, uint32_t microphone_frames,
-    float *scratch, uint32_t frame_count);
-
-typedef struct SoundockTimedCaptureGraph SoundockTimedCaptureGraph;
-#define SOUNDOCK_TIMED_GRAPH_WARNING_TIMESTAMP (1u << 0)
-#define SOUNDOCK_TIMED_GRAPH_WARNING_DROPPED (1u << 1)
-
-// Non-RT. Prepares one inclusive process tap per distinct process and copies
-// the caller's row-major [destination][source] selection mask. Every client
-// must represent an active destination in the same topology generation. The
-// caller remains responsible for ownership resolution and excluding ambiguous
-// sources before constructing the mask.
-SoundockTimedCaptureGraph *SoundockTimedCaptureGraphCreate(
-    SoundockAppRingClient *const *clients, uint32_t destination_count, uint64_t generation,
-    const AudioObjectID *processes, uint32_t source_count, const bool *selection,
-    bool microphone, uint32_t block_frames, double ticks_per_frame);
-// Non-RT. Start taps only after the selected microphone has been prepared.
-bool SoundockTimedCaptureGraphStartTaps(SoundockTimedCaptureGraph *);
-
-// One prevalidated producer renders a block at the given host-time cursor.
-// System stems use their host timestamps. The microphone currently uses an
-// untimestamped FIFO; alignment with the selected host window is not assured.
-// The caller owns scheduling and stops/drains it before destroying the graph.
-uint32_t SoundockTimedCaptureGraphRender(SoundockTimedCaptureGraph *, uint64_t host_time);
-uint32_t SoundockTimedCaptureGraphGetWarnings(const SoundockTimedCaptureGraph *);
-void SoundockTimedCaptureGraphDestroy(SoundockTimedCaptureGraph *);
-
-// Single 48 kHz microphone conversion worker writes to this local SPSC ring.
-// Stop and drain that worker before stopping or destroying the graph.
-uint32_t SoundockTimedCaptureGraphWriteMicrophone(void *, const float *, uint32_t);
-
 // Single conversion worker passes 48 kHz normalized stereo microphone PCM here.
 uint32_t SoundockCaptureRoutesWriteMicrophone(void *, const float *, uint32_t);
+
+// One inclusive tap per active input. Selection is row-major by input and
+// process; microphone writes are fanned out by the single conversion worker.
+typedef struct SoundockInputCaptureGraph SoundockInputCaptureGraph;
+SoundockInputCaptureGraph *SoundockInputCaptureGraphCreate(
+    SoundockAppRingClient *const *, uint32_t, uint64_t,
+    const AudioObjectID *, uint32_t, const bool *, bool);
+bool SoundockInputCaptureGraphStart(SoundockInputCaptureGraph *);
+void SoundockInputCaptureGraphActivate(SoundockInputCaptureGraph *);
+uint32_t SoundockInputCaptureGraphWriteMicrophone(void *, const float *, uint32_t);
+bool SoundockInputCaptureGraphGetDiagnostics(
+    SoundockInputCaptureGraph *, SoundockCaptureDiagnosticsSnapshot *);
+void SoundockInputCaptureGraphDestroy(SoundockInputCaptureGraph *);
 
 #ifdef __cplusplus
 }

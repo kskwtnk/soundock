@@ -5,7 +5,7 @@ PROJECT_DIR=$(dirname -- "$SCRIPT_DIR")
 BUILD_DIR="$PROJECT_DIR/.build/multi-hal-probe"
 RESULT_DIR="$BUILD_DIR/results/$(date +%Y%m%d-%H%M%S)-$$"
 MODE="${1:-cross}"
-case "$MODE" in cross|shared|third|mic) ;; *) echo "Usage: $0 [cross|shared|third|mic]" >&2; exit 64 ;; esac
+case "$MODE" in cross|shared|third|triple|mic) ;; *) echo "Usage: $0 [cross|shared|third|triple|mic]" >&2; exit 64 ;; esac
 mkdir -p "$RESULT_DIR"
 
 for name in A B C; do
@@ -51,10 +51,12 @@ if [ "$MODE" = shared ]; then SECOND_UID=com.kskwtnk.soundock.device.dev; fi
 if [ "$MODE" = third ]; then SECOND_UID=com.kskwtnk.soundock.device.dev.3; fi
 /usr/bin/open -n -a "$BUILD_DIR/Soundock HAL Probe B.app" --args \
   "$SECOND_UID" "$TONE_B" "$RESULT_DIR/b.txt" "$RESULT_DIR/start"
-if [ "$MODE" = shared ]; then
+if [ "$MODE" = shared ] || [ "$MODE" = triple ]; then
   sleep 4
+  THIRD_UID=com.kskwtnk.soundock.device.dev.2
+  if [ "$MODE" = triple ]; then THIRD_UID=com.kskwtnk.soundock.device.dev.3; fi
   /usr/bin/open -n -a "$BUILD_DIR/Soundock HAL Probe C.app" --args \
-    com.kskwtnk.soundock.device.dev.2 880 "$RESULT_DIR/c.txt" "$RESULT_DIR/start"
+    "$THIRD_UID" 880 "$RESULT_DIR/c.txt" "$RESULT_DIR/start"
 fi
 cleanup() {
   for name in A B C; do
@@ -74,14 +76,14 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 attempt=0
 while { [ ! -f "$RESULT_DIR/a.txt.ready" ] || [ ! -f "$RESULT_DIR/b.txt.ready" ] ||
-        { [ "$MODE" = shared ] && [ ! -f "$RESULT_DIR/c.txt.ready" ]; }; } &&
+        { { [ "$MODE" = shared ] || [ "$MODE" = triple ]; } && [ ! -f "$RESULT_DIR/c.txt.ready" ]; }; } &&
       [ ! -f "$RESULT_DIR/a.txt" ] && [ ! -f "$RESULT_DIR/b.txt" ] &&
-      { [ "$MODE" != shared ] || [ ! -f "$RESULT_DIR/c.txt" ]; } && [ "$attempt" -lt 20 ]; do
+      { { [ "$MODE" != shared ] && [ "$MODE" != triple ]; } || [ ! -f "$RESULT_DIR/c.txt" ]; } && [ "$attempt" -lt 20 ]; do
   sleep 1
   attempt=$((attempt + 1))
 done
 if [ ! -f "$RESULT_DIR/a.txt.ready" ] || [ ! -f "$RESULT_DIR/b.txt.ready" ] ||
-   { [ "$MODE" = shared ] && [ ! -f "$RESULT_DIR/c.txt.ready" ]; }; then
+   { { [ "$MODE" = shared ] || [ "$MODE" = triple ]; } && [ ! -f "$RESULT_DIR/c.txt.ready" ]; }; then
   echo "Probe inputs did not become ready." >&2
   for result in "$RESULT_DIR/a.txt" "$RESULT_DIR/b.txt" "$RESULT_DIR/c.txt"; do
     if [ -f "$result" ]; then cat "$result"; fi
@@ -92,17 +94,17 @@ sleep 2
 touch "$RESULT_DIR/start"
 attempt=0
 while { [ ! -f "$RESULT_DIR/a.txt" ] || [ ! -f "$RESULT_DIR/b.txt" ] ||
-        { [ "$MODE" = shared ] && [ ! -f "$RESULT_DIR/c.txt" ]; }; } && [ "$attempt" -lt 20 ]; do
+        { { [ "$MODE" = shared ] || [ "$MODE" = triple ]; } && [ ! -f "$RESULT_DIR/c.txt" ]; }; } && [ "$attempt" -lt 20 ]; do
   sleep 1
   attempt=$((attempt + 1))
 done
 if [ ! -f "$RESULT_DIR/a.txt" ] || [ ! -f "$RESULT_DIR/b.txt" ] ||
-   { [ "$MODE" = shared ] && [ ! -f "$RESULT_DIR/c.txt" ]; }; then
+   { { [ "$MODE" = shared ] || [ "$MODE" = triple ]; } && [ ! -f "$RESULT_DIR/c.txt" ]; }; then
   echo "Probe did not finish; check application and audio permissions." >&2
   exit 1
 fi
 cat "$RESULT_DIR/a.txt" "$RESULT_DIR/b.txt"
-if [ "$MODE" = shared ]; then cat "$RESULT_DIR/c.txt"; fi
+if [ "$MODE" = shared ] || [ "$MODE" = triple ]; then cat "$RESULT_DIR/c.txt"; fi
 /usr/bin/python3 - "$MODE" "$RESULT_DIR/a.txt" "$RESULT_DIR/b.txt" "$RESULT_DIR/c.txt" <<'PY'
 import sys
 def read(path):
@@ -118,7 +120,7 @@ if mode == "mic":
     ok = ready and all(result["nonfinite"] == 0 and result["rms"] > 0.00001 for result in (a, b))
     print(f"{'PASS' if ok else 'FAIL'}: microphone signal at both inputs")
     sys.exit(0 if ok else 1)
-if mode == "shared":
+if mode in ("shared", "triple"):
     c = read(sys.argv[4])
     ready = ready and c["status"] == 0 and c["frames"] >= 9 * 48000
 def window_ok(i):
@@ -127,6 +129,13 @@ def window_ok(i):
         return (amp(a, "660") > 0.0002 and amp(b, "440") > 0.0002 and
                 amp(a, "440") < amp(a, "660") * 0.05 and
                 amp(b, "660") < amp(b, "440") * 0.05)
+    if mode == "triple":
+        return all(
+            amp(result, other1) > 0.0002 and amp(result, other2) > 0.0002 and
+            amp(result, own) < min(amp(result, other1), amp(result, other2)) * 0.05
+            for result, own, other1, other2 in
+            ((a, "440", "660", "880"), (b, "660", "440", "880"),
+             (c, "880", "440", "660")))
     return (amp(a, "880") > 0.0002 and amp(b, "880") > 0.0002 and
             all(amp(result, tone) < amp(result, "880") * 0.05
                 for result in (a, b) for tone in ("440", "660")) and

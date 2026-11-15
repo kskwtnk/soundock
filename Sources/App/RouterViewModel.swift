@@ -56,66 +56,6 @@ struct AudioRouteStatus {
 #endif
 }
 
-// The timer is a non-RT producer. It drains host-timestamped tap rings once per
-// window and writes the resulting blocks to each active virtual input.
-private final class SoundockTimedGraphRunner: @unchecked Sendable {
-    private let graph: OpaquePointer
-    private let ticksPerFrame: Double
-    private let queue = DispatchQueue(label: "com.kskwtnk.soundock.timed-mix", qos: .userInitiated)
-    private var timer: DispatchSourceTimer?
-    private var nextHostTime: UInt64 = 0
-    private var fractionalTicks = 0.0
-    private static let frames: UInt32 = 256
-
-    init(graph: OpaquePointer, ticksPerFrame: Double) {
-        self.graph = graph
-        self.ticksPerFrame = ticksPerFrame
-    }
-
-    func start() {
-        queue.sync {
-            let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now(), repeating: .nanoseconds(5_333_333),
-                           leeway: .microseconds(500))
-            timer.setEventHandler { [weak self] in self?.render() }
-            self.timer = timer
-            timer.resume()
-        }
-    }
-
-    func stop() {
-        queue.sync {
-            timer?.cancel()
-            timer = nil
-        }
-    }
-
-    private func render() {
-        let now = mach_absolute_time()
-        let delay = ticksPerFrame * 4_800.0 // 100 ms of timestamped source history
-        guard delay.isFinite, delay > 0, delay < Double(UInt64.max),
-              now > UInt64(delay) else { return }
-        let latest = now - UInt64(delay)
-        if nextHostTime == 0 { nextHostTime = latest }
-        let maxBacklog = ticksPerFrame * Double(Self.frames) * 4.0
-        if latest > nextHostTime && Double(latest - nextHostTime) > maxBacklog {
-            nextHostTime = latest
-            fractionalTicks = 0
-        }
-        for _ in 0..<4 {
-            guard nextHostTime <= latest else { break }
-            _ = SoundockTimedCaptureGraphRender(graph, nextHostTime)
-            let exact = ticksPerFrame * Double(Self.frames) + fractionalTicks
-            guard exact.isFinite, exact >= 1, exact < Double(UInt64.max) else { return }
-            let whole = exact.rounded(.down)
-            fractionalTicks = exact - whole
-            let (next, overflow) = nextHostTime.addingReportingOverflow(UInt64(whole))
-            guard !overflow else { return }
-            nextHostTime = next
-        }
-    }
-}
-
 // All lifecycle calls run on RouterViewModel's serial route queue. The UI never
 // waits for HAL device creation, source teardown or the microphone worker.
 final class AudioRouteController: @unchecked Sendable {
@@ -126,14 +66,11 @@ final class AudioRouteController: @unchecked Sendable {
     private let inputRouter = AudioInputRouter()
     private var ringClient = SoundockAppRingClientCreate()
     private var deviceClients: [UInt64: OpaquePointer] = [:]
-    private var captureRoutes: OpaquePointer?
-    private var timedGraph: OpaquePointer?
-    private var timedRunner: SoundockTimedGraphRunner?
+    private var inputGraph: OpaquePointer?
     private var activeProcessPlan: SoundockProcessRoutingPlan?
     private var activeInput: SoundockInputConfiguration?
     private var activeCaptureAll = true
     private var activeGeneration: UInt64 = 0
-    private var activeRevision: UInt64 = 0
     private var configured = false
     private var retryAfter = 0.0
     private var retryRevision: UInt64 = 0
@@ -157,14 +94,11 @@ final class AudioRouteController: @unchecked Sendable {
         if let ringClient {
             deviceClients[SoundockAppRingClientGetDeviceKey(ringClient)] = ringClient
         }
-        captureRoutes = SoundockCaptureRoutesCreate(ringClient)
     }
 
     func shutdown() {
         dispatchPrecondition(condition: .onQueue(queue))
         stop(revoke: false)
-        SoundockCaptureRoutesDestroy(captureRoutes)
-        captureRoutes = nil
         for client in deviceClients.values {
             SoundockAppRingClientDestroy(client)
         }
@@ -185,18 +119,15 @@ final class AudioRouteController: @unchecked Sendable {
     private func stop(revoke: Bool) {
         // Close the sole multi-device producer before requesting a generation
         // reset; the primary input may be idle while other inputs are active.
-        timedRunner?.stop()
-        timedRunner = nil
         if revoke && configured {
             // Invalidate once before draining the old producer, never in a
             // recurring failure handler. A new mapping arrives asynchronously.
             _ = SoundockAppRingClientRequestGenerationReset(ringClient)
         }
         inputRouter.stop()
-        SoundockTimedCaptureGraphDestroy(timedGraph)
-        timedGraph = nil
+        SoundockInputCaptureGraphDestroy(inputGraph)
+        inputGraph = nil
         activeProcessPlan = nil
-        SoundockCaptureRoutesStop(captureRoutes)
         configured = false
         status.captureWarning = nil
     }
@@ -251,7 +182,7 @@ final class AudioRouteController: @unchecked Sendable {
         }
         updateRoutes(selection)
 #if DEBUG
-        status.captureAvailable = SoundockCaptureRoutesGetDiagnostics(captureRoutes, &status.capture)
+        status.captureAvailable = SoundockInputCaptureGraphGetDiagnostics(inputGraph, &status.capture)
         status.microphone = inputRouter.diagnosticsSnapshot()
 #endif
         return status
@@ -325,11 +256,11 @@ final class AudioRouteController: @unchecked Sendable {
             status.state = .failed(error)
             return
         }
-        updateTimedRoutes(selection, devices: devices, clients: clients, snapshots: snapshots,
+        updateInputRoutes(selection, devices: devices, clients: clients, snapshots: snapshots,
                           generation: topologyGeneration, input: input)
     }
 
-    private func updateTimedRoutes(
+    private func updateInputRoutes(
         _ selection: AudioRouteSelection, devices: [UInt64], clients: [OpaquePointer?],
         snapshots: [SoundockConsumerSnapshot], generation: UInt64,
         input: SoundockInputConfiguration?
@@ -353,7 +284,7 @@ final class AudioRouteController: @unchecked Sendable {
         }
         let activeIndices = snapshots.indices.filter { snapshots[$0].count > 0 }
         if activeIndices.isEmpty {
-            if timedGraph != nil { stop(revoke: false) }
+            if inputGraph != nil { stop(revoke: false) }
             activeInput = input
             activeCaptureAll = selection.captureAll
             activeGeneration = generation
@@ -394,13 +325,13 @@ final class AudioRouteController: @unchecked Sendable {
             status.state = .unavailable("再生processの情報を確認できません。")
             return
         }
-        let warning = timedCaptureWarning(plan: plan, captureAll: selection.captureAll)
+        let warning = captureWarning(plan: plan, captureAll: selection.captureAll)
         let samePlan = activeProcessPlan?.sources == plan.sources &&
             activeProcessPlan?.selection == plan.selection
         let sameSource = activeInput == input && activeCaptureAll == selection.captureAll
         if configured && sameSource && samePlan && activeGeneration == generation {
             status.captureWarning = warning
-            if timedGraph != nil || ProcessInfo.processInfo.systemUptime < retryAfter { return }
+            if inputGraph != nil || ProcessInfo.processInfo.systemUptime < retryAfter { return }
         }
         if configured && status.state == .running && activeGeneration == generation {
             stop(revoke: true)
@@ -411,24 +342,20 @@ final class AudioRouteController: @unchecked Sendable {
         status.failureFlags = 0
         status.lastError = noErr
         do {
-            var timebase = mach_timebase_info_data_t()
-            guard mach_timebase_info(&timebase) == 0, timebase.numer != 0,
-                  let destinationCount = UInt32(exactly: activeClients.count),
+            guard let destinationCount = UInt32(exactly: activeClients.count),
                   let sourceCount = UInt32(exactly: plan.sources.count) else {
                 status.failureFlags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION
-                status.state = .unavailable("音声の時間基準を準備できません。")
+                status.state = .unavailable("音声routeを準備できません。")
                 return
             }
-            let ticksPerFrame = 1_000_000_000.0 * Double(timebase.denom) /
-                Double(timebase.numer) / 48_000.0
             let processIDs = plan.sources.map(\.objectID)
             let graph = activeClients.withUnsafeBufferPointer { clientBuffer in
                 processIDs.withUnsafeBufferPointer { processBuffer in
                     plan.selection.withUnsafeBufferPointer { maskBuffer in
-                        SoundockTimedCaptureGraphCreate(
+                        SoundockInputCaptureGraphCreate(
                             clientBuffer.baseAddress, destinationCount, generation,
                             processBuffer.baseAddress, sourceCount, maskBuffer.baseAddress,
-                            input != nil, 256, ticksPerFrame)
+                            input != nil)
                     }
                 }
             }
@@ -443,14 +370,14 @@ final class AudioRouteController: @unchecked Sendable {
                 status.state = .unavailable("音声routeを準備できません。")
                 return
             }
-            timedGraph = graph
+            inputGraph = graph
             if let input {
                 try inputRouter.prepare(
                     deviceID: input.deviceID, inputChannels: UInt32(input.channels),
-                    sampleRate: input.sampleRate, writer: SoundockTimedCaptureGraphWriteMicrophone,
+                    sampleRate: input.sampleRate, writer: SoundockInputCaptureGraphWriteMicrophone,
                     writerContext: UnsafeMutableRawPointer(graph))
             }
-            guard SoundockTimedCaptureGraphStartTaps(graph) else {
+            guard SoundockInputCaptureGraphStart(graph) else {
                 stop(revoke: false)
                 activeInput = input
                 activeCaptureAll = selection.captureAll
@@ -483,10 +410,8 @@ final class AudioRouteController: @unchecked Sendable {
                 status.state = .connecting
                 return
             }
+            SoundockInputCaptureGraphActivate(graph)
             if input != nil { try inputRouter.start() }
-            let runner = SoundockTimedGraphRunner(graph: graph, ticksPerFrame: ticksPerFrame)
-            timedRunner = runner
-            runner.start()
             activeInput = input
             activeCaptureAll = selection.captureAll
             activeGeneration = generation
@@ -494,7 +419,7 @@ final class AudioRouteController: @unchecked Sendable {
             configured = true
             failureGate.clear()
             retryAfter = 0
-            status.captureWarning = timedCaptureWarning(plan: plan, captureAll: selection.captureAll)
+            status.captureWarning = captureWarning(plan: plan, captureAll: selection.captureAll)
             status.state = .running
         } catch {
             if let input {
@@ -511,17 +436,10 @@ final class AudioRouteController: @unchecked Sendable {
         }
     }
 
-    private func timedCaptureWarning(plan: SoundockProcessRoutingPlan, captureAll: Bool) -> String? {
+    private func captureWarning(plan: SoundockProcessRoutingPlan, captureAll: Bool) -> String? {
         var messages: [String] = []
         if plan.omittedUnknown || captureAll {
             messages.append("関連付けを確認できない再生音は、安全のため入力に含めません。")
-        }
-        let flags = SoundockTimedCaptureGraphGetWarnings(timedGraph)
-        if flags & SOUNDOCK_TIMED_GRAPH_WARNING_TIMESTAMP != 0 {
-            messages.append("時刻を取得できない再生音を無音にしています。")
-        }
-        if flags & SOUNDOCK_TIMED_GRAPH_WARNING_DROPPED != 0 {
-            messages.append("再生音の一部が欠落しました。")
         }
         return messages.isEmpty ? nil : messages.joined(separator: " ")
     }
@@ -777,7 +695,8 @@ final class RouterViewModel: ObservableObject {
     }
 
     func addInput() {
-        guard driverInstalled, deviceCount > 0, !addingInput else { return }
+        guard driverInstalled, deviceCount > 0, deviceCount < Int(SOUNDOCK_MAX_INPUTS),
+              !addingInput else { return }
         addingInput = true
         addInputError = nil
         pendingAddBaseline = deviceCount
