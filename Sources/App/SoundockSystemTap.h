@@ -33,16 +33,10 @@ SoundockSystemTap *SoundockSystemTapCreate(
 );
 void SoundockSystemTapDestroy(SoundockSystemTap *tap);
 
-typedef enum SoundockSystemTapSelection {
-    SoundockSystemTapIncludeProcesses,
-    SoundockSystemTapExcludeProcesses
-} SoundockSystemTapSelection;
-
 // Non-RT. Process IDs are Core Audio AudioObjectIDs, never PIDs.
-// An empty exclusion list captures the global mix. An inclusive list must not
-// be empty. A global tap must not be created with an incomplete exclusion list.
+// An inclusive list must not be empty.
 bool SoundockSystemTapStart(
-    SoundockSystemTap *, const AudioObjectID *, uint32_t, SoundockSystemTapSelection)
+    SoundockSystemTap *, const AudioObjectID *, uint32_t)
     API_AVAILABLE(macos(14.2));
 
 // When no physical microphone is selected, the tap is the sole producer for
@@ -79,31 +73,6 @@ void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *);
 // never retained. Returns false when routes are unavailable.
 bool SoundockCaptureRoutesGetDiagnostics(
     SoundockCaptureRoutes *, SoundockCaptureDiagnosticsSnapshot *);
-
-typedef struct SoundockCaptureMixDestination {
-    SoundockAppRingClient *client;
-    const bool *selected_sources;
-    SoundockRealtimeObserver *mix_observer;
-} SoundockCaptureMixDestination;
-
-// One prevalidated producer renders an already time-aligned source block to
-// each distinct destination. The destination array, masks, buffers, and client
-// lifetimes must remain valid through the call; no allocation or locking is
-// performed here. Every destination must have a complete mask when sources are
-// present. Scratch must not overlap any input. This function does not align
-// independent clocks or resolve source ownership.
-//
-// Checks every destination's generation before writing, then returns the
-// smallest number of frames written, or zero on invalid input or an unavailable
-// destination. Earlier destinations can already have written
-// when a later write fails; each bank's generation/valid gate prevents stale
-// PCM from being delivered following a topology change.
-uint32_t SoundockCaptureMixDestinations(
-    const SoundockCaptureMixDestination *destinations, uint32_t destination_count,
-    uint64_t generation, const SoundockMixerConfiguration *configuration,
-    const SoundockMixerSource *sources, uint32_t source_count,
-    const float *microphone, uint32_t microphone_frames,
-    float *scratch, uint32_t frame_count);
 
 // Single conversion worker passes 48 kHz normalized stereo microphone PCM here.
 uint32_t SoundockCaptureRoutesWriteMicrophone(void *, const float *, uint32_t);

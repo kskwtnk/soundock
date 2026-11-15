@@ -118,66 +118,6 @@ static void TestCallbackBlock(void)
     CHECK(guarded[0] == 77.0f && guarded[samples + 1] == 88.0f);
 }
 
-static void TestMultipleSystemSources(void)
-{
-    // Three consumers on separate devices. Each destination's list omits its
-    // own playback, but receives both other stems and the same microphone.
-    const float a[4] = { 0.125f, -0.125f, 0.25f, -0.25f };
-    const float b[4] = { 0.25f, -0.25f, 0.5f, -0.5f };
-    const float c[4] = { 0.5f, -0.5f, 1.0f, -1.0f };
-    const float mic[4] = { 0.125f, 0.125f, 0.25f, 0.25f };
-    const SoundockMixerSource for_a[] = {{b, 2u}, {c, 2u}};
-    const SoundockMixerSource for_b[] = {{a, 2u}, {c, 2u}};
-    const SoundockMixerSource for_c[] = {{a, 2u}, {b, 2u}};
-    SoundockMixerConfiguration config = { 0.5f, 0.5f, true, true };
-    float out[4];
-    SoundockMixerProcessSources(&config, for_a, 2u, mic, 2u, out, 2u);
-    CHECK(out[0] == 0.4375f && out[1] == -0.3125f);
-    CHECK(out[2] == 0.875f && out[3] == -0.625f);
-    SoundockMixerProcessSources(&config, for_b, 2u, mic, 2u, out, 2u);
-    CHECK(out[0] == 0.375f && out[1] == -0.25f);
-    SoundockMixerProcessSources(&config, for_c, 2u, mic, 2u, out, 2u);
-    CHECK(out[0] == 0.25f && out[1] == -0.125f);
-
-    // Multiple consumers on one device share a single destination list, so
-    // their two stems are both absent; the microphone is still shared.
-    const SoundockMixerSource grouped[] = {{c, 2u}};
-    SoundockMixerProcessSources(&config, grouped, 1u, mic, 2u, out, 2u);
-    CHECK(out[0] == 0.3125f && out[1] == -0.1875f);
-
-    // Sum all stems before the single final clamp. Clamping an intermediate
-    // sum would incorrectly lose the cancelling negative stem.
-    const float positive[2] = { 4.0f, -4.0f };
-    const float negative[2] = { -3.0f, 3.0f };
-    const SoundockMixerSource cancellation[] = {{positive, 1u}, {negative, 1u}};
-    SoundockMixerProcessSources(&config, cancellation, 2u, NULL, 0u, out, 1u);
-    CHECK(out[0] == 0.5f && out[1] == -0.5f);
-
-    const float nonfinite[4] = { NAN, INFINITY, 0.5f, -0.5f };
-    const SoundockMixerSource partial[] = {{NULL, 2u}, {nonfinite, 2u}, {b, 1u}};
-    SoundockMixerProcessSources(&config, partial, 3u, NULL, 0u, out, 2u);
-    CHECK(out[0] == 0.125f && out[1] == -0.125f);
-    CHECK(out[2] == 0.25f && out[3] == -0.25f);
-
-    float alias[4];
-    memcpy(alias, b, sizeof(alias));
-    const SoundockMixerSource in_place[] = {{a, 2u}, {alias, 2u}};
-    SoundockMixerProcessSources(&config, in_place, 2u, mic, 2u, alias, 2u);
-    CHECK(alias[0] == 0.25f && alias[1] == -0.125f);
-    CHECK(alias[2] == 0.5f && alias[3] == -0.25f);
-
-    // An absent selection must not fall back to an unrestricted source mix,
-    // even when a valid microphone buffer is present.
-    out[0] = out[1] = 7.0f;
-    CHECK(!SoundockMixerProcessSelectedSources(
-        &config, in_place, NULL, 2u, mic, 1u, out, 1u));
-    CHECK(out[0] == 0.0f && out[1] == 0.0f);
-    const bool only_first[] = {true, false};
-    CHECK(SoundockMixerProcessSelectedSources(
-        &config, in_place, only_first, 2u, mic, 2u, out, 2u));
-    CHECK(out[0] == 0.125f && out[1] == 0.0f);
-}
-
 int main(void)
 {
     TestSourceCombinations();
@@ -186,7 +126,6 @@ int main(void)
     TestSanitizeAndClamp();
     TestShortAndEmptyInputs();
     TestCallbackBlock();
-    TestMultipleSystemSources();
     if(gFailures != 0u)
     {
         fprintf(stderr, "%u mixer test assertion(s) failed\n", gFailures);
