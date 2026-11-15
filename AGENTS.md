@@ -3,7 +3,7 @@
 ## プロトタイプとしての到達点
 
 Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物理マイク・GPTの音声を共有するmacOS向け仮想オーディオルーターです。
-物理マイクを選び、利用アプリが同じ仮想入力を使うことで目的を満たしており、現状でプロトタイプとして完成しています。
+複数の仮想入力により、各入力を使うアプリ自身の再生音をその入力から除外します。
 
 新しい作業はユーザーの依頼に基づいて扱います。
 
@@ -33,9 +33,10 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物�
 
 - 仮想入力はAudioServerPlugIn形式の`.driver`、GUIはSwift/SwiftUI、音声取得はCore Audio HAL/AUHALとprocess tapを使う
 - 制御はMach/XPC、音声は共有メモリ上のSPSCリングで渡し、音声サンプルをXPCで逐次送らない
-- Soundock入力を実使用中のprocessの再生音と物理micを共通mixにし、全clientへ同じPCMを渡す
+- 入力ごとに、その入力を実使用中のアプリ自身の再生音を除外し、物理micと対象の再生音をmixする
+- 同じ入力の全clientへ同じPCMを渡す
 - ringは1 device I/O cycleにつき1回だけ読み、同じblockを全clientへ複製し、clientごとに時間軸を進めない
-- client IDや別bufferアドレスだけでのclient別PCM配送が実現できないため、mix-minus方式を採用しない
+- client IDや別bufferアドレスだけでclient別PCMを配送しない
 - 対象・除外アプリの設定、役割固定の複数device、追加課金のRealtime API統合を勝手に解決策へ加えない
 
 ## 安定識別子と音声形式
@@ -45,7 +46,8 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物�
 - Device UID: `com.kskwtnk.soundock.device`
 - Box UID: `com.kskwtnk.soundock.box`
 - Model UID: `com.kskwtnk.soundock.device-model`
-- 仮想入力名: `Soundock`
+- 仮想入力名: `Soundock 1`、`Soundock 2`、…
+  - 配布版v0.4.1の入力名は`Soundock`
 - 音声形式: 48 kHz、2 ch、interleaved Float32 PCM
 - Deployment target: app macOS 13.0 / driver macOS 12.0
   - 現行のprocess tap経路にはmacOS 14.2以降が必要

@@ -3,8 +3,8 @@
 ## 音声と制御の経路
 
 ```text
-アプリごとの再生音 ─ process tap ─ 時刻付きring ─┐
-                                                 ├─ 入力ごとのmix ─ 共有ring ─ cycle単位の複製 ─ 仮想入力
+対象アプリの再生音 ─ 入力ごとのprocess tap ─ ring ─┐
+                                                   ├─ 入力ごとのmix ─ 共有ring ─ cycle単位の複製 ─ 仮想入力
 選択した物理マイク ─ AUHAL ─ native-rate ring ─ 48 kHz変換 ─┘
 
 Soundock.app ─ XPC/Mach ─ system control helper ─ XPC/Mach ─ SoundockDriver.driver
@@ -22,9 +22,9 @@ Soundock.app ─ XPC/Mach ─ system control helper ─ XPC/Mach ─ SoundockDri
 - 「すべてのシステム音」では対応付けられた再生中アプリを対象とし、「Soundockを入力にしているものだけ」ではいずれかのSoundock入力を使うアプリに限定する
 - 対応付けできない再生processは取り込まず、clientの所有者が不明な場合は安全のため再生音をすべて除外して警告する
 - 利用中の入力がない場合はtapを作らず、利用中の各入力には選択したマイクと対象の再生音をmixする
-- 再生processごとのtapはhost時刻付きの事前確保SPSCに書き、非RT timerが同じ時間窓を読み取って入力ごとの先頭ringに書く
+- 入力ごとに対象processをまとめたtapを作り、事前確保SPSCへ書く
 - AUHAL callbackは物理マイクの実際のサンプルレートで取得し、monoをstereoへ揃えて別の事前確保SPSCへ書く
-  - 非RTの専用queueで`AVAudioConverter`により48 kHzへ変換し、mix用FIFOへ渡す
+  - 非RTの専用queueで`AVAudioConverter`により48 kHzへ変換し、各入力の再生音とmixする
   - 物理マイクのサンプルレートは変更しない。converterとbufferは取得開始前に準備し、停止時はAUHALと変換workerをdrainしてから経路を破棄する
 - 48 kHz stereo Float32に正規化し、system全体とmicにそれぞれ既定gain 0.5を1回適用する
   - 非有限値を0にし、最終sampleを[-1, 1]へclampする
@@ -35,37 +35,37 @@ Soundock.app ─ XPC/Mach ─ system control helper ─ XPC/Mach ─ SoundockDri
 
 tap・allocation・mappingの準備失敗時はmicだけの継続を保証しません。
 bundleで対応付けられないprocessは推測せず、同一ブラウザ音声process内のタブは分離しません。
-マイクのFIFOはhost時刻による再生音との同期やclock drift補正を行いません。
+マイクと再生音はhost時刻による同期やclock drift補正を行いません。
 通常の出力先は変更せず、仮想出力・mic monitoring・対象アプリ選択UIは持ちません。
 
 ## driverの配送
 
 - 初期状態で2台の入力専用deviceを公開し、利用者が入力を追加できる
-  - 各deviceは1本のstreamを持ち、追加数は利用可能なメモリなどに制限される
+  - 各deviceは1本のstreamを持ち、入力は最大16台
   - 48 kHz、2 ch、interleaved Float32 PCM、1 frame/packet
 - `AddDeviceClient`でclient ID・PID・incarnationを登録し、`StartIO`または実際の`ProcessInput`でactiveと判断する
   - 終了processの残留登録は非RT control queueでPIDとprocess start時刻から掃除する
 - `ReadInput`は無音化し、out-of-place `ProcessInput`のsecondary bufferへそのdeviceのPCMを返す
 - `mIOCycleCounter`ごとにbank先頭ringを1回読み、事前確保cacheから全clientへ同じblockを複製する
   - client IDは利用者の追跡に使い、PCMの選択に使わない
-- clock・制御接続・cycle cacheはdevice単位の状態にまとめる
+- clock・client registry・cycle cacheはdevice単位の状態にまとめる
 - 未接続、未知client、準備中、ABI/generation不一致、underrunでは無音化する
 
 ## 共有メモリとcallbackの寿命
 
-制御protocolはv4、bank ABIはv3、最大64 client、各ringは16384 stereo framesです。
+制御protocolはv5、bank ABIはv3、最大64 client、各ringは16384 stereo framesです。
 helperは認証済みdriverのsnapshotから新しいbankを作り、appとdriverに同じ`xpc_shmem`を渡します。
 driverは自身のregistryと照合してから公開します。
 通常の配送では先頭ringだけにPCMを書き、そのringを読みます。
 ABI v3の残りのringは確保しますが、通常の配送では読み書きしません。
 
-制御接続は内部device keyごとに独立したbankを持ちます。
+アプリとdriverはそれぞれ1本の制御接続を共有し、内部device keyごとに独立したbankを持ちます。
 いずれかの接続やclient rosterが変わる場合は、他の入力先の音源選択にも影響するため全bankを無効化してから再作成します。
 内部device keyはHAL object IDや永続device UIDではありません。
-driverは対象deviceの完全な一覧を通知し、一覧に含まれる全接続とrosterが揃うまで配送を再開しません。
-helperはbankの準備に先立って一覧をappへ通知し、appは必要な接続を開きます。
+driverは対象deviceの完全な一覧を通知し、一覧に含まれる全deviceの登録とrosterが揃うまで配送を再開しません。
+helperはbankの準備に先立って一覧をappへ通知し、appは必要なdeviceを登録します。
 同じ再作成で発行したbankは共通generationを持ち、appは一覧とgenerationを照合して不完全なsnapshotを拒否します。
-device一覧が食い違う場合は全driver接続が切れるまで無音にします。
+device一覧が食い違う場合はdriver接続が切れるまで無音にします。
 
 client/process変更時はbankを無効化し、新しいcallback参照を閉じ、既存参照を非RT側でdrainしてからunmapします。
 新generationの空ringへ切り替える間は短い無音を許容し、古い音声を再生しません。
@@ -106,4 +106,5 @@ HALへの導入には管理者権限が必要で、app/driver/helperは同時に
 
 Debug版は`SOUNDOCK_DEBUG_DIAGNOSTICS_PATH`指定時だけ非RT timerが統計をJSONLへ保存します。
 PCM sampleは保存しません。
-新しい複数入力の経路では従来のtap・mix統計がまだ利用できず、`capture_available`はfalseです。
+複数入力の経路では、最初の稼働中入力のtap・mix統計を記録します。
+再生音tapがない入力や統計が未収集の場合は`capture_available`がfalseです。
