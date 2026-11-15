@@ -178,8 +178,14 @@ int main(int argc, char **argv)
     for (unsigned i = 0u; i < expectedCount; ++i)
         SoundockAppRingClientDestroy(apps[i]);
     dispatch_sync(gDeviceOwnerQueue, ^{});
-    for (SoundockDriverDeviceIO *device = &gDeviceIO; device; device = device->list_next)
+    for (uint64_t key = 1u; key <= gDeviceListCount; ++key)
+    {
+        SoundockDriverDeviceIdentity identity;
+        assert(SoundockDriverIdentityForKey(key, &identity));
+        SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(identity.device);
+        assert(device);
         SoundockDriverControlClientStop(&device->control);
+    }
     dispatch_release(gDeviceOwnerQueue);
     gDeviceOwnerQueue = NULL;
     puts(restore ? "Stored multi-device catalog restore passed"

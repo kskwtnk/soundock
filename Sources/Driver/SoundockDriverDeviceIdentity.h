@@ -1,6 +1,7 @@
 #ifndef SOUNDOCK_DRIVER_DEVICE_IDENTITY_H
 #define SOUNDOCK_DRIVER_DEVICE_IDENTITY_H
 
+#include "../ControlProtocol/SoundockControlProtocol.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,12 +23,11 @@ typedef struct SoundockDriverDeviceIdentity {
     uint32_t mute;
 } SoundockDriverDeviceIdentity;
 
-// The key must itself be persisted by the future device catalog. Object ID
-// exhaustion is an inherent 32-bit HAL limit, not a configured device cap.
+// The persisted key preserves the existing UID and object identity.
 static inline bool SoundockDriverIdentityForKey(
     uint64_t key, SoundockDriverDeviceIdentity *identity)
 {
-    if (!identity || !key)
+    if (!identity || !key || key > SOUNDOCK_MAX_INPUTS)
         return false;
     if (key == 1u)
     {
@@ -36,12 +36,8 @@ static inline bool SoundockDriverIdentityForKey(
             SOUNDOCK_PRIMARY_VOLUME_OBJECT, SOUNDOCK_PRIMARY_MUTE_OBJECT};
         return true;
     }
-    const uint64_t index = key - 2u;
-    if (index > (UINT32_MAX - (SOUNDOCK_ADDITIONAL_OBJECT_BASE + 3u)) /
-                    SOUNDOCK_ADDITIONAL_OBJECT_STRIDE)
-        return false;
     const uint32_t base = SOUNDOCK_ADDITIONAL_OBJECT_BASE +
-        (uint32_t)index * SOUNDOCK_ADDITIONAL_OBJECT_STRIDE;
+        (uint32_t)(key - 2u) * SOUNDOCK_ADDITIONAL_OBJECT_STRIDE;
     *identity = (SoundockDriverDeviceIdentity){key, base, base + 1u, base + 2u, base + 3u};
     return true;
 }

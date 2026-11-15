@@ -123,38 +123,37 @@ static void routing(void)
     v.bank = bank;
     v.size = SoundockRouteBankSize(s.count);
     SoundockRouteOpen(&v);
-    // Fan-out copies an already mixed block; gain and source selection belong
-    // to the mixer and production capture-route tests.
+    SoundockRouteCycleCache cache;
+    SoundockRouteCycleCacheInit(&cache);
     const float mixed[4] = {0.25f, -0.5f, 0.75f, -0.25f};
-    assert(SoundockRouteWriteAll(&v, 8, mixed, 2) == 2);
+    assert(SoundockRouteWriteCommon(&v, 8, mixed, 2) == 2);
     for (unsigned i = 0; i < s.count; i++)
     {
         float output[6];
         memset(output, 0x7f, sizeof(output));
-        assert(SoundockRouteRead(&v, s.clients[i].client_id, output, 3) == 2);
+        assert(SoundockRouteReadCommonCycle(&v, &cache, s.clients[i].client_id, 1u, output, 3) == 2);
         assert(memcmp(output, mixed, sizeof(mixed)) == 0);
         assert(output[4] == 0.0f && output[5] == 0.0f);
     }
     float tone[2] = {0.25f, 0.5f}, out[2];
-    assert(SoundockRouteWriteAll(&v, 8, tone, 1) == 1);
-    assert(SoundockRouteRead(&v, 100, out, 1) == 1);
-    assert(SoundockRingFillFrames(SoundockRouteRing(bank, 3)) == 1); // independent index
-    assert(SoundockRouteRead(&v, 103, out, 1) == 1);
-    assert(SoundockRouteWriteAll(&v, 7, tone, 1) == 0);
-    assert(SoundockRouteRead(&v, 999, out, 1) == 0 && out[0] == 0);
-    assert(SoundockRouteWriteAll(&v, 8, tone, 1) == 1);
+    assert(SoundockRouteWriteCommon(&v, 8, tone, 1) == 1);
+    assert(SoundockRouteReadCommonCycle(&v, &cache, 100, 2u, out, 1) == 1);
+    assert(SoundockRouteReadCommonCycle(&v, &cache, 103, 2u, out, 1) == 1);
+    assert(SoundockRouteWriteCommon(&v, 7, tone, 1) == 0);
+    assert(SoundockRouteReadCommonCycle(&v, &cache, 999, 3u, out, 1) == 0 && out[0] == 0);
+    assert(SoundockRouteWriteCommon(&v, 8, tone, 1) == 1);
     atomic_store(&bank->valid, 0);
-    assert(SoundockRouteRead(&v, 100, out, 1) == 0 && out[0] == 0);
+    assert(SoundockRouteReadCommonCycle(&v, &cache, 100, 2u, out, 1) == 0 && out[0] == 0);
     SoundockRouteClose(&v);
     free(bank);
     s.generation = 9;
     v.bank = make_bank(s);
     SoundockRouteOpen(&v);
-    assert(SoundockRouteRead(&v, 100, out, 1) == 0 && out[0] == 0);
+    assert(SoundockRouteReadCommonCycle(&v, &cache, 100, 4u, out, 1) == 0 && out[0] == 0);
     float *full=calloc(SOUNDOCK_ROUTE_FRAMES*2,sizeof(float));assert(full);
-    assert(SoundockRouteWriteAll(&v,9,full,SOUNDOCK_ROUTE_FRAMES)==SOUNDOCK_ROUTE_FRAMES);
-    assert(SoundockRouteWriteAll(&v,9,tone,1)==0); // all full: drop newest independently
-    assert(SoundockRouteRead(&v,101,out,1)==1&&out[0]==0);free(full);
+    assert(SoundockRouteWriteCommon(&v,9,full,SOUNDOCK_ROUTE_FRAMES)==SOUNDOCK_ROUTE_FRAMES);
+    assert(SoundockRouteWriteCommon(&v,9,tone,1)==0);
+    assert(SoundockRouteReadCommonCycle(&v,&cache,101,5u,out,1)==1&&out[0]==0);free(full);
     assert(!SoundockRouteBankValidate(v.bank,v.size,8));
     v.bank->abi=2;assert(!SoundockRouteBankValidate(v.bank,v.size,9));v.bank->abi=3;
     SoundockRouteClose(&v);
@@ -189,7 +188,7 @@ static void common_timeline(void)
         float second[block_frames * 2];
         for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
             input[sample] = (float)callback;
-        assert(SoundockRouteWriteAll(&common, 20, input, block_frames) == block_frames);
+        assert(SoundockRouteWriteCommon(&common, 20, input, block_frames) == block_frames);
         assert(SoundockRouteReadCommonCycle(
                    &common, &cache, 200u, callback, first, block_frames) == block_frames);
         assert(SoundockRouteReadCommonCycle(
@@ -205,7 +204,7 @@ static void common_timeline(void)
     float restarted_output[block_frames * 2];
     for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
         restarted_input[sample] = 6.0f;
-    assert(SoundockRouteWriteAll(&common, 20, restarted_input, block_frames) == block_frames);
+    assert(SoundockRouteWriteCommon(&common, 20, restarted_input, block_frames) == block_frames);
     // A device restart may reuse a cycle counter; the cache epoch must prevent stale PCM.
     assert(SoundockRouteReadCommonCycle(
                &common, &cache, 200u, 5u, restarted_output, block_frames) == block_frames);
@@ -280,7 +279,9 @@ static void concurrent_entries(void)
     concurrent.size = SoundockRouteBankSize(snapshot.count);
     SoundockRouteOpen(&concurrent);
     const float input[2] = {0.25f, -0.25f};
-    assert(SoundockRouteWriteAll(&concurrent, 1u, input, 1u) == 1u);
+    for (unsigned i = 0u; i < SIMULTANEOUS_ROUTE_ENTRIES; ++i)
+        assert(SoundockRingWrite(SoundockRouteRing(concurrent.bank, i),
+                                 SoundockRouteStride(), 1u, input, 1u).frames == 1u);
     pthread_t threads[SIMULTANEOUS_ROUTE_ENTRIES];
     for (unsigned i = 0; i < SIMULTANEOUS_ROUTE_ENTRIES; i++)
         assert(!pthread_create(&threads[i], NULL, independent_entry, (void *)(uintptr_t)i));
@@ -302,8 +303,11 @@ static void *reader(void *unused)
 {
     (void)unused;
     float out[128];
+    SoundockRouteCycleCache cache;
+    SoundockRouteCycleCacheInit(&cache);
+    uint64_t cycle = 0u;
     while (!atomic_load(&finish))
-        SoundockRouteRead(&concurrent, 100, out, 64);
+        SoundockRouteReadCommonCycle(&concurrent, &cache, 100, cycle++, out, 64);
     return NULL;
 }
 static void race(void)

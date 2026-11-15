@@ -31,14 +31,14 @@ Soundock.app ─ XPC/Mach ─ system control helper ─ XPC/Mach ─ SoundockDri
 
 経路の作成・開始・停止・破棄はUIとは別の直列queueで実行します。設定中の通知は最新の選択へまとめ、古い結果をUIへ反映しません。
 マイクの形式確認とAUHAL・converterの準備はtap作成前に行います。同じ入力形式の恒久的な失敗は、mappingの世代変更や内部デバイスの変更通知では再試行しません。HALの一時的な失敗は2秒以上間隔を空けて最大3回試し、入力の識別・形式・接続状態の変更、またはユーザーによる再選択で再判定します。
-音源または稼働中のtapの構成が変わる場合は、古い配送bankを1回無効化し、新しいgenerationを受け取ってから再開します。
+音源または稼働中のtapの構成が変わる場合は、古い音声用bankを1回無効化し、新しいgenerationを受け取ってから再開します。
 
 tap・allocation・mappingの準備失敗時はmicだけの継続を保証しません。
 bundleで対応付けられないprocessは推測せず、同一ブラウザ音声process内のタブは分離しません。
 マイクと再生音はhost時刻による同期やclock drift補正を行いません。
 通常の出力先は変更せず、仮想出力・mic monitoring・対象アプリ選択UIは持ちません。
 
-## driverの配送
+## driverから入力へ音声を渡す仕組み
 
 - 初期状態で2台の入力専用deviceを公開し、利用者が入力を追加できる
   - 各deviceは1本のstreamを持ち、入力は最大16台
@@ -53,19 +53,21 @@ bundleで対応付けられないprocessは推測せず、同一ブラウザ音�
 
 ## 共有メモリとcallbackの寿命
 
-制御protocolはv5、bank ABIはv3、最大64 client、各ringは16384 stereo framesです。
+制御protocolはv6、bank ABIはv3、最大64 client、各ringは16384 stereo framesです。
 helperは認証済みdriverのsnapshotから新しいbankを作り、appとdriverに同じ`xpc_shmem`を渡します。
 driverは自身のregistryと照合してから公開します。
-通常の配送では先頭ringだけにPCMを書き、そのringを読みます。
-ABI v3の残りのringは確保しますが、通常の配送では読み書きしません。
+通常は先頭ringだけにPCMを書き、そのringを読みます。
+ABI v3の残りのringは確保しますが、通常は読み書きしません。
 
 アプリとdriverはそれぞれ1本の制御接続を共有し、内部device keyごとに独立したbankを持ちます。
 いずれかの接続やclient rosterが変わる場合は、他の入力先の音源選択にも影響するため全bankを無効化してから再作成します。
 内部device keyはHAL object IDや永続device UIDではありません。
-driverは対象deviceの完全な一覧を通知し、一覧に含まれる全deviceの登録とrosterが揃うまで配送を再開しません。
-helperはbankの準備に先立って一覧をappへ通知し、appは必要なdeviceを登録します。
+driverが対象deviceの完全な一覧を通知し、一覧に含まれる全deviceの登録とrosterが揃うまで音声の処理を再開しません。
+helperは一覧をappへ通知し、全deviceのbankを1通のconfigureで各接続に渡します。
+appのdeviceごとの状態は単一の制御queueで管理します。
 同じ再作成で発行したbankは共通generationを持ち、appは一覧とgenerationを照合して不完全なsnapshotを拒否します。
-device一覧が食い違う場合はdriver接続が切れるまで無音にします。
+処理中に失効したbankは破棄し、次のgenerationを待ちます。
+不正なdevice一覧を受け取った場合はdriver接続が切れるまで無音にします。
 
 client/process変更時はbankを無効化し、新しいcallback参照を閉じ、既存参照を非RT側でdrainしてからunmapします。
 新generationの空ringへ切り替える間は短い無音を許容し、古い音声を再生しません。

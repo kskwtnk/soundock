@@ -175,7 +175,7 @@ static void TestDeviceIdentity(void)
     assert(!SoundockDriverIdentityForKey(UINT64_MAX, &identity));
     assert(!SoundockDriverPrepareDeviceIO(NULL, 1u, 500.0));
     uint64_t roundtrip = 0u;
-    for (uint64_t key = 1u; key <= 1000u; ++key)
+    for (uint64_t key = 1u; key <= SOUNDOCK_MAX_INPUTS; ++key)
     {
         assert(SoundockDriverIdentityForKey(key, &identity));
         assert(identity.key == key && identity.device > previous.mute);
@@ -189,12 +189,7 @@ static void TestDeviceIdentity(void)
         assert(!SoundockDriverKeyForDeviceObject(identity.mute, &roundtrip));
         previous = identity;
     }
-    const uint64_t last = 2u +
-        (UINT32_MAX - (SOUNDOCK_ADDITIONAL_OBJECT_BASE + 3u)) /
-            SOUNDOCK_ADDITIONAL_OBJECT_STRIDE;
-    assert(SoundockDriverIdentityForKey(last, &identity));
-    assert(SoundockDriverKeyForDeviceObject(identity.device, &roundtrip) && roundtrip == last);
-    assert(!SoundockDriverIdentityForKey(last + 1u, &identity));
+    assert(!SoundockDriverIdentityForKey(SOUNDOCK_MAX_INPUTS + 1u, &identity));
     assert(!SoundockDriverKeyForDeviceObject(0u, &roundtrip));
     assert(!SoundockDriverKeyForDeviceObject(12u, &roundtrip));
 
@@ -215,10 +210,10 @@ static void TestDeviceIdentity(void)
 static void TestDeviceCatalog(void)
 {
     // Lookup is bounded to the supported input range.
-    static SoundockDriverDeviceIO catalogDevices[4];
-    const uint64_t keys[] = {3u, 4u, 15u, 16u};
+    static SoundockDriverDeviceIO catalogDevices[2];
+    const uint64_t keys[] = {3u, 4u};
     SoundockDriverDeviceIdentity identity;
-    for (unsigned i = 0u; i < 4u; ++i)
+    for (unsigned i = 0u; i < 2u; ++i)
     {
         catalogDevices[i].key = keys[i];
         assert(SoundockDriverIdentityForKey(keys[i], &identity));
@@ -226,8 +221,7 @@ static void TestDeviceCatalog(void)
         assert(SoundockDriverPublishDeviceIO(&catalogDevices[i]));
         assert(SoundockDriverFindDeviceIO(identity.device) == &catalogDevices[i]);
     }
-    assert(SoundockDriverIdentityForKey(17u, &identity));
-    assert(SoundockDriverFindDeviceIO(identity.device) == NULL);
+    assert(!SoundockDriverIdentityForKey(17u, &identity));
     assert(!SoundockDriverReserveDeviceKey(17u));
 }
 

@@ -142,12 +142,23 @@ static uint64_t WaitTopology(SoundockAppRingClient *const *apps, size_t count,
     fprintf(stderr, "timed out waiting for coherent %zu-device topology (previous %llu)\n",
             count, (unsigned long long)old_generation);
     dispatch_sync(helper_queue, ^{
-        fprintf(stderr, "helper manifest %zu conflict %d\n", gDeviceManifestCount, gManifestConflict);
-        for (SoundockControlState *state = &gState; state; state = state->next)
-            fprintf(stderr, "device %llu app %d driver %d roster %d revision %llu generation %llu\n",
-                    (unsigned long long)state->device, state->app != NULL, state->driver != NULL,
-                    state->roster_received, (unsigned long long)state->consumers.revision,
-                    (unsigned long long)state->generation);
+        fprintf(stderr, "helper devices %zu app %d driver %d generation %llu\n",
+                gDeviceCount, gApp != NULL, gDriver != NULL, (unsigned long long)gGeneration);
+        for (size_t i = 0u; i < gDeviceCount; ++i)
+            fprintf(stderr, "device %zu registered %d roster %d revision %llu\n",
+                    i + 1u, gDevices[i].registered, gDevices[i].roster_received,
+                    (unsigned long long)gDevices[i].consumers.revision);
+    });
+    dispatch_sync(apps[0]->control_queue, ^{
+        fprintf(stderr, "app manifest %zu\n", gAppDeviceCount);
+        for (size_t i = 0u; i < count; ++i)
+        {
+            SoundockRouteBank *bank = apps[i]->routes.bank;
+            fprintf(stderr, "app %llu state %u bank %d valid %d generation %llu expected clients %u\n",
+                    (unsigned long long)apps[i]->device, atomic_load(&apps[i]->state),
+                    bank != NULL, bank ? atomic_load(&bank->valid) != 0u : 0,
+                    bank ? (unsigned long long)bank->snapshot.generation : 0u, expected[i]);
+        }
     });
     exit(EXIT_FAILURE);
 }
@@ -243,7 +254,9 @@ int main(void)
     SoundockDriverControlClientIO(&drivers[1], 101u, false);
     generation = WaitTopology(apps, 2u, generation, (uint32_t[]){1u, 1u});
 
-    assert(SoundockDriverControlClientReconnect(&drivers[0]));
+    SoundockControlHubSync(&gDriverControlHub, ^{
+        SoundockControlHubResetLocked(&gDriverControlHub);
+    });
     const uint64_t reconnected = WaitTopology(apps, 2u, generation, (uint32_t[]){1u, 1u});
     assert(SoundockAppRingClientWriteCommon(apps[0], generation, first, 2u) == 0u);
     generation = reconnected;
@@ -262,14 +275,15 @@ int main(void)
     assert(SoundockAppRingClientHasGeneration(apps[0], generation));
     assert(SoundockDriverControlClientUpdateManifest(&drivers[0], manifest, 2u)); // no-op
     const uint64_t expanded[] = {1u, 2u, 3u};
+    const unsigned connections_before_add = atomic_load(&hub_connection_count);
     assert(SoundockDriverControlClientUpdateManifest(&drivers[0], expanded, 3u));
-    assert(SoundockDriverControlClientUpdateManifest(&drivers[1], expanded, 3u));
     WaitManifest(apps[0], 3u);
     assert(SoundockAppRingClientWriteCommon(apps[0], generation, first, 2u) == 0u);
     apps[2] = SoundockAppRingClientCreateForDevice(3u);
     assert(apps[2] && SoundockAppRingClientStart(apps[2]));
     assert(SoundockDriverControlClientStartWithManifest(&drivers[2], 3u, expanded, 3u));
     generation = WaitTopology(apps, 3u, generation, (uint32_t[]){1u, 0u, 0u});
+    assert(atomic_load(&hub_connection_count) == connections_before_add);
     SoundockDriverControlClientAdd(&drivers[2], 100u, pid);
     SoundockDriverControlClientDeviceStarted(&drivers[2]);
     SoundockDriverControlClientIO(&drivers[2], 100u, true);
@@ -286,7 +300,6 @@ int main(void)
     // publishes the new topology.
     SoundockDriverControlClientStop(&drivers[2]);
     assert(SoundockDriverControlClientUpdateManifest(&drivers[0], manifest, 2u));
-    assert(SoundockDriverControlClientUpdateManifest(&drivers[1], manifest, 2u));
     WaitManifest(apps[0], 2u);
     SoundockAppRingClientDestroy(apps[2]);
     apps[2] = NULL;

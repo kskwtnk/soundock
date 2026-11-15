@@ -23,6 +23,13 @@ int main(void)
         const char *command = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_COMMAND);
         if (!command || strcmp(command, SOUNDOCK_CONTROL_COMMAND_CONFIGURE))
             return;
+        xpc_object_t banks = xpc_dictionary_get_value(event, SOUNDOCK_CONTROL_KEY_BANKS);
+        if (!banks || xpc_get_type(banks) != XPC_TYPE_ARRAY || xpc_array_get_count(banks) != 1u)
+        {
+            dispatch_semaphore_signal(done);
+            return;
+        }
+        event = xpc_array_get_value(banks, 0u);
         uint64_t gen = xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_GENERATION);
         xpc_object_t object = xpc_dictionary_get_value(event, SOUNDOCK_CONTROL_KEY_ROUTES);
         if (!object || xpc_get_type(object) != XPC_TYPE_SHMEM)
@@ -63,6 +70,8 @@ int main(void)
         xpc_object_t reset = xpc_dictionary_create(NULL, NULL, 0);
         xpc_dictionary_set_string(reset, SOUNDOCK_CONTROL_KEY_COMMAND,
                                   SOUNDOCK_CONTROL_COMMAND_RESET_GENERATION);
+        xpc_dictionary_set_uint64(reset, SOUNDOCK_CONTROL_KEY_DEVICE,
+                                  SOUNDOCK_CONTROL_DEFAULT_DEVICE);
         xpc_connection_send_message(connection, reset);
         xpc_release(reset);
     });

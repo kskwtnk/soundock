@@ -147,7 +147,6 @@ static Boolean								gBox_Acquired					= true;
 typedef struct SoundockDriverDeviceIO
 {
     uint64_t key;
-    struct SoundockDriverDeviceIO *list_next;
     pthread_mutex_t clock_mutex;
     UInt64 io_is_running;
     Float64 host_ticks_per_frame;
@@ -161,7 +160,6 @@ typedef struct SoundockDriverDeviceIO
 } SoundockDriverDeviceIO;
 static SoundockDriverDeviceIO gDeviceIO = {
     .key = 1u, .clock_mutex = PTHREAD_MUTEX_INITIALIZER, .stream_active = true};
-static SoundockDriverDeviceIO *gDeviceListTail = &gDeviceIO;
 static UInt32 gDeviceListCount = 1u;
 static bool gDeviceInitialization;
 static bool gDeviceStorageUnavailable;
@@ -180,7 +178,6 @@ static bool SoundockDriverPrepareDeviceIO(
         !isfinite(ticksPerFrame) || ticksPerFrame <= 0.0)
         return false;
     device->key = key;
-    device->list_next = NULL;
     device->io_is_running = 0u;
     device->host_ticks_per_frame = ticksPerFrame;
     device->number_timestamps = 0u;
@@ -199,13 +196,13 @@ static bool SoundockDriverReserveDeviceKey(uint64_t key)
     pthread_mutex_lock(&gPlugIn_StateMutex);
     const bool available =
         !atomic_load_explicit(&gDeviceCatalog[key - 1u], memory_order_acquire) &&
-        gDeviceListCount < SOUNDOCK_MAX_INPUTS;
+        key == (uint64_t)gDeviceListCount + 1u;
     pthread_mutex_unlock(&gPlugIn_StateMutex);
     return available;
 }
 
 // Non-RT. Device states remain valid for the driver process lifetime.
-// The ordered list is read only while holding the state mutex.
+// Keys are contiguous; property enumeration reads the count under the mutex.
 // The owner must initialize the device and coordinate the complete control
 // manifest before calling this. Removing device states requires a separate
 // lifetime protocol.
@@ -226,14 +223,12 @@ static bool SoundockDriverPublishDeviceIO(SoundockDriverDeviceIO *device)
         pthread_mutex_unlock(&gPlugIn_StateMutex);
         return existing == device;
     }
-    if (device->list_next || gDeviceListCount >= SOUNDOCK_MAX_INPUTS)
+    if (device->key != (uint64_t)gDeviceListCount + 1u)
     {
         pthread_mutex_unlock(&gPlugIn_StateMutex);
         return false;
     }
     atomic_store_explicit(&gDeviceCatalog[index], device, memory_order_release);
-    gDeviceListTail->list_next = device;
-    gDeviceListTail = device;
     ++gDeviceListCount;
     const bool numberPrimary = gDeviceListCount == 2u;
     const bool notifyHost = !gDeviceInitialization;
@@ -315,11 +310,10 @@ static AudioObjectID SoundockDriverCanonicalControl(
 static UInt32 SoundockDriverCopyDeviceListLocked(AudioObjectID *output, UInt32 capacity)
 {
     UInt32 written = 0u;
-    for (SoundockDriverDeviceIO *device = &gDeviceIO; device && written < capacity;
-         device = device->list_next)
+    for (uint64_t key = 1u; key <= gDeviceListCount && written < capacity; ++key)
     {
         SoundockDriverDeviceIdentity identity;
-        if (SoundockDriverIdentityForKey(device->key, &identity))
+        if (SoundockDriverIdentityForKey(key, &identity))
             output[written++] = identity.device;
     }
     return written;
@@ -329,15 +323,15 @@ static AudioObjectID SoundockDriverFindDeviceUIDLocked(CFStringRef uid)
 {
     if (!uid || CFGetTypeID(uid) != CFStringGetTypeID())
         return kAudioObjectUnknown;
-    for (SoundockDriverDeviceIO *device = &gDeviceIO; device; device = device->list_next)
+    for (uint64_t key = 1u; key <= gDeviceListCount; ++key)
     {
         SoundockDriverDeviceIdentity identity;
-        CFStringRef expected = SoundockDriverCopyDeviceUID(CFSTR(kDevice_UID), device->key);
+        CFStringRef expected = SoundockDriverCopyDeviceUID(CFSTR(kDevice_UID), key);
         if (!expected)
             continue;
         const bool matches = CFEqual(expected, uid);
         CFRelease(expected);
-        if (matches && SoundockDriverIdentityForKey(device->key, &identity))
+        if (matches && SoundockDriverIdentityForKey(key, &identity))
             return identity.device;
     }
     return kAudioObjectUnknown;
@@ -456,67 +450,46 @@ static bool SoundockDriverAddDevice(void)
         return false;
     pthread_mutex_lock(&gPlugIn_StateMutex);
     const size_t count = gDeviceListCount;
-    SoundockDriverDeviceIO **existing = calloc(count, sizeof(*existing));
-    uint64_t *oldManifest = calloc(count, sizeof(*oldManifest));
-    uint64_t *newManifest = calloc(count + 1u, sizeof(*newManifest));
-    bool valid = existing && oldManifest && newManifest;
-    size_t index = 0u;
-    for (SoundockDriverDeviceIO *item = &gDeviceIO; valid && item; item = item->list_next)
-    {
-        if (index >= count || item->key != index + 1u)
-        {
-            valid = false;
-            break;
-        }
-        existing[index] = item;
-        oldManifest[index] = item->key;
-        newManifest[index] = item->key;
-        ++index;
-    }
-    valid = valid && index == count;
     pthread_mutex_unlock(&gPlugIn_StateMutex);
-
     const uint64_t key = (uint64_t)count + 1u;
     SoundockDriverDeviceIO *added = NULL;
     bool stored = false;
     bool started = false;
+    bool announced = false;
     bool success = false;
-    if (!valid || !SoundockDriverHasDeviceCapacity(key) ||
+    uint64_t manifest[SOUNDOCK_MAX_INPUTS];
+    if (!SoundockDriverHasDeviceCapacity(key) ||
         !SoundockDriverReserveDeviceKey(key))
         goto done;
-    newManifest[count] = key;
+    for (size_t i = 0u; i <= count; ++i)
+        manifest[i] = i + 1u;
     pthread_mutex_lock(&gDeviceIO.clock_mutex);
     const Float64 ticksPerFrame = gDeviceIO.host_ticks_per_frame;
     pthread_mutex_unlock(&gDeviceIO.clock_mutex);
     added = SoundockDriverAllocateDevice(key, ticksPerFrame);
-    if (!added || !SoundockDriverControlClientStartWithManifest(
-            &added->control, key, newManifest, count + 1u))
+    if (!added)
         goto done;
-    started = true;
-
-    for (size_t i = 0u; i < count; ++i)
-        if (!SoundockDriverControlClientUpdateManifest(
-                &existing[i]->control, newManifest, count + 1u))
-            goto rollback;
     if (!SoundockDriverWriteDeviceCount(key))
-        goto rollback;
+        goto done;
     stored = true;
+    if (!SoundockDriverControlClientUpdateManifest(&gDeviceIO.control, manifest, count + 1u))
+        goto rollback;
+    announced = true;
+    if (!SoundockDriverControlClientStartWithManifest(
+            &added->control, key, manifest, count + 1u))
+        goto rollback;
+    started = true;
     if (!SoundockDriverPublishDeviceIO(added))
         goto rollback;
     success = true;
     goto done;
 
 rollback:
+    if (announced &&
+        !SoundockDriverControlClientUpdateManifest(&gDeviceIO.control, manifest, count))
+        os_log_error(OS_LOG_DEFAULT, "Soundock failed to restore device topology");
     if (stored && !SoundockDriverWriteDeviceCount((uint64_t)count))
         os_log_error(OS_LOG_DEFAULT, "Soundock failed to restore persisted device count");
-    // Reconnect every old peer, including unchanged ones: a conflicting
-    // manifest keeps the helper closed until all prior driver peers depart.
-    for (size_t i = 0u; i < count; ++i)
-    {
-        if (!SoundockDriverControlClientUpdateManifest(&existing[i]->control, oldManifest, count) ||
-            !SoundockDriverControlClientReconnect(&existing[i]->control))
-            os_log_error(OS_LOG_DEFAULT, "Soundock failed to restore device control manifest");
-    }
 done:
     if (!success && added)
     {
@@ -524,9 +497,6 @@ done:
             memset(&added->control, 0, sizeof(added->control));
         SoundockDriverDiscardUnpublishedDevice(added);
     }
-    free(existing);
-    free(oldManifest);
-    free(newManifest);
     return success;
 }
 

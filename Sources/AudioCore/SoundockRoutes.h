@@ -323,40 +323,6 @@ static inline void SoundockRouteOpen(SoundockRouteView *v)
 {
     atomic_fetch_and_explicit(&v->gate, ~SOUNDOCK_GATE_CLOSED, memory_order_release);
 }
-static inline uint32_t SoundockRouteRead(SoundockRouteView *v, uint32_t id, float *out, uint32_t n)
-{
-    if (!out)
-        return 0;
-    memset(out, 0, (size_t)n * 2 * sizeof(float));
-    if (!SoundockRouteEnter(v))
-        return 0;
-    uint32_t frames = 0;
-    SoundockRouteBank *b = v->bank;
-    if (b && atomic_load_explicit(&b->valid, memory_order_acquire))
-        for (unsigned i = 0; i < b->snapshot.count; i++)
-            if (b->snapshot.clients[i].client_id == id)
-            {
-                if (atomic_exchange_explicit(&v->readers[i], true, memory_order_acquire))
-                    break;
-                void *ring = SoundockRouteRing(b, i);
-                uint32_t target = n > 4096 ? n : 4096;
-                if (target > SOUNDOCK_ROUTE_FRAMES)
-                    target = SOUNDOCK_ROUTE_FRAMES;
-                SoundockRingTrimToFill(ring, SoundockRouteStride(), b->snapshot.generation, target);
-                frames =
-                    SoundockRingRead(ring, SoundockRouteStride(), b->snapshot.generation, out, n)
-                        .frames;
-                atomic_store_explicit(&v->readers[i], false, memory_order_release);
-                break;
-            }
-    if (b && !atomic_load_explicit(&b->valid, memory_order_acquire))
-    {
-        memset(out, 0, (size_t)n * 2 * sizeof(float));
-        frames = 0;
-    }
-    SoundockRouteLeave(v);
-    return frames;
-}
 // Read the canonical ring at most once for one HAL device IO cycle, then copy
 // that exact block to every known client callback in the cycle. Both gates are
 // one-shot atomics: a reentrant call fails closed instead of waiting in RT.
@@ -465,33 +431,4 @@ static inline uint32_t SoundockRouteWriteCommon(SoundockRouteView *v, uint64_t g
     return frames;
 }
 
-// Publishes one common PCM block to every active HAL client ring. There is one
-// realtime producer for this operation: either the process tap (system-only)
-// or the physical-microphone callback (system + microphone).
-static inline uint32_t SoundockRouteWriteAll(SoundockRouteView *v, uint64_t gen,
-                                             const float *in, uint32_t n)
-{
-    if (!in || !SoundockRouteEnter(v))
-        return 0;
-    uint32_t frames = n;
-    bool wrote = false;
-    SoundockRouteBank *b = v->bank;
-    if (b && atomic_load_explicit(&b->valid, memory_order_acquire) && b->snapshot.generation == gen)
-        for (unsigned i = 0; i < b->snapshot.count; i++)
-        {
-            if (atomic_exchange_explicit(&v->writers[i], true, memory_order_acquire))
-            {
-                frames = 0;
-                continue;
-            }
-            const uint32_t current = SoundockRingWrite(
-                SoundockRouteRing(b, i), SoundockRouteStride(), gen, in, n).frames;
-            atomic_store_explicit(&v->writers[i], false, memory_order_release);
-            wrote = true;
-            if (current < frames)
-                frames = current;
-        }
-    SoundockRouteLeave(v);
-    return wrote ? frames : 0;
-}
 #endif

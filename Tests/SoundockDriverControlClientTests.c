@@ -134,8 +134,10 @@ int main(void)
 
     float source[4] = {0.25f, -0.25f, 0.5f, -0.5f};
     float destination[4] = {0};
+    SoundockRouteCycleCache cache;
+    SoundockRouteCycleCacheInit(&cache);
     assert(SoundockRingWrite(SoundockRouteRing(mixed,0), SoundockRouteStride(), 7, source, 2).frames == 2);
-    assert(SoundockRouteRead(&client.routes,100,destination,2) == 2);
+    assert(SoundockRouteReadCommonCycle(&client.routes,&cache,100,1,destination,2) == 2);
     assert(memcmp(source, destination, sizeof(source)) == 0);
 
     // A helper interruption must revoke immediately, then establish a fresh
@@ -144,12 +146,12 @@ int main(void)
         SoundockDriverControlClientHandleEvent(&client, (xpc_object_t)XPC_ERROR_CONNECTION_INTERRUPTED);
     });
     memset(destination, 0x7f, sizeof(destination));
-    assert(SoundockRouteRead(&client.routes,100,destination,2) == 0);
+    assert(SoundockRouteReadCommonCycle(&client.routes,&cache,100,1,destination,2) == 0);
     assert(destination[0] == 0 && destination[3] == 0);
     wait_for(ready);
     wait_for_mapping();
     assert(SoundockRingWrite(SoundockRouteRing(mixed,0), SoundockRouteStride(), 7, source, 2).frames == 2);
-    assert(SoundockRouteRead(&client.routes,100,destination,2) == 2);
+    assert(SoundockRouteReadCommonCycle(&client.routes,&cache,100,2,destination,2) == 2);
 
     // A configuration for a different device must close the endpoint.
     dispatch_sync(client.control_queue, ^{
@@ -160,7 +162,7 @@ int main(void)
         SoundockDriverControlClientConfigure(&client, invalid);
         xpc_release(invalid);
     });
-    assert(SoundockRouteRead(&client.routes,100,destination,2) == 0);
+    assert(SoundockRouteReadCommonCycle(&client.routes,&cache,100,2,destination,2) == 0);
     assert(destination[0] == 0 && destination[3] == 0);
 
     // Stop during a scheduled retry must leave the endpoint closed.
@@ -175,10 +177,9 @@ int main(void)
     });
     wait_for(settled);
     assert(atomic_load(&lookups) == stopped_lookups);
-    assert(SoundockRouteRead(&client.routes,100,destination,2) == 0);
-    // A dynamically created device may be discarded immediately after a
-    // connection replacement. Stop must drain both old and current XPC
-    // cancellation handlers before its owner can free the client.
+    assert(SoundockRouteReadCommonCycle(&client.routes,&cache,100,3,destination,2) == 0);
+    // Stop must drain queued XPC events before the owner frees the client,
+    // including immediately after a topology update.
     for (unsigned i = 0u; i < 100u; ++i)
     {
         SoundockDriverControlClient *temporary = calloc(1u, sizeof(*temporary));

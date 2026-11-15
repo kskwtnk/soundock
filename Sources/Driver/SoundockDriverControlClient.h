@@ -14,8 +14,6 @@ extern "C" {
 typedef struct SoundockDriverControlClient {
     uint64_t last_generation;
     uint64_t device;
-    uint64_t *device_manifest;
-    size_t device_count;
     SoundockClientRegistry registry;
     SoundockRouteView routes;
     xpc_connection_t connection;
@@ -43,19 +41,14 @@ _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "observed client IDs must be lock-free
 // client only after all other callbacks using it have also stopped.
 bool SoundockDriverControlClientStart(SoundockDriverControlClient *client);
 bool SoundockDriverControlClientStartForDevice(SoundockDriverControlClient *client, uint64_t device);
-// Logical device clients share one connection and announce the same sorted,
-// complete manifest before the helper publishes any shared banks.
+// Logical device clients share one connection. The primary client announces
+// the sorted, complete device list before shared banks are published.
 bool SoundockDriverControlClientStartWithManifest(
     SoundockDriverControlClient *client, uint64_t device, const uint64_t *devices, size_t count);
 // Non-RT, called by the serialized device owner, never by this client's queue.
-// Revokes the mapping and reconnects without resetting the live client
-// registry or realtime observation atomics. The device catalog must not be
-// published unless every affected client accepted the new manifest.
+// The primary client publishes one new device list for the whole connection.
 bool SoundockDriverControlClientUpdateManifest(
     SoundockDriverControlClient *client, const uint64_t *devices, size_t count);
-// Non-RT, same ownership rules as UpdateManifest. Revokes and reconnects with
-// the current manifest, including when the manifest itself did not change.
-bool SoundockDriverControlClientReconnect(SoundockDriverControlClient *client);
 // The handler runs on the control queue and must hand off to the device owner.
 void SoundockDriverControlClientSetAddDeviceHandler(
     SoundockDriverControlClient *, void (*handler)(void *), void *context);

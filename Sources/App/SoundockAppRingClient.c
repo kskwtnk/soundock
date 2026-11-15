@@ -11,14 +11,12 @@ struct SoundockAppRingClient
     dispatch_queue_t control_queue;
     uint64_t last_generation;
     uint64_t device;
-    uint64_t *device_manifest;
-    size_t device_count;
-    uint64_t *announced_manifest;
-    size_t announced_count;
     SoundockRouteView routes;
     _Atomic(uint32_t) state;
 };
 static SoundockControlHub gAppControlHub;
+static uint64_t gAppDevices[SOUNDOCK_MAX_INPUTS];
+static size_t gAppDeviceCount;
 static void SoundockAppRingClientSendHello(xpc_connection_t c, uint64_t device)
 {
     xpc_object_t m = xpc_dictionary_create(NULL, NULL, 0);
@@ -36,16 +34,12 @@ static void SoundockAppRingClientRevoke(SoundockAppRingClient *c)
         munmap(c->routes.bank, c->routes.size);
     c->routes.bank = NULL;
     c->routes.size = 0;
-    free(c->device_manifest);
-    c->device_manifest = NULL;
-    c->device_count = 0u;
 }
 
 static void SoundockAppRingClientClearAnnouncement(SoundockAppRingClient *c)
 {
-    free(c->announced_manifest);
-    c->announced_manifest = NULL;
-    c->announced_count = 0u;
+    (void)c;
+    gAppDeviceCount = 0u;
 }
 
 // The message data may be unaligned. Validate a sorted, nonempty list before
@@ -53,9 +47,10 @@ static void SoundockAppRingClientClearAnnouncement(SoundockAppRingClient *c)
 // device when that device has just been removed.
 static bool SoundockAppRingClientAnnounce(SoundockAppRingClient *c, xpc_object_t m)
 {
+    const uint64_t device = xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_DEVICE);
     if (xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_VERSION) !=
             SOUNDOCK_CONTROL_PROTOCOL_VERSION ||
-        xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_DEVICE) != c->device)
+        (device && device != c->device))
         return false;
     size_t size = 0u;
     const void *data = xpc_dictionary_get_data(m, SOUNDOCK_CONTROL_KEY_DEVICES, &size);
@@ -72,28 +67,25 @@ static bool SoundockAppRingClientAnnounce(SoundockAppRingClient *c, xpc_object_t
             return false;
         previous = value;
     }
-    if (c->announced_count == count &&
-        memcmp(c->announced_manifest, data, size) == 0)
+    if (gAppDeviceCount == count && memcmp(gAppDevices, data, size) == 0)
         return true;
-    uint64_t *copy = malloc(size);
-    if (!copy)
-        return false;
-    memcpy(copy, data, size);
-    // Do not retain a bank from a different device list while the owner opens
-    // or closes the corresponding per-device connections.
-    if (c->routes.bank &&
-        (c->device_count != count || memcmp(c->device_manifest, data, size) != 0))
+    // The list belongs to the connection, not to individual device clients.
+    // Close every old bank before publishing a different list.
+    for (size_t i = 0u; i < SOUNDOCK_MAX_INPUTS; ++i)
     {
-        SoundockAppRingClientRevoke(c);
-        atomic_store(&c->state, kSoundockAppRingClientConnecting);
+        SoundockAppRingClient *client = gAppControlHub.slots[i].owner;
+        if (client && client->routes.bank)
+        {
+            SoundockAppRingClientRevoke(client);
+            atomic_store(&client->state, kSoundockAppRingClientConnecting);
+        }
     }
-    SoundockAppRingClientClearAnnouncement(c);
-    c->announced_manifest = copy;
-    c->announced_count = count;
+    memcpy(gAppDevices, data, size);
+    gAppDeviceCount = count;
     return true;
 }
 
-static void SoundockAppRingClientConfigure(SoundockAppRingClient *c, xpc_object_t m)
+static bool SoundockAppRingClientConfigure(SoundockAppRingClient *c, xpc_object_t m)
 {
     uint64_t announced = xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_GENERATION);
     if (xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_VERSION) !=
@@ -102,29 +94,15 @@ static void SoundockAppRingClientConfigure(SoundockAppRingClient *c, xpc_object_
     {
         SoundockAppRingClientRevoke(c);
         atomic_store(&c->state, kSoundockAppRingClientFailed);
-        return;
+        return false;
     }
     if (announced && announced <= c->last_generation)
-        return;
+        return true;
     SoundockAppRingClientRevoke(c);
-    atomic_store(&c->state, kSoundockAppRingClientFailed);
-    if (!SoundockAppRingClientAnnounce(c, m))
-    {
-        SoundockAppRingClientClearAnnouncement(c);
-        return;
-    }
-    size_t manifest_size = 0u;
-    const void *manifest = xpc_dictionary_get_data(m, SOUNDOCK_CONTROL_KEY_DEVICES,
-                                                    &manifest_size);
-    bool found = false;
-    for (size_t i = 0u; i < c->announced_count; ++i)
-        if (c->announced_manifest[i] == c->device)
-            found = true;
-    if (!found)
-        return;
+    atomic_store(&c->state, kSoundockAppRingClientConnecting);
     xpc_object_t memory = xpc_dictionary_get_value(m, SOUNDOCK_CONTROL_KEY_ROUTES);
     if (!memory || xpc_get_type(memory) != XPC_TYPE_SHMEM)
-        return;
+        return false;
     void *address = NULL;
     size_t size = xpc_shmem_map(memory, &address);
     if (!SoundockRouteBankValidate(address, size, announced) ||
@@ -132,41 +110,63 @@ static void SoundockAppRingClientConfigure(SoundockAppRingClient *c, xpc_object_
         ((SoundockRouteBank *)address)->snapshot.revision !=
             xpc_dictionary_get_uint64(m, SOUNDOCK_CONTROL_KEY_REVISION))
     {
+        bool revoked = address && size >= sizeof(SoundockRouteBank) &&
+            !atomic_load_explicit(&((SoundockRouteBank *)address)->valid, memory_order_acquire);
         if (address)
             munmap(address, size);
-        return;
+        return revoked;
     }
-    uint64_t *device_manifest = malloc(manifest_size);
-    if (!device_manifest)
+    size_t manifest_size = 0u;
+    const void *manifest = xpc_dictionary_get_data(m, SOUNDOCK_CONTROL_KEY_DEVICES,
+                                                    &manifest_size);
+    bool found = false;
+    for (size_t i = 0u; i < gAppDeviceCount; ++i)
+        if (gAppDevices[i] == c->device)
+            found = true;
+    if (!found || !manifest || manifest_size != gAppDeviceCount * sizeof(*gAppDevices) ||
+        memcmp(manifest, gAppDevices, manifest_size) != 0)
     {
+        bool revoked = !atomic_load_explicit(&((SoundockRouteBank *)address)->valid,
+                                             memory_order_acquire);
         munmap(address, size);
-        return;
+        return revoked;
     }
-    memcpy(device_manifest, manifest, manifest_size);
-    c->device_manifest = device_manifest;
-    c->device_count = c->announced_count;
     c->last_generation = announced;
     c->routes.bank = address;
     c->routes.size = size;
     SoundockRouteOpen(&c->routes);
     atomic_store(&c->state, kSoundockAppRingClientConnected);
+    return true;
 }
+
+static void SoundockAppRingClientFailSession(SoundockAppRingClient *origin)
+{
+    SoundockAppRingClientRevoke(origin);
+    atomic_store(&origin->state, kSoundockAppRingClientFailed);
+    for (size_t i = 0u; i < SOUNDOCK_MAX_INPUTS; ++i)
+    {
+        SoundockAppRingClient *client = gAppControlHub.slots[i].owner;
+        if (client && client != origin)
+        {
+            SoundockAppRingClientRevoke(client);
+            atomic_store(&client->state, kSoundockAppRingClientFailed);
+        }
+    }
+    SoundockAppRingClientClearAnnouncement(origin);
+}
+
 static void SoundockAppRingClientHandleEvent(SoundockAppRingClient *c, xpc_object_t m)
 {
     if (xpc_get_type(m) == XPC_TYPE_ERROR)
     {
-        SoundockAppRingClientRevoke(c);
-        SoundockAppRingClientClearAnnouncement(c);
-        atomic_store(&c->state, kSoundockAppRingClientFailed);
+        SoundockAppRingClientFailSession(c);
         return;
     }
     if (xpc_get_type(m) != XPC_TYPE_DICTIONARY)
         return;
     if (xpc_dictionary_get_string(m, SOUNDOCK_CONTROL_KEY_ERROR) != NULL)
     {
-        SoundockAppRingClientRevoke(c);
-        SoundockAppRingClientClearAnnouncement(c);
-        atomic_store(&c->state, kSoundockAppRingClientFailed);
+        SoundockAppRingClientFailSession(c);
         return;
     }
     const char *cmd = xpc_dictionary_get_string(m, SOUNDOCK_CONTROL_KEY_COMMAND);
@@ -176,13 +176,14 @@ static void SoundockAppRingClientHandleEvent(SoundockAppRingClient *c, xpc_objec
     {
         if (!SoundockAppRingClientAnnounce(c, m))
         {
-            SoundockAppRingClientRevoke(c);
-            SoundockAppRingClientClearAnnouncement(c);
-            atomic_store(&c->state, kSoundockAppRingClientFailed);
+            SoundockAppRingClientFailSession(c);
         }
     }
     else if (!strcmp(cmd, SOUNDOCK_CONTROL_COMMAND_CONFIGURE))
-        SoundockAppRingClientConfigure(c, m);
+    {
+        if (!SoundockAppRingClientConfigure(c, m))
+            SoundockAppRingClientFailSession(c);
+    }
     else if (!strcmp(cmd, SOUNDOCK_CONTROL_COMMAND_REVOKE))
     {
         SoundockAppRingClientRevoke(c);
@@ -212,13 +213,14 @@ SoundockAppRingClient *SoundockAppRingClientCreateForDevice(uint64_t device)
     c->device = device;
     SoundockRouteViewInit(&c->routes);
     atomic_init(&c->state, kSoundockAppRingClientStopped);
-    c->control_queue =
-        dispatch_queue_create("com.kskwtnk.soundock.app-control-client", DISPATCH_QUEUE_SERIAL);
+    SoundockControlHubInit(&gAppControlHub);
+    c->control_queue = gAppControlHub.queue;
     if (!c->control_queue)
     {
         free(c);
         return NULL;
     }
+    dispatch_retain(c->control_queue);
     return c;
 }
 uint64_t SoundockAppRingClientGetDeviceKey(const SoundockAppRingClient *c)
@@ -243,7 +245,8 @@ bool SoundockAppRingClientStart(SoundockAppRingClient *c)
             return;
         }
         atomic_store(&c->state, kSoundockAppRingClientConnecting);
-        SoundockAppRingClientSendHello(connection, c->device);
+        if (c->device == SOUNDOCK_CONTROL_DEFAULT_DEVICE)
+            SoundockAppRingClientSendHello(connection, c->device);
     });
     return c->connection != NULL;
 }
@@ -297,7 +300,7 @@ void SoundockAppRingClientStop(SoundockAppRingClient *c)
     if (!c)
         return;
     dispatch_sync(c->control_queue, ^{
-        if (c->connection)
+        if (c->connection && c->device == SOUNDOCK_CONTROL_DEFAULT_DEVICE)
         {
             xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
             xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
@@ -314,7 +317,12 @@ void SoundockAppRingClientStop(SoundockAppRingClient *c)
             xpc_release(old);
         }
         SoundockAppRingClientRevoke(c);
-        SoundockAppRingClientClearAnnouncement(c);
+        bool any = false;
+        for (size_t i = 0u; i < SOUNDOCK_MAX_INPUTS; ++i)
+            if (gAppControlHub.slots[i].owner)
+                any = true;
+        if (!any)
+            SoundockAppRingClientClearAnnouncement(c);
         atomic_store(&c->state, kSoundockAppRingClientStopped);
     });
     // Hub delivery is asynchronous; drain any event queued before detachment.
@@ -344,31 +352,6 @@ bool SoundockAppRingClientCopyConsumers(SoundockAppRingClient *c, SoundockConsum
     return ok;
 }
 
-static bool SoundockAppRingClientCopyTopologyMember(
-    SoundockAppRingClient *client, SoundockAppRingClient *const *clients,
-    size_t count, SoundockConsumerSnapshot *out)
-{
-    __block bool ok = false;
-    dispatch_sync(client->control_queue, ^{
-        SoundockRouteBank *bank = client->routes.bank;
-        if (!bank || !atomic_load_explicit(&bank->valid, memory_order_acquire) ||
-            client->device_count != count || !client->device_manifest)
-            return;
-        for (size_t i = 0u; i < count; ++i)
-        {
-            bool found = false;
-            for (size_t j = 0u; j < count; ++j)
-                if (client->device_manifest[i] == clients[j]->device)
-                    found = true;
-            if (!found)
-                return;
-        }
-        *out = bank->snapshot;
-        ok = true;
-    });
-    return ok;
-}
-
 bool SoundockAppRingClientCopyTopology(
     SoundockAppRingClient *const *clients, size_t count,
     SoundockConsumerSnapshot *snapshots, uint64_t *generation)
@@ -381,6 +364,7 @@ bool SoundockAppRingClientCopyTopology(
         memset(snapshots, 0, count * sizeof(*snapshots));
     if (!clients || !count || !snapshots || !generation)
         return false;
+    __block bool ok = true;
     for (size_t i = 0u; i < count; ++i)
     {
         if (!clients[i] || !clients[i]->device)
@@ -389,32 +373,46 @@ bool SoundockAppRingClientCopyTopology(
             if (clients[i]->device == clients[j]->device)
                 goto fail;
     }
-    uint64_t expected = 0u;
-    for (size_t i = 0u; i < count; ++i)
-    {
-        if (!SoundockAppRingClientCopyTopologyMember(clients[i], clients, count, &snapshots[i]) ||
-            !snapshots[i].generation)
-            goto fail;
-        if (!expected)
+    dispatch_sync(gAppControlHub.queue, ^{
+        uint64_t expected = 0u;
+        if (gAppDeviceCount != count)
+        {
+            ok = false;
+            return;
+        }
+        for (size_t i = 0u; i < count; ++i)
+        {
+            bool found = false;
+            for (size_t j = 0u; j < count; ++j)
+                if (gAppDevices[i] == clients[j]->device)
+                    found = true;
+            if (!found)
+            {
+                ok = false;
+                return;
+            }
+        }
+        for (size_t i = 0u; i < count; ++i)
+        {
+            SoundockAppRingClient *client = clients[i];
+            SoundockRouteBank *bank = client->routes.bank;
+            if (!bank || !atomic_load_explicit(&bank->valid, memory_order_acquire))
+            {
+                ok = false;
+                return;
+            }
+            snapshots[i] = bank->snapshot;
+            if (!snapshots[i].generation || (expected && snapshots[i].generation != expected))
+            {
+                ok = false;
+                return;
+            }
             expected = snapshots[i].generation;
-        else if (snapshots[i].generation != expected)
-            goto fail;
-    }
-    // A rebuild can happen while separate queues are being sampled. Recheck
-    // all banks so an old first snapshot and new last snapshot cannot be used
-    // as a complete topology.
-    for (size_t i = 0u; i < count; ++i)
-    {
-        SoundockConsumerSnapshot current = {0};
-        if (!SoundockAppRingClientCopyTopologyMember(clients[i], clients, count, &current) ||
-            current.generation != expected ||
-            current.revision != snapshots[i].revision ||
-            current.count != snapshots[i].count ||
-            memcmp(current.clients, snapshots[i].clients, sizeof(current.clients)) != 0)
-            goto fail;
-    }
-    *generation = expected;
-    return true;
+        }
+        *generation = expected;
+    });
+    if (ok)
+        return true;
 
 fail:
     memset(snapshots, 0, count * sizeof(*snapshots));
@@ -453,11 +451,10 @@ bool SoundockAppRingClientCopyDeviceManifest(
         return false;
     __block bool ok = false;
     dispatch_sync(c->control_queue, ^{
-        *count = c->announced_count;
-        if (!c->announced_count || !devices || capacity < c->announced_count)
+        *count = gAppDeviceCount;
+        if (!gAppDeviceCount || !devices || capacity < gAppDeviceCount)
             return;
-        memcpy(devices, c->announced_manifest,
-               c->announced_count * sizeof(*devices));
+        memcpy(devices, gAppDevices, gAppDeviceCount * sizeof(*devices));
         ok = true;
     });
     return ok;
