@@ -25,6 +25,7 @@ run_case() {
   SERVICE_BINARY=$5
   CASE_DIR="$BUILD_DIR/$MODE"
   TEST_BINARY="$CASE_DIR/SoundockControlIntegrationTests"
+  MULTI_TEST_BINARY="$CASE_DIR/SoundockControlMultiIntegrationTests"
   TEST_PLIST="$CASE_DIR/$SERVICE_NAME.plist"
   SERVICE_DEFINE="-DSOUNDOCK_CONTROL_SERVICE_NAME=\"$SERVICE_NAME\""
 
@@ -39,6 +40,14 @@ run_case() {
     -o "$TEST_BINARY"
   /usr/bin/codesign --force --sign - --timestamp=none \
     --identifier "$APP_IDENTIFIER" "$TEST_BINARY"
+  xcrun clang -std=c11 -fblocks -Wall -Wextra -Werror \
+    "$SERVICE_DEFINE" \
+    -I "$PROJECT_DIR/Sources/AudioCore" -I "$PROJECT_DIR/Sources/App" -I "$PROJECT_DIR/Sources/Driver" -I "$PROJECT_DIR/Sources/ControlProtocol" \
+    "$PROJECT_DIR/Tests/SoundockControlMultiIntegrationTests.c" \
+    "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
+    -o "$MULTI_TEST_BINARY"
+  /usr/bin/codesign --force --sign - --timestamp=none \
+    --identifier "$APP_IDENTIFIER" "$MULTI_TEST_BINARY"
 
   /bin/cp "$SERVICE_TEMPLATE" "$TEST_PLIST"
   /usr/bin/plutil -replace ProgramArguments \
@@ -47,6 +56,9 @@ run_case() {
   /bin/launchctl bootout "$LAUNCH_DOMAIN/$SERVICE_NAME" >/dev/null 2>&1 || true
   /bin/launchctl bootstrap "$LAUNCH_DOMAIN" "$TEST_PLIST"
   "$TEST_BINARY"
+  /bin/launchctl bootout "$LAUNCH_DOMAIN/$SERVICE_NAME"
+  /bin/launchctl bootstrap "$LAUNCH_DOMAIN" "$TEST_PLIST"
+  "$MULTI_TEST_BINARY"
   /bin/launchctl bootout "$LAUNCH_DOMAIN/$SERVICE_NAME"
 }
 

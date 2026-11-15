@@ -1,4 +1,4 @@
-// Unprivileged launchd integration: authenticated app, zero consumers, v3
+// Unprivileged launchd integration: authenticated app, zero consumers,
 // mapping and fresh session reset. Active-client routing uses anonymous XPC tests.
 #include "SoundockControlProtocol.h"
 #include "SoundockRoutes.h"
@@ -32,7 +32,17 @@ int main(void)
         }
         void *address = NULL;
         size_t size = xpc_shmem_map(object, &address);
-        bool valid = xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) == 3 &&
+        size_t manifest_size = 0u;
+        const void *manifest = xpc_dictionary_get_data(
+            event, SOUNDOCK_CONTROL_KEY_DEVICES, &manifest_size);
+        uint64_t manifest_device = 0u;
+        if (manifest && manifest_size == sizeof(manifest_device))
+            memcpy(&manifest_device, manifest, sizeof(manifest_device));
+        bool valid = xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) ==
+                         SOUNDOCK_CONTROL_PROTOCOL_VERSION &&
+                     xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_DEVICE) ==
+                         SOUNDOCK_CONTROL_DEFAULT_DEVICE &&
+                     manifest_device == SOUNDOCK_CONTROL_DEFAULT_DEVICE &&
                      size == xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_MAPPED_SIZE) &&
                      SoundockRouteBankValidate(address, size, gen) &&
                      ((SoundockRouteBank *)address)->snapshot.count == 0;
@@ -62,6 +72,7 @@ int main(void)
     xpc_dictionary_set_string(hello, SOUNDOCK_CONTROL_KEY_ROLE, SOUNDOCK_CONTROL_ROLE_APP);
     xpc_dictionary_set_uint64(hello, SOUNDOCK_CONTROL_KEY_VERSION,
                               SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+    xpc_dictionary_set_uint64(hello, SOUNDOCK_CONTROL_KEY_DEVICE, SOUNDOCK_CONTROL_DEFAULT_DEVICE);
     xpc_connection_send_message(connection, hello);
     xpc_release(hello);
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)))
@@ -69,6 +80,6 @@ int main(void)
     xpc_connection_cancel(connection);
     xpc_release(connection);
     if (result == EXIT_SUCCESS)
-        puts("Authenticated v3 zero-consumer mapping and session reset passed");
+        puts("Authenticated zero-consumer mapping and session reset passed");
     return result;
 }

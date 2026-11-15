@@ -122,10 +122,11 @@ static float SoundockMixerClamp(double sample)
     return sample;
 }
 
-void SoundockMixerProcess(
+static void SoundockMixerProcessSourcesInternal(
     const SoundockMixerConfiguration *configuration,
-    const float *system_frames,
-    uint32_t system_frame_count,
+    const SoundockMixerSource *system_sources,
+    const bool *selected_sources,
+    uint32_t source_count,
     const float *microphone_frames,
     uint32_t microphone_frame_count,
     float *output_frames,
@@ -152,11 +153,18 @@ void SoundockMixerProcess(
         {
             const size_t index = (size_t)frame * 2u + channel;
             double mixed = 0.0;
-            if(configuration->system_enabled && system_frames != NULL &&
-               frame < system_frame_count)
+            if(configuration->system_enabled && system_sources != NULL)
             {
-                mixed += (double)SoundockMixerFiniteOrZero(system_frames[index]) *
-                    (double)system_gain;
+                for(uint32_t source = 0u; source < source_count; ++source)
+                {
+                    if((selected_sources == NULL || selected_sources[source]) &&
+                       system_sources[source].frames != NULL &&
+                       frame < system_sources[source].frame_count)
+                    {
+                        mixed += (double)SoundockMixerFiniteOrZero(
+                            system_sources[source].frames[index]) * (double)system_gain;
+                    }
+                }
             }
             if(configuration->microphone_enabled && microphone_frames != NULL &&
                frame < microphone_frame_count)
@@ -167,4 +175,60 @@ void SoundockMixerProcess(
             output_frames[index] = SoundockMixerClamp(mixed);
         }
     }
+}
+
+void SoundockMixerProcessSources(
+    const SoundockMixerConfiguration *configuration,
+    const SoundockMixerSource *system_sources,
+    uint32_t source_count,
+    const float *microphone_frames,
+    uint32_t microphone_frame_count,
+    float *output_frames,
+    uint32_t requested_frames
+)
+{
+    SoundockMixerProcessSourcesInternal(
+        configuration, system_sources, NULL, source_count, microphone_frames,
+        microphone_frame_count, output_frames, requested_frames);
+}
+
+bool SoundockMixerProcessSelectedSources(
+    const SoundockMixerConfiguration *configuration,
+    const SoundockMixerSource *system_sources,
+    const bool *selected_sources,
+    uint32_t source_count,
+    const float *microphone_frames,
+    uint32_t microphone_frame_count,
+    float *output_frames,
+    uint32_t requested_frames
+)
+{
+    if(output_frames == NULL)
+        return false;
+    if(configuration == NULL ||
+       (source_count != 0u && (system_sources == NULL || selected_sources == NULL)))
+    {
+        memset(output_frames, 0, (size_t)requested_frames * 2u * sizeof(float));
+        return false;
+    }
+    SoundockMixerProcessSourcesInternal(
+        configuration, system_sources, selected_sources, source_count, microphone_frames,
+        microphone_frame_count, output_frames, requested_frames);
+    return true;
+}
+
+void SoundockMixerProcess(
+    const SoundockMixerConfiguration *configuration,
+    const float *system_frames,
+    uint32_t system_frame_count,
+    const float *microphone_frames,
+    uint32_t microphone_frame_count,
+    float *output_frames,
+    uint32_t requested_frames
+)
+{
+    const SoundockMixerSource system = { system_frames, system_frame_count };
+    SoundockMixerProcessSources(
+        configuration, &system, 1u, microphone_frames, microphone_frame_count,
+        output_frames, requested_frames);
 }

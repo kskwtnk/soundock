@@ -77,11 +77,14 @@ sudo ./Scripts/uninstall-soundock.sh --apply
 ## 変更時の確認
 
 共通mixの実機確認と音質診断は[検証手順](COMMON_MIX_VALIDATION.md)を使います。
-「すべてのシステム音」は、Macで再生するすべての音を取り込みます。
-「Soundockを入力にしているものだけ」は、Soundockを入力として使用中のアプリの再生音を取り込みます。
+複数入力の開発版では、アプリに対応付けられない再生音は安全のため除外します。
+「Soundockを入力にしているものだけ」は、Soundockを入力として使用中のアプリに対応付けられた再生音に限定します。
 
 管理者権限なしでhelperの接続・共有メモリを確認する場合は`./Scripts/test-control-service.sh`を使います。
 この試験はGUIのlaunchd領域に一時serviceを登録・削除します。
+
+制御接続の並行性を追加で確認する場合は`SOUNDOCK_TEST_TSAN=1 /bin/sh ./Scripts/test-driver-control-client.sh`を使います。
+通常のXPC試験に加え、ThreadSanitizerがserial queueの同期を認識できるよう、イベントを同じqueueへ再投入した試験も実行します。
 
 ## 関連文書
 

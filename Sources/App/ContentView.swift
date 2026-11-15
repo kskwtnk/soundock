@@ -22,6 +22,14 @@ struct ContentView: View {
             }
         }
 
+        Button(model.addingInput ? "入力を追加中…" : "入力を追加") {
+            model.addInput()
+        }
+        .disabled(!model.driverInstalled || model.deviceCount == 0 || model.addingInput)
+        if let addInputError = model.addInputError {
+            Text("⚠︎ \(addInputError)")
+        }
+
         if !actionableStatusMessages.isEmpty || model.errorMessage != nil {
             Divider()
             ForEach(actionableStatusMessages, id: \.self) { message in
@@ -62,6 +70,9 @@ struct ContentView: View {
         }
         if let systemAudioCaptureFailureMessage = model.systemAudioCaptureFailureMessage {
             messages.append(systemAudioCaptureFailureMessage)
+        }
+        if let captureWarning = model.captureWarning {
+            messages.append(captureWarning)
         }
 
         switch model.inputRouterState {

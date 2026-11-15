@@ -27,6 +27,7 @@ typedef struct SoundockConsumerSnapshot
 } SoundockConsumerSnapshot;
 typedef struct SoundockClientRegistry
 {
+    // Version of the active snapshot, not the set of idle HAL registrations.
     uint64_t revision;
     uint64_t next_incarnation;
     SoundockConsumer clients[SOUNDOCK_MAX_CLIENTS];
@@ -63,11 +64,13 @@ static inline bool SoundockRegistryAdd(SoundockClientRegistry *r, uint32_t id, i
             }
     if (slot < 0)
         return false;
+    const bool was_active = r->starts[slot] != 0u;
     r->clients[slot] = (SoundockConsumer){id, pid, ++r->next_incarnation};
     r->process_start_usec[slot] = 0;
     r->starts[slot] = 0;
     r->implicit_starts[slot] = 0;
-    r->revision++;
+    if (was_active)
+        r->revision++;
     return true;
 }
 // Activate only the client whose ProcessInput callback was observed. Add and
@@ -88,11 +91,13 @@ static inline bool SoundockRegistryRemove(SoundockClientRegistry *r, uint32_t id
     int i = SoundockRegistryFind(r, id);
     if (i < 0)
         return false;
+    const bool was_active = r->starts[i] != 0u;
     memset(&r->clients[i], 0, sizeof(r->clients[i]));
     r->process_start_usec[i] = 0;
     r->starts[i] = 0;
     r->implicit_starts[i] = 0;
-    r->revision++;
+    if (was_active)
+        r->revision++;
     return true;
 }
 
@@ -125,12 +130,12 @@ static inline bool SoundockRegistryIO(SoundockClientRegistry *r, uint32_t id, bo
             // device IO was already running. A subsequent StartIO is the same
             // activation.
             r->implicit_starts[i] = 0;
-            r->revision++;
             return true;
         }
         if (r->starts[i] == UINT32_MAX)
             return false;
-        r->starts[i]++;
+        if (r->starts[i]++ == 0u)
+            r->revision++;
     }
     else
     {
@@ -141,8 +146,9 @@ static inline bool SoundockRegistryIO(SoundockClientRegistry *r, uint32_t id, bo
             return true;
         r->starts[i]--;
         r->implicit_starts[i] = 0;
+        if (!r->starts[i])
+            r->revision++;
     }
-    r->revision++;
     return true;
 }
 static inline SoundockConsumerSnapshot SoundockRegistrySnapshot(const SoundockClientRegistry *r)
@@ -209,11 +215,15 @@ static inline bool SoundockRouteBankInitialize(void *address, size_t size,
 }
 static inline bool SoundockRouteBankValidate(SoundockRouteBank *b, size_t size, uint64_t gen)
 {
-    if (!b || size < sizeof(*b) || b->magic != SOUNDOCK_ROUTE_MAGIC ||
+    // The helper publishes immutable metadata and initialized rings before
+    // the release-store to valid. Acquire that publication before reading any
+    // of those non-atomic fields.
+    if (!b || size < sizeof(*b) ||
+        !atomic_load_explicit(&b->valid, memory_order_acquire) ||
+        b->magic != SOUNDOCK_ROUTE_MAGIC ||
         b->abi != SOUNDOCK_ROUTE_ABI || !gen || b->snapshot.generation != gen ||
         !b->snapshot.revision || b->snapshot.count > SOUNDOCK_MAX_CLIENTS ||
-        size < SoundockRouteBankSize(b->snapshot.count) ||
-        !atomic_load_explicit(&b->valid, memory_order_acquire))
+        size < SoundockRouteBankSize(b->snapshot.count))
         return false;
     for (unsigned i = 0; i < b->snapshot.count; i++)
     {
@@ -304,6 +314,14 @@ static inline void SoundockRouteClose(SoundockRouteView *v)
     atomic_fetch_or_explicit(&v->gate, SOUNDOCK_GATE_CLOSED, memory_order_acq_rel);
     while (atomic_load_explicit(&v->gate, memory_order_acquire) & ~SOUNDOCK_GATE_CLOSED)
         sched_yield();
+}
+// A rejected entrant may have incremented the count after Close observed
+// zero, but not yet decremented it. Clear only the closed bit: storing zero
+// here would discard that in-flight reference and its later decrement would
+// underflow the gate. The view itself must outlive all possible entrants.
+static inline void SoundockRouteOpen(SoundockRouteView *v)
+{
+    atomic_fetch_and_explicit(&v->gate, ~SOUNDOCK_GATE_CLOSED, memory_order_release);
 }
 static inline uint32_t SoundockRouteRead(SoundockRouteView *v, uint32_t id, float *out, uint32_t n)
 {
@@ -424,6 +442,29 @@ static inline uint32_t SoundockRouteReadCommonCycle(
     atomic_store_explicit(&cache->busy, false, memory_order_release);
     return frames;
 }
+// Publish one block to the canonical ring for a device. The driver's cycle
+// cache reads this ring once and shares the block with every client. The other
+// ABI-v3 rings are not consumed by that path and must not determine success.
+// There is one producer per bank; the gate fails closed on reentrancy.
+static inline uint32_t SoundockRouteWriteCommon(SoundockRouteView *v, uint64_t gen,
+                                                const float *in, uint32_t n)
+{
+    if (!in || !SoundockRouteEnter(v))
+        return 0;
+    uint32_t frames = 0;
+    SoundockRouteBank *b = v->bank;
+    if (b && atomic_load_explicit(&b->valid, memory_order_acquire) &&
+        b->snapshot.count && b->snapshot.generation == gen &&
+        !atomic_exchange_explicit(&v->writers[0], true, memory_order_acquire))
+    {
+        frames = SoundockRingWrite(
+            SoundockRouteRing(b, 0u), SoundockRouteStride(), gen, in, n).frames;
+        atomic_store_explicit(&v->writers[0], false, memory_order_release);
+    }
+    SoundockRouteLeave(v);
+    return frames;
+}
+
 // Publishes one common PCM block to every active HAL client ring. There is one
 // realtime producer for this operation: either the process tap (system-only)
 // or the physical-microphone callback (system + microphone).
@@ -435,7 +476,7 @@ static inline uint32_t SoundockRouteWriteAll(SoundockRouteView *v, uint64_t gen,
     uint32_t frames = n;
     bool wrote = false;
     SoundockRouteBank *b = v->bank;
-    if (b && b->snapshot.generation == gen && atomic_load_explicit(&b->valid, memory_order_acquire))
+    if (b && atomic_load_explicit(&b->valid, memory_order_acquire) && b->snapshot.generation == gen)
         for (unsigned i = 0; i < b->snapshot.count; i++)
         {
             if (atomic_exchange_explicit(&v->writers[i], true, memory_order_acquire))

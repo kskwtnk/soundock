@@ -13,10 +13,14 @@ extern "C" {
 
 typedef struct SoundockDriverControlClient {
     uint64_t last_generation;
+    uint64_t device;
+    uint64_t *device_manifest;
+    size_t device_count;
     SoundockClientRegistry registry;
     SoundockRouteView routes;
     xpc_connection_t connection;
     dispatch_queue_t control_queue;
+    dispatch_group_t cancelled;
     dispatch_source_t retry_timer;
     dispatch_source_t prune_timer;
     unsigned retry_delay_seconds;
@@ -27,15 +31,35 @@ typedef struct SoundockDriverControlClient {
     // drains them and performs the corresponding registry/XPC update; no
     // allocation, logging, or dispatch is performed by the audio callback.
     _Alignas(64) _Atomic(uint32_t) observed_process_input[SOUNDOCK_MAX_CLIENTS];
+    void (*add_device_handler)(void *);
+    void *add_device_context;
     bool stopped;
 } SoundockDriverControlClient;
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "observed client IDs must be lock-free");
 
 // Starts the asynchronous control connection. Service absence is non-fatal:
 // the endpoint stays unpublished and input operations return silence until a retry succeeds.
-// Start/Stop are non-realtime operations. The driver owns this client for its
-// process lifetime, including delivery of cancelled XPC/timer events.
+// Start/Stop are non-realtime operations and must not run on the control queue.
+// Stop drains cancellation events before returning so the owner may free the
+// client only after all other callbacks using it have also stopped.
 bool SoundockDriverControlClientStart(SoundockDriverControlClient *client);
+bool SoundockDriverControlClientStartForDevice(SoundockDriverControlClient *client, uint64_t device);
+// Every device connection must announce the same sorted, complete manifest.
+// Reconfigure by stopping all device clients before publishing a changed list.
+bool SoundockDriverControlClientStartWithManifest(
+    SoundockDriverControlClient *client, uint64_t device, const uint64_t *devices, size_t count);
+// Non-RT, called by the serialized device owner, never by this client's queue.
+// Revokes the mapping and reconnects without resetting the live client
+// registry or realtime observation atomics. The device catalog must not be
+// published unless every affected client accepted the new manifest.
+bool SoundockDriverControlClientUpdateManifest(
+    SoundockDriverControlClient *client, const uint64_t *devices, size_t count);
+// Non-RT, same ownership rules as UpdateManifest. Revokes and reconnects with
+// the current manifest, including when the manifest itself did not change.
+bool SoundockDriverControlClientReconnect(SoundockDriverControlClient *client);
+// The handler runs on the control queue and must hand off to the device owner.
+void SoundockDriverControlClientSetAddDeviceHandler(
+    SoundockDriverControlClient *, void (*handler)(void *), void *context);
 
 // Called when the driver's device-level IO counter transitions 0 -> 1.
 // The state is supplied by the HAL lifecycle, never inferred from the roster.

@@ -24,6 +24,7 @@
 		A10000000000000000000081 /* SoundockSystemTap.m in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000078 /* SoundockSystemTap.m */; };
 		A10000000000000000000082 /* SoundockRealtimeDiagnostics.c in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007A /* SoundockRealtimeDiagnostics.c */; };
 		A10000000000000000000084 /* SoundockInputConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007D /* SoundockInputConfiguration.swift */; };
+		A10000000000000000000085 /* SoundockProcessRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000086 /* SoundockProcessRouting.swift */; };
 		2D46CA7B17D6ADCA00049D4A /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 2D46CA7817D6AD8A00049D4A /* Localizable.strings */; };
 		2D616EF415B8C82500D598BD /* SoundockDriver.c in Sources */ = {isa = PBXBuildFile; fileRef = 2D616EF215B8C82500D598BD /* SoundockDriver.c */; };
 		2D7477AD1578168D00412279 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2D7477AC1578168D00412279 /* CoreFoundation.framework */; };
@@ -56,6 +57,7 @@
 		A1000000000000000000007A /* SoundockRealtimeDiagnostics.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SoundockRealtimeDiagnostics.c; sourceTree = "<group>"; };
 		A1000000000000000000007B /* SoundockRealtimeDiagnostics.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SoundockRealtimeDiagnostics.h; sourceTree = "<group>"; };
 		A1000000000000000000007D /* SoundockInputConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundockInputConfiguration.swift; sourceTree = "<group>"; };
+		A10000000000000000000086 /* SoundockProcessRouting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundockProcessRouting.swift; sourceTree = "<group>"; };
 		2D616EF115B8C82500D598BD /* SoundockDriver-Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = "SoundockDriver-Info.plist"; sourceTree = "<group>"; };
 		2D616EF215B8C82500D598BD /* SoundockDriver.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = SoundockDriver.c; sourceTree = "<group>"; };
 		2D7477A91578168D00412279 /* SoundockDriver.driver */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SoundockDriver.driver; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -154,6 +156,7 @@
 				A10000000000000000000078 /* SoundockSystemTap.m */,
 				A10000000000000000000079 /* SoundockSystemTap.h */,
 				A1000000000000000000007D /* SoundockInputConfiguration.swift */,
+				A10000000000000000000086 /* SoundockProcessRouting.swift */,
 				A10000000000000000000017 /* SoundockApp-Bridging-Header.h */,
 				A10000000000000000000015 /* Info.plist */,
 				A1000000000000000000001A /* SoundockAppRingClient.c */,
@@ -326,6 +329,7 @@
 				A10000000000000000000081 /* SoundockSystemTap.m in Sources */,
 				A10000000000000000000082 /* SoundockRealtimeDiagnostics.c in Sources */,
 				A10000000000000000000084 /* SoundockInputConfiguration.swift in Sources */,
+				A10000000000000000000085 /* SoundockProcessRouting.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

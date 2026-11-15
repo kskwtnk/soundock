@@ -17,13 +17,17 @@ A minimal user-space driver.
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
+#include <math.h>
 #include <os/log.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <sys/syslog.h>
 
 #include "SoundockDriverControlClient.h"
+#include "SoundockDriverDeviceIdentity.h"
 
 //==================================================================================================
 #pragma mark -
@@ -102,10 +106,10 @@ enum
 {
 	kObjectID_PlugIn					= kAudioObjectPlugInObject,
 	kObjectID_Box						= 2,
-	kObjectID_Device					= 3,
-	kObjectID_Stream_Input				= 4,
-	kObjectID_Volume_Input_Master		= 5,
-	kObjectID_Mute_Input_Master			= 6,
+	kObjectID_Device					= SOUNDOCK_PRIMARY_DEVICE_OBJECT,
+	kObjectID_Stream_Input				= SOUNDOCK_PRIMARY_STREAM_OBJECT,
+	kObjectID_Volume_Input_Master		= SOUNDOCK_PRIMARY_VOLUME_OBJECT,
+	kObjectID_Mute_Input_Master			= SOUNDOCK_PRIMARY_MUTE_OBJECT,
 	kObjectID_DataSource_Input_Master	= 7,
 	kObjectID_Stream_Output				= 8,
 	kObjectID_Volume_Output_Master		= 9,
@@ -114,11 +118,9 @@ enum
 	kObjectID_DataDestination_PlayThru_Master = 12
 };
 
-//	Declare the stuff that tracks the state of the plug-in, the device and its sub-objects.
-//	Note that we use global variables here because this driver only ever has a single device. If
-//	multiple devices were supported, this state would need to be encapsulated in one or more structs
-//	so that each object's state can be tracked individually.
-//	Note also that we share a single mutex across all objects to be thread safe for the same reason.
+// State for the plug-in and its currently published device. Device IO state is
+// kept together so a device's cache, control connection and clock cannot be
+// accidentally shared with another device.
 #ifndef SOUNDOCK_BOX_UID
 #define SOUNDOCK_BOX_UID "com.kskwtnk.soundock.box"
 #endif
@@ -142,28 +144,521 @@ static Boolean								gBox_Acquired					= true;
 
 #define										kDevice_UID						SOUNDOCK_DEVICE_UID
 #define										kDevice_ModelUID				SOUNDOCK_DEVICE_MODEL_UID
-static pthread_mutex_t						gDevice_IOMutex					= PTHREAD_MUTEX_INITIALIZER;
+typedef struct SoundockDriverDeviceIO
+{
+    uint64_t key;
+    struct SoundockDriverDeviceIO *list_next;
+    pthread_mutex_t clock_mutex;
+    UInt64 io_is_running;
+    Float64 host_ticks_per_frame;
+    UInt64 number_timestamps;
+    UInt64 anchor_host_time;
+    bool stream_active;
+    Float32 input_volume;
+    bool input_muted;
+    SoundockDriverControlClient control;
+    SoundockRouteCycleCache cycle_cache;
+} SoundockDriverDeviceIO;
+static SoundockDriverDeviceIO gDeviceIO = {
+    .key = 1u, .clock_mutex = PTHREAD_MUTEX_INITIALIZER, .stream_active = true};
+static SoundockDriverDeviceIO *gDeviceListTail = &gDeviceIO;
+static UInt32 gDeviceListCount = 1u;
+static bool gDeviceInitialization;
+static bool gDeviceStorageUnavailable;
+static dispatch_queue_t gDeviceOwnerQueue;
+
+typedef struct SoundockDriverDevicePage
+{
+    _Atomic(void *) slots[256];
+} SoundockDriverDevicePage;
+static SoundockDriverDevicePage gDeviceCatalog;
+_Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "device lookup must be lock-free");
+
+// Non-RT, before publishing the device or starting its control connection.
+// Its clock mutex must already be initialized by the owner.
+static bool SoundockDriverPrepareDeviceIO(
+    SoundockDriverDeviceIO *device, uint64_t key, Float64 ticksPerFrame)
+{
+    SoundockDriverDeviceIdentity identity;
+    if (!device || !SoundockDriverIdentityForKey(key, &identity) ||
+        !isfinite(ticksPerFrame) || ticksPerFrame <= 0.0)
+        return false;
+    device->key = key;
+    device->list_next = NULL;
+    device->io_is_running = 0u;
+    device->host_ticks_per_frame = ticksPerFrame;
+    device->number_timestamps = 0u;
+    device->anchor_host_time = 0u;
+    device->stream_active = true;
+    device->input_volume = 0.0f;
+    device->input_muted = false;
+    SoundockRouteCycleCacheInit(&device->cycle_cache);
+    return true;
+}
+
+// State mutex must be held. Empty pages may remain allocated after a failed
+// creation; no partially initialized device is ever published in them.
+static SoundockDriverDevicePage *SoundockDriverEnsureDevicePageLocked(uint32_t key)
+{
+    SoundockDriverDevicePage *page = &gDeviceCatalog;
+    for (unsigned shift = 24u; shift > 0u; shift -= 8u)
+    {
+        const unsigned index = (key >> shift) & 0xffu;
+        SoundockDriverDevicePage *next =
+            atomic_load_explicit(&page->slots[index], memory_order_acquire);
+        if (!next)
+        {
+            next = calloc(1u, sizeof(*next));
+            if (!next)
+                return NULL;
+            for (unsigned i = 0u; i < 256u; ++i)
+                atomic_init(&next->slots[i], NULL);
+            atomic_store_explicit(&page->slots[index], next, memory_order_release);
+        }
+        page = next;
+    }
+    return page;
+}
+
+static bool SoundockDriverReserveDeviceKey(uint64_t key)
+{
+    SoundockDriverDeviceIdentity identity;
+    if (key == 1u || !SoundockDriverIdentityForKey(key, &identity))
+        return false;
+    pthread_mutex_lock(&gPlugIn_StateMutex);
+    SoundockDriverDevicePage *page = SoundockDriverEnsureDevicePageLocked((uint32_t)key);
+    const bool available = page &&
+        !atomic_load_explicit(&page->slots[(uint32_t)key & 0xffu], memory_order_acquire) &&
+        gDeviceListCount < UINT32_MAX / sizeof(AudioObjectID) - 1u;
+    pthread_mutex_unlock(&gPlugIn_StateMutex);
+    return available;
+}
+
+// Non-RT. Pages and device states remain valid for the driver process
+// lifetime. A four-level radix lookup bounds RT work independently of input
+// count; the separate ordered list is read only while holding the state mutex.
+// The owner must initialize the device and coordinate the complete control
+// manifest before calling this. Removing device states requires a separate
+// lifetime protocol.
+static bool SoundockDriverPublishDeviceIO(SoundockDriverDeviceIO *device)
+{
+    SoundockDriverDeviceIdentity identity;
+    if (!device || !SoundockDriverIdentityForKey(device->key, &identity))
+        return false;
+    if (device->key == 1u)
+        return device == &gDeviceIO;
+    pthread_mutex_lock(&gPlugIn_StateMutex);
+    const uint32_t key = (uint32_t)device->key;
+    SoundockDriverDevicePage *page = SoundockDriverEnsureDevicePageLocked(key);
+    if (!page)
+    {
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
+        return false;
+    }
+    const unsigned index = key & 0xffu;
+    void *existing = atomic_load_explicit(&page->slots[index], memory_order_acquire);
+    if (existing)
+    {
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
+        return existing == device;
+    }
+    // Property byte sizes are UInt32, including the box in OwnedObjects.
+    if (device->list_next || gDeviceListCount >= UINT32_MAX / sizeof(AudioObjectID) - 1u)
+    {
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
+        return false;
+    }
+    atomic_store_explicit(&page->slots[index], device, memory_order_release);
+    gDeviceListTail->list_next = device;
+    gDeviceListTail = device;
+    ++gDeviceListCount;
+    const bool numberPrimary = gDeviceListCount == 2u;
+    const bool notifyHost = !gDeviceInitialization;
+    pthread_mutex_unlock(&gPlugIn_StateMutex);
+    if (notifyHost && gPlugIn_Host)
+    {
+        const AudioObjectPropertyAddress pluginChanges[] = {
+            {kAudioObjectPropertyOwnedObjects, kAudioObjectPropertyScopeGlobal,
+             kAudioObjectPropertyElementMain},
+            {kAudioPlugInPropertyDeviceList, kAudioObjectPropertyScopeGlobal,
+             kAudioObjectPropertyElementMain}
+        };
+        const AudioObjectPropertyAddress boxChange = {
+            kAudioBoxPropertyDeviceList, kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain};
+        gPlugIn_Host->PropertiesChanged(gPlugIn_Host, kObjectID_PlugIn, 2u, pluginChanges);
+        gPlugIn_Host->PropertiesChanged(gPlugIn_Host, kObjectID_Box, 1u, &boxChange);
+        if (numberPrimary)
+        {
+            const AudioObjectPropertyAddress nameChange = {
+                kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain};
+            gPlugIn_Host->PropertiesChanged(gPlugIn_Host, kObjectID_Device, 1u, &nameChange);
+        }
+    }
+    return true;
+}
+
+static SoundockDriverDeviceIO *SoundockDriverFindDeviceIO(AudioObjectID deviceID)
+{
+    uint64_t key;
+    if (!SoundockDriverKeyForDeviceObject(deviceID, &key))
+        return NULL;
+    if (key == 1u)
+        return &gDeviceIO;
+    SoundockDriverDevicePage *page = &gDeviceCatalog;
+    for (unsigned shift = 24u; shift > 0u; shift -= 8u)
+    {
+        const unsigned index = ((uint32_t)key >> shift) & 0xffu;
+        page = atomic_load_explicit(&page->slots[index], memory_order_acquire);
+        if (!page)
+            return NULL;
+    }
+    return atomic_load_explicit(&page->slots[(uint32_t)key & 0xffu], memory_order_acquire);
+}
+static SoundockDriverDeviceIO *SoundockDriverFindStreamIO(AudioObjectID streamID)
+{
+    uint64_t key;
+    SoundockDriverDeviceIdentity identity;
+    if (!SoundockDriverKeyForStreamObject(streamID, &key) ||
+        !SoundockDriverIdentityForKey(key, &identity))
+        return NULL;
+    return SoundockDriverFindDeviceIO(identity.device);
+}
+
+// Additional devices expose the same input volume/mute control classes as
+// the primary device, but retain their own state and owning device ID.
+static SoundockDriverDeviceIO *SoundockDriverFindAdditionalControlIO(
+    AudioObjectID objectID, AudioObjectID *canonical)
+{
+    if (objectID < SOUNDOCK_ADDITIONAL_OBJECT_BASE)
+        return NULL;
+    const UInt32 offset = (objectID - SOUNDOCK_ADDITIONAL_OBJECT_BASE) %
+        SOUNDOCK_ADDITIONAL_OBJECT_STRIDE;
+    if (offset != 2u && offset != 3u)
+        return NULL;
+    SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(objectID - offset);
+    if (device && canonical)
+        *canonical = offset == 2u ? kObjectID_Volume_Input_Master : kObjectID_Mute_Input_Master;
+    return device;
+}
+
+static AudioObjectID SoundockDriverCanonicalControl(
+    AudioObjectID objectID, SoundockDriverDeviceIO **owner)
+{
+    AudioObjectID canonical = objectID;
+    SoundockDriverDeviceIO *device = SoundockDriverFindAdditionalControlIO(objectID, &canonical);
+    if (owner)
+        *owner = device ? device : &gDeviceIO;
+    return canonical;
+}
+
+// Both helpers require gPlugIn_StateMutex; they are used only for non-RT
+// property queries. HAL may provide a buffer smaller than the current list.
+static UInt32 SoundockDriverCopyDeviceListLocked(AudioObjectID *output, UInt32 capacity)
+{
+    UInt32 written = 0u;
+    for (SoundockDriverDeviceIO *device = &gDeviceIO; device && written < capacity;
+         device = device->list_next)
+    {
+        SoundockDriverDeviceIdentity identity;
+        if (SoundockDriverIdentityForKey(device->key, &identity))
+            output[written++] = identity.device;
+    }
+    return written;
+}
+
+static AudioObjectID SoundockDriverFindDeviceUIDLocked(CFStringRef uid)
+{
+    if (!uid || CFGetTypeID(uid) != CFStringGetTypeID())
+        return kAudioObjectUnknown;
+    for (SoundockDriverDeviceIO *device = &gDeviceIO; device; device = device->list_next)
+    {
+        SoundockDriverDeviceIdentity identity;
+        CFStringRef expected = SoundockDriverCopyDeviceUID(CFSTR(kDevice_UID), device->key);
+        if (!expected)
+            continue;
+        const bool matches = CFEqual(expected, uid);
+        CFRelease(expected);
+        if (matches && SoundockDriverIdentityForKey(device->key, &identity))
+            return identity.device;
+    }
+    return kAudioObjectUnknown;
+}
 static Float64								gDevice_SampleRate				= 48000.0;
-static UInt64								gDevice_IOIsRunning				= 0;
 static const UInt32							kDevice_RingBufferSize			= 16384;
-static Float64								gDevice_HostTicksPerFrame		= 0.0;
-static UInt64								gDevice_NumberTimeStamps		= 0;
-static Float64								gDevice_AnchorSampleTime		= 0.0;
-static UInt64								gDevice_AnchorHostTime			= 0;
-static SoundockDriverControlClient			gDevice_ControlClient			= { 0 };
-static SoundockRouteCycleCache				gDevice_InputCycleCache			= { 0 };
-static bool									gStream_Input_IsActive			= true;
 static const Float32						kVolume_MinDB					= -96.0;
 static const Float32						kVolume_MaxDB					= 6.0;
-static Float32								gVolume_Input_Master_Value		= 0.0;
 static Float32								gVolume_Output_Master_Value		= 0.0;
-static bool									gMute_Input_Master_Value		= false;
 static bool									gMute_Output_Master_Value		= false;
 static const UInt32							kDataSource_NumberItems			= 4;
 #define										kDataSource_ItemNamePattern		"Data Source Item %d"
 static UInt32								gDataSource_Input_Master_Value	= 0;
 static UInt32								gDataSource_Output_Master_Value	= 0;
 static UInt32								gDataDestination_PlayThru_Master_Value = 0;
+
+// Device keys are contiguous and never reused. The primary key keeps its
+// original UID; the count is stored by the HAL host across reboots.
+static CFStringRef SoundockDriverDeviceCountStorageKey(void)
+{
+    return CFSTR("soundock input count v1");
+}
+
+static bool SoundockDriverHasDeviceCapacity(uint64_t count)
+{
+    SoundockDriverDeviceIdentity identity;
+    if (!count || !SoundockDriverIdentityForKey(count, &identity))
+        return false;
+    if (count == 1u)
+        return true;
+    uint64_t physicalMemory = 0u;
+    size_t size = sizeof(physicalMemory);
+    if (sysctlbyname("hw.memsize", &physicalMemory, &size, NULL, 0u) != 0 ||
+        size != sizeof(physicalMemory))
+        return false;
+    // Bound coreaudiod's resident device state to a fraction of physical
+    // memory. This is a resource check, not an application-role slot limit.
+    return count <= (physicalMemory / 128u) / sizeof(SoundockDriverDeviceIO);
+}
+
+static bool SoundockDriverWriteDeviceCount(uint64_t count)
+{
+    if (!gPlugIn_Host || !gPlugIn_Host->WriteToStorage || count > INT64_MAX)
+        return false;
+    const SInt64 signedCount = (SInt64)count;
+    CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &signedCount);
+    if (!number)
+        return false;
+    const OSStatus status = gPlugIn_Host->WriteToStorage(
+        gPlugIn_Host, SoundockDriverDeviceCountStorageKey(), number);
+    CFRelease(number);
+    return status == noErr;
+}
+
+static bool SoundockDriverReadDeviceCount(uint64_t *count)
+{
+    if (!count || !gPlugIn_Host || !gPlugIn_Host->CopyFromStorage)
+        return false;
+    CFPropertyListRef stored = NULL;
+    const OSStatus status = gPlugIn_Host->CopyFromStorage(
+        gPlugIn_Host, SoundockDriverDeviceCountStorageKey(), &stored);
+    if (status != noErr)
+    {
+        if (stored)
+            CFRelease(stored);
+        gDeviceStorageUnavailable = true;
+        os_log_error(OS_LOG_DEFAULT, "Soundock device count storage unavailable: %d", (int)status);
+        *count = SoundockDriverHasDeviceCapacity(2u) ? 2u : 1u;
+        return true;
+    }
+    if (!stored)
+    {
+        // Existing installs keep input 1's UID and gain an independent input 2.
+        *count = SoundockDriverHasDeviceCapacity(2u) ? 2u : 1u;
+        return true;
+    }
+    SInt64 value = 0;
+    const bool valid = CFGetTypeID(stored) == CFNumberGetTypeID() &&
+        !CFNumberIsFloatType((CFNumberRef)stored) &&
+        CFNumberGetValue((CFNumberRef)stored, kCFNumberSInt64Type, &value) &&
+        value > 0 && SoundockDriverHasDeviceCapacity((uint64_t)value);
+    CFRelease(stored);
+    if (valid)
+        *count = value == 1 && SoundockDriverHasDeviceCapacity(2u) ? 2u : (uint64_t)value;
+    return valid;
+}
+
+static SoundockDriverDeviceIO *SoundockDriverAllocateDevice(uint64_t key, Float64 ticksPerFrame)
+{
+    SoundockDriverDeviceIO *device = calloc(1u, sizeof(*device));
+    if (!device)
+        return NULL;
+    if (pthread_mutex_init(&device->clock_mutex, NULL) != 0)
+    {
+        free(device);
+        return NULL;
+    }
+    if (!SoundockDriverPrepareDeviceIO(device, key, ticksPerFrame))
+    {
+        pthread_mutex_destroy(&device->clock_mutex);
+        free(device);
+        return NULL;
+    }
+    return device;
+}
+
+static void SoundockDriverDiscardUnpublishedDevice(SoundockDriverDeviceIO *device)
+{
+    if (!device)
+        return;
+    SoundockDriverControlClientStop(&device->control);
+    pthread_mutex_destroy(&device->clock_mutex);
+    free(device);
+}
+
+// Called only on the device-owner queue. All allocations and the catalog slot
+// are prepared before any persistent or visible device change.
+static bool SoundockDriverAddDevice(void)
+{
+    if (gDeviceStorageUnavailable)
+        return false;
+    pthread_mutex_lock(&gPlugIn_StateMutex);
+    const size_t count = gDeviceListCount;
+    SoundockDriverDeviceIO **existing = calloc(count, sizeof(*existing));
+    uint64_t *oldManifest = calloc(count, sizeof(*oldManifest));
+    uint64_t *newManifest = calloc(count + 1u, sizeof(*newManifest));
+    bool valid = existing && oldManifest && newManifest;
+    size_t index = 0u;
+    for (SoundockDriverDeviceIO *item = &gDeviceIO; valid && item; item = item->list_next)
+    {
+        if (index >= count || item->key != index + 1u)
+        {
+            valid = false;
+            break;
+        }
+        existing[index] = item;
+        oldManifest[index] = item->key;
+        newManifest[index] = item->key;
+        ++index;
+    }
+    valid = valid && index == count;
+    pthread_mutex_unlock(&gPlugIn_StateMutex);
+
+    const uint64_t key = (uint64_t)count + 1u;
+    SoundockDriverDeviceIO *added = NULL;
+    bool stored = false;
+    bool started = false;
+    bool success = false;
+    if (!valid || !SoundockDriverHasDeviceCapacity(key) ||
+        !SoundockDriverReserveDeviceKey(key))
+        goto done;
+    newManifest[count] = key;
+    pthread_mutex_lock(&gDeviceIO.clock_mutex);
+    const Float64 ticksPerFrame = gDeviceIO.host_ticks_per_frame;
+    pthread_mutex_unlock(&gDeviceIO.clock_mutex);
+    added = SoundockDriverAllocateDevice(key, ticksPerFrame);
+    if (!added || !SoundockDriverControlClientStartWithManifest(
+            &added->control, key, newManifest, count + 1u))
+        goto done;
+    started = true;
+
+    for (size_t i = 0u; i < count; ++i)
+        if (!SoundockDriverControlClientUpdateManifest(
+                &existing[i]->control, newManifest, count + 1u))
+            goto rollback;
+    if (!SoundockDriverWriteDeviceCount(key))
+        goto rollback;
+    stored = true;
+    if (!SoundockDriverPublishDeviceIO(added))
+        goto rollback;
+    success = true;
+    goto done;
+
+rollback:
+    if (stored && !SoundockDriverWriteDeviceCount((uint64_t)count))
+        os_log_error(OS_LOG_DEFAULT, "Soundock failed to restore persisted device count");
+    // Reconnect every old peer, including unchanged ones: a conflicting
+    // manifest keeps the helper closed until all prior driver peers depart.
+    for (size_t i = 0u; i < count; ++i)
+    {
+        if (!SoundockDriverControlClientUpdateManifest(&existing[i]->control, oldManifest, count) ||
+            !SoundockDriverControlClientReconnect(&existing[i]->control))
+            os_log_error(OS_LOG_DEFAULT, "Soundock failed to restore device control manifest");
+    }
+done:
+    if (!success && added)
+    {
+        if (!started)
+            memset(&added->control, 0, sizeof(added->control));
+        SoundockDriverDiscardUnpublishedDevice(added);
+    }
+    free(existing);
+    free(oldManifest);
+    free(newManifest);
+    return success;
+}
+
+static void SoundockDriverRequestAddDevice(void *context)
+{
+    dispatch_queue_t queue = context;
+    if (queue)
+        dispatch_async(queue, ^{
+            if (!SoundockDriverAddDevice())
+                os_log_error(OS_LOG_DEFAULT, "Soundock could not add an input device");
+        });
+}
+
+// Restore the persisted catalog before Initialize returns, so HAL's initial
+// property scan sees a complete list and no add notifications are required.
+static bool SoundockDriverStartStoredDevices(Float64 ticksPerFrame)
+{
+    uint64_t storedCount = 0u;
+    if (!SoundockDriverReadDeviceCount(&storedCount) ||
+        storedCount > SIZE_MAX / sizeof(uint64_t) ||
+        storedCount > SIZE_MAX / sizeof(SoundockDriverDeviceIO *))
+        return false;
+    const size_t count = (size_t)storedCount;
+    uint64_t *manifest = calloc(count, sizeof(*manifest));
+    SoundockDriverDeviceIO **devices = calloc(count, sizeof(*devices));
+    if (!manifest || !devices)
+    {
+        free(manifest);
+        free(devices);
+        return false;
+    }
+    for (size_t i = 0u; i < count; ++i)
+        manifest[i] = i + 1u;
+    devices[0] = &gDeviceIO;
+    bool success = true;
+    pthread_mutex_lock(&gPlugIn_StateMutex);
+    gDeviceInitialization = true;
+    pthread_mutex_unlock(&gPlugIn_StateMutex);
+    for (size_t i = 1u; i < count; ++i)
+    {
+        if (!SoundockDriverReserveDeviceKey(manifest[i]))
+        {
+            success = false;
+            break;
+        }
+        SoundockDriverDeviceIO *device =
+            SoundockDriverAllocateDevice(manifest[i], ticksPerFrame);
+        if (!device)
+        {
+            success = false;
+            break;
+        }
+        if (!SoundockDriverPublishDeviceIO(device))
+        {
+            SoundockDriverDiscardUnpublishedDevice(device);
+            success = false;
+            break;
+        }
+        devices[i] = device;
+    }
+    pthread_mutex_lock(&gPlugIn_StateMutex);
+    gDeviceInitialization = false;
+    pthread_mutex_unlock(&gPlugIn_StateMutex);
+    size_t started = 0u;
+    if (success)
+    {
+        for (; started < count; ++started)
+            if (!SoundockDriverControlClientStartWithManifest(
+                    &devices[started]->control, manifest[started], manifest, count))
+            {
+                success = false;
+                break;
+            }
+    }
+    if (success)
+        SoundockDriverControlClientSetAddDeviceHandler(
+            &gDeviceIO.control, SoundockDriverRequestAddDevice, gDeviceOwnerQueue);
+    else
+        for (size_t i = 0u; i < started; ++i)
+            SoundockDriverControlClientStop(&devices[i]->control);
+    free(manifest);
+    free(devices);
+    return success;
+}
 
 //==================================================================================================
 #pragma mark -
@@ -435,10 +930,18 @@ static OSStatus	SoundockDriver_Initialize(AudioServerPlugInDriverRef inDriver, A
 	mach_timebase_info(&theTimeBaseInfo);
 	Float64 theHostClockFrequency = (Float64)theTimeBaseInfo.denom / (Float64)theTimeBaseInfo.numer;
 	theHostClockFrequency *= 1000000000.0;
-	gDevice_HostTicksPerFrame = theHostClockFrequency / gDevice_SampleRate;
-	SoundockRouteCycleCacheInit(&gDevice_InputCycleCache);
-	// The v3 control client publishes a fresh bank of per-client input rings.
-	(void)SoundockDriverControlClientStart(&gDevice_ControlClient);
+	FailWithAction(!SoundockDriverPrepareDeviceIO(
+		&gDeviceIO, 1u, theHostClockFrequency / gDevice_SampleRate),
+		theAnswer = kAudioHardwareUnspecifiedError, Done, "SoundockDriver_Initialize: invalid device clock");
+	gDeviceOwnerQueue = dispatch_queue_create("com.kskwtnk.soundock.driver-devices", DISPATCH_QUEUE_SERIAL);
+	FailWithAction(gDeviceOwnerQueue == NULL, theAnswer = kAudioHardwareUnspecifiedError, Done, "SoundockDriver_Initialize: cannot create device queue");
+	if(!SoundockDriverStartStoredDevices(theHostClockFrequency / gDevice_SampleRate))
+	{
+		dispatch_release(gDeviceOwnerQueue);
+		gDeviceOwnerQueue = NULL;
+		theAnswer = kAudioHardwareUnspecifiedError;
+		goto Done;
+	}
 	
 Done:
 	return theAnswer;
@@ -486,13 +989,14 @@ static OSStatus	SoundockDriver_AddDeviceClient(AudioServerPlugInDriverRef inDriv
     // Register identity on the non-RT serialized control queue.
 	//	declare the local variables
 	OSStatus theAnswer = 0;
+    SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inDeviceObjectID);
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_AddDeviceClient: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_AddDeviceClient: bad device ID");
+	FailWithAction(device == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_AddDeviceClient: bad device ID");
 
 	if(inClientInfo) {
-        SoundockDriverControlClientAdd(&gDevice_ControlClient,
+        SoundockDriverControlClientAdd(&device->control,
             inClientInfo->mClientID, inClientInfo->mProcessID);
     }
 
@@ -505,12 +1009,13 @@ static OSStatus	SoundockDriver_RemoveDeviceClient(AudioServerPlugInDriverRef inD
     // Removing identity revokes delivery before this call returns.
 	//	declare the local variables
 	OSStatus theAnswer = 0;
+    SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inDeviceObjectID);
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_RemoveDeviceClient: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_RemoveDeviceClient: bad device ID");
+	FailWithAction(device == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_RemoveDeviceClient: bad device ID");
 
-	if(inClientInfo) SoundockDriverControlClientRemove(&gDevice_ControlClient, inClientInfo->mClientID);
+	if(inClientInfo) SoundockDriverControlClientRemove(&device->control, inClientInfo->mClientID);
 
 Done:
 	return theAnswer;
@@ -536,10 +1041,11 @@ static OSStatus	SoundockDriver_PerformDeviceConfigurationChange(AudioServerPlugI
 
 	//	declare the local variables
 	OSStatus theAnswer = 0;
+	SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inDeviceObjectID);
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_PerformDeviceConfigurationChange: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_PerformDeviceConfigurationChange: bad device ID");
+	FailWithAction(device == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_PerformDeviceConfigurationChange: bad device ID");
 	FailWithAction(inChangeAction != 48000, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_PerformDeviceConfigurationChange: bad sample rate");
 	
 	//	lock the state mutex
@@ -553,7 +1059,9 @@ static OSStatus	SoundockDriver_PerformDeviceConfigurationChange(AudioServerPlugI
 	mach_timebase_info(&theTimeBaseInfo);
 	Float64 theHostClockFrequency = (Float64)theTimeBaseInfo.denom / (Float64)theTimeBaseInfo.numer;
 	theHostClockFrequency *= 1000000000.0;
-	gDevice_HostTicksPerFrame = theHostClockFrequency / gDevice_SampleRate;
+	pthread_mutex_lock(&device->clock_mutex);
+	device->host_ticks_per_frame = theHostClockFrequency / gDevice_SampleRate;
+	pthread_mutex_unlock(&device->clock_mutex);
 
 	//	unlock the state mutex
 	pthread_mutex_unlock(&gPlugIn_StateMutex);
@@ -576,7 +1084,7 @@ static OSStatus	SoundockDriver_AbortDeviceConfigurationChange(AudioServerPlugInD
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_PerformDeviceConfigurationChange: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_PerformDeviceConfigurationChange: bad device ID");
+	FailWithAction(SoundockDriverFindDeviceIO(inDeviceObjectID) == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_PerformDeviceConfigurationChange: bad device ID");
 
 Done:
 	return theAnswer;
@@ -625,7 +1133,15 @@ static Boolean	SoundockDriver_HasProperty(AudioServerPlugInDriverRef inDriver, A
 		case kObjectID_DataDestination_PlayThru_Master:
 			theAnswer = SoundockDriver_HasControlProperty(inDriver, inObjectID, inClientProcessID, inAddress);
 			break;
-		
+
+		default:
+			if(SoundockDriverFindDeviceIO(inObjectID))
+				theAnswer = SoundockDriver_HasDeviceProperty(inDriver, inObjectID, inClientProcessID, inAddress);
+			else if(SoundockDriverFindStreamIO(inObjectID))
+				theAnswer = SoundockDriver_HasStreamProperty(inDriver, inObjectID, inClientProcessID, inAddress);
+			else if(SoundockDriverFindAdditionalControlIO(inObjectID, NULL))
+				theAnswer = SoundockDriver_HasControlProperty(inDriver, inObjectID, inClientProcessID, inAddress);
+			break;
 	};
 
 Done:
@@ -677,7 +1193,14 @@ static OSStatus	SoundockDriver_IsPropertySettable(AudioServerPlugInDriverRef inD
 			break;
 		
 		default:
-			theAnswer = kAudioHardwareBadObjectError;
+			if(SoundockDriverFindDeviceIO(inObjectID))
+				theAnswer = SoundockDriver_IsDevicePropertySettable(inDriver, inObjectID, inClientProcessID, inAddress, outIsSettable);
+			else if(SoundockDriverFindStreamIO(inObjectID))
+				theAnswer = SoundockDriver_IsStreamPropertySettable(inDriver, inObjectID, inClientProcessID, inAddress, outIsSettable);
+			else if(SoundockDriverFindAdditionalControlIO(inObjectID, NULL))
+				theAnswer = SoundockDriver_IsControlPropertySettable(inDriver, inObjectID, inClientProcessID, inAddress, outIsSettable);
+			else
+				theAnswer = kAudioHardwareBadObjectError;
 			break;
 	};
 
@@ -729,7 +1252,14 @@ static OSStatus	SoundockDriver_GetPropertyDataSize(AudioServerPlugInDriverRef in
 			break;
 		
 		default:
-			theAnswer = kAudioHardwareBadObjectError;
+			if(SoundockDriverFindDeviceIO(inObjectID))
+				theAnswer = SoundockDriver_GetDevicePropertyDataSize(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, outDataSize);
+			else if(SoundockDriverFindStreamIO(inObjectID))
+				theAnswer = SoundockDriver_GetStreamPropertyDataSize(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, outDataSize);
+			else if(SoundockDriverFindAdditionalControlIO(inObjectID, NULL))
+				theAnswer = SoundockDriver_GetControlPropertyDataSize(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, outDataSize);
+			else
+				theAnswer = kAudioHardwareBadObjectError;
 			break;
 	};
 
@@ -782,7 +1312,14 @@ static OSStatus	SoundockDriver_GetPropertyData(AudioServerPlugInDriverRef inDriv
 			break;
 		
 		default:
-			theAnswer = kAudioHardwareBadObjectError;
+			if(SoundockDriverFindDeviceIO(inObjectID))
+				theAnswer = SoundockDriver_GetDevicePropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, outDataSize, outData);
+			else if(SoundockDriverFindStreamIO(inObjectID))
+				theAnswer = SoundockDriver_GetStreamPropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, outDataSize, outData);
+			else if(SoundockDriverFindAdditionalControlIO(inObjectID, NULL))
+				theAnswer = SoundockDriver_GetControlPropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, outDataSize, outData);
+			else
+				theAnswer = kAudioHardwareBadObjectError;
 			break;
 	};
 
@@ -833,7 +1370,14 @@ static OSStatus	SoundockDriver_SetPropertyData(AudioServerPlugInDriverRef inDriv
 			break;
 		
 		default:
-			theAnswer = kAudioHardwareBadObjectError;
+			if(SoundockDriverFindDeviceIO(inObjectID))
+				theAnswer = SoundockDriver_SetDevicePropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, inData, &theNumberPropertiesChanged, theChangedAddresses);
+			else if(SoundockDriverFindStreamIO(inObjectID))
+				theAnswer = SoundockDriver_SetStreamPropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, inData, &theNumberPropertiesChanged, theChangedAddresses);
+			else if(SoundockDriverFindAdditionalControlIO(inObjectID, NULL))
+				theAnswer = SoundockDriver_SetControlPropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, inData, &theNumberPropertiesChanged, theChangedAddresses);
+			else
+				theAnswer = kAudioHardwareBadObjectError;
 			break;
 	};
 
@@ -967,14 +1511,9 @@ static OSStatus	SoundockDriver_GetPlugInPropertyDataSize(AudioServerPlugInDriver
 			break;
 			
 		case kAudioObjectPropertyOwnedObjects:
-			if(gBox_Acquired)
-			{
-				*outDataSize = 2 * sizeof(AudioClassID);
-			}
-			else
-			{
-				*outDataSize = sizeof(AudioClassID);
-			}
+			pthread_mutex_lock(&gPlugIn_StateMutex);
+			*outDataSize = (1u + (gBox_Acquired ? gDeviceListCount : 0u)) * sizeof(AudioObjectID);
+			pthread_mutex_unlock(&gPlugIn_StateMutex);
 			break;
 			
 		case kAudioPlugInPropertyBoxList:
@@ -986,14 +1525,9 @@ static OSStatus	SoundockDriver_GetPlugInPropertyDataSize(AudioServerPlugInDriver
 			break;
 			
 		case kAudioPlugInPropertyDeviceList:
-			if(gBox_Acquired)
-			{
-				*outDataSize = sizeof(AudioClassID);
-			}
-			else
-			{
-				*outDataSize = 0;
-			}
+			pthread_mutex_lock(&gPlugIn_StateMutex);
+			*outDataSize = (gBox_Acquired ? gDeviceListCount : 0u) * sizeof(AudioObjectID);
+			pthread_mutex_unlock(&gPlugIn_StateMutex);
 			break;
 			
 		case kAudioPlugInPropertyTranslateUIDToDevice:
@@ -1064,30 +1598,18 @@ static OSStatus	SoundockDriver_GetPlugInPropertyData(AudioServerPlugInDriverRef 
 			break;
 			
 		case kAudioObjectPropertyOwnedObjects:
-			//	Calculate the number of items that have been requested. Note that this
-			//	number is allowed to be smaller than the actual size of the list. In such
-			//	case, only that number of items will be returned
 			theNumberItemsToFetch = inDataSize / sizeof(AudioObjectID);
-			
-			//	Clamp that to the number of boxes this driver implements (which is just 1)
-			if(theNumberItemsToFetch > (gBox_Acquired ? 2 : 1))
-			{
-				theNumberItemsToFetch = (gBox_Acquired ? 2 : 1);
-			}
-			
-			//	Write the devices' object IDs into the return value
-			if(theNumberItemsToFetch > 1)
+			pthread_mutex_lock(&gPlugIn_StateMutex);
+			if(theNumberItemsToFetch > 0u)
 			{
 				((AudioObjectID*)outData)[0] = kObjectID_Box;
-				((AudioObjectID*)outData)[1] = kObjectID_Device;
+				theNumberItemsToFetch = 1u + (gBox_Acquired
+					? SoundockDriverCopyDeviceListLocked(
+						((AudioObjectID*)outData) + 1u, theNumberItemsToFetch - 1u)
+					: 0u);
 			}
-			else if(theNumberItemsToFetch > 0)
-			{
-				((AudioObjectID*)outData)[0] = kObjectID_Box;
-			}
-			
-			//	Return how many bytes we wrote to
-			*outDataSize = theNumberItemsToFetch * sizeof(AudioClassID);
+			pthread_mutex_unlock(&gPlugIn_StateMutex);
+			*outDataSize = theNumberItemsToFetch * sizeof(AudioObjectID);
 			break;
 			
 		case kAudioPlugInPropertyBoxList:
@@ -1133,26 +1655,13 @@ static OSStatus	SoundockDriver_GetPlugInPropertyData(AudioServerPlugInDriverRef 
 			break;
 			
 		case kAudioPlugInPropertyDeviceList:
-			//	Calculate the number of items that have been requested. Note that this
-			//	number is allowed to be smaller than the actual size of the list. In such
-			//	case, only that number of items will be returned
 			theNumberItemsToFetch = inDataSize / sizeof(AudioObjectID);
-			
-			//	Clamp that to the number of devices this driver implements (which is just 1 if the
-			//	box has been acquired)
-			if(theNumberItemsToFetch > (gBox_Acquired ? 1 : 0))
-			{
-				theNumberItemsToFetch = (gBox_Acquired ? 1 : 0);
-			}
-			
-			//	Write the devices' object IDs into the return value
-			if(theNumberItemsToFetch > 0)
-			{
-				((AudioObjectID*)outData)[0] = kObjectID_Device;
-			}
-			
-			//	Return how many bytes we wrote to
-			*outDataSize = theNumberItemsToFetch * sizeof(AudioClassID);
+			pthread_mutex_lock(&gPlugIn_StateMutex);
+			theNumberItemsToFetch = gBox_Acquired
+				? SoundockDriverCopyDeviceListLocked((AudioObjectID*)outData, theNumberItemsToFetch)
+				: 0u;
+			pthread_mutex_unlock(&gPlugIn_StateMutex);
+			*outDataSize = theNumberItemsToFetch * sizeof(AudioObjectID);
 			break;
 			
 		case kAudioPlugInPropertyTranslateUIDToDevice:
@@ -1164,14 +1673,10 @@ static OSStatus	SoundockDriver_GetPlugInPropertyData(AudioServerPlugInDriverRef 
 			FailWithAction(inDataSize < sizeof(AudioObjectID), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: not enough space for the return value of kAudioPlugInPropertyTranslateUIDToDevice");
 			FailWithAction(inQualifierDataSize != sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: the qualifier is the wrong size for kAudioPlugInPropertyTranslateUIDToDevice");
 			FailWithAction(inQualifierData == NULL, theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetPlugInPropertyData: no qualifier for kAudioPlugInPropertyTranslateUIDToDevice");
-			if(CFStringCompare(*((CFStringRef*)inQualifierData), CFSTR(kDevice_UID), 0) == kCFCompareEqualTo)
-			{
-				*((AudioObjectID*)outData) = kObjectID_Device;
-			}
-			else
-			{
-				*((AudioObjectID*)outData) = kAudioObjectUnknown;
-			}
+			pthread_mutex_lock(&gPlugIn_StateMutex);
+			*((AudioObjectID*)outData) =
+				SoundockDriverFindDeviceUIDLocked(*((CFStringRef*)inQualifierData));
+			pthread_mutex_unlock(&gPlugIn_StateMutex);
 			*outDataSize = sizeof(AudioObjectID);
 			break;
 			
@@ -1423,7 +1928,7 @@ static OSStatus	SoundockDriver_GetBoxPropertyDataSize(AudioServerPlugInDriverRef
 		case kAudioBoxPropertyDeviceList:
 			{
 				pthread_mutex_lock(&gPlugIn_StateMutex);
-				*outDataSize = gBox_Acquired ? sizeof(AudioObjectID) : 0;
+				*outDataSize = (gBox_Acquired ? gDeviceListCount : 0u) * sizeof(AudioObjectID);
 				pthread_mutex_unlock(&gPlugIn_StateMutex);
 			}
 			break;
@@ -1592,18 +2097,12 @@ static OSStatus	SoundockDriver_GetBoxPropertyData(AudioServerPlugInDriverRef inD
 			break;
 			
 		case kAudioBoxPropertyDeviceList:
-			//	This is used to indicate which devices came from this box
+			// Return as many device IDs as fit, like the plug-in's device list.
 			pthread_mutex_lock(&gPlugIn_StateMutex);
-			if(gBox_Acquired)
-			{
-				FailWithAction(inDataSize < sizeof(AudioObjectID), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetBoxPropertyData: not enough space for the return value of kAudioBoxPropertyDeviceList for the box");
-				*((AudioObjectID*)outData) = kObjectID_Device;
-				*outDataSize = sizeof(AudioObjectID);
-			}
-			else
-			{
-				*outDataSize = 0;
-			}
+			*outDataSize = (gBox_Acquired
+				? SoundockDriverCopyDeviceListLocked(
+					(AudioObjectID*)outData, inDataSize / sizeof(AudioObjectID))
+				: 0u) * sizeof(AudioObjectID);
 			pthread_mutex_unlock(&gPlugIn_StateMutex);
 			break;
 			
@@ -1732,7 +2231,7 @@ static Boolean	SoundockDriver_HasDeviceProperty(AudioServerPlugInDriverRef inDri
 	//	check the arguments
 	FailIf(inDriver != gAudioServerPlugInDriverRef, Done, "SoundockDriver_HasDeviceProperty: bad driver reference");
 	FailIf(inAddress == NULL, Done, "SoundockDriver_HasDeviceProperty: no address");
-	FailIf(inObjectID != kObjectID_Device, Done, "SoundockDriver_HasDeviceProperty: not the device object");
+	FailIf(SoundockDriverFindDeviceIO(inObjectID) == NULL, Done, "SoundockDriver_HasDeviceProperty: not the device object");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -1793,7 +2292,7 @@ static OSStatus	SoundockDriver_IsDevicePropertySettable(AudioServerPlugInDriverR
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_IsDevicePropertySettable: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_IsDevicePropertySettable: no address");
 	FailWithAction(outIsSettable == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_IsDevicePropertySettable: no place to put the return value");
-	FailWithAction(inObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_IsDevicePropertySettable: not the device object");
+	FailWithAction(SoundockDriverFindDeviceIO(inObjectID) == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_IsDevicePropertySettable: not the device object");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -1849,12 +2348,13 @@ static OSStatus	SoundockDriver_GetDevicePropertyDataSize(AudioServerPlugInDriver
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
+	SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inObjectID);
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetDevicePropertyDataSize: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetDevicePropertyDataSize: no address");
 	FailWithAction(outDataSize == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetDevicePropertyDataSize: no place to put the return value");
-	FailWithAction(inObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetDevicePropertyDataSize: not the device object");
+	FailWithAction(device == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetDevicePropertyDataSize: not the device object");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -1889,11 +2389,11 @@ static OSStatus	SoundockDriver_GetDevicePropertyDataSize(AudioServerPlugInDriver
 			switch(inAddress->mScope)
 			{
 					case kAudioObjectPropertyScopeGlobal:
-						*outDataSize = 3 * sizeof(AudioObjectID);
+						*outDataSize = 3u * sizeof(AudioObjectID);
 					break;
 					
 				case kAudioObjectPropertyScopeInput:
-						*outDataSize = 3 * sizeof(AudioObjectID);
+						*outDataSize = 3u * sizeof(AudioObjectID);
 					break;
 					
 					case kAudioObjectPropertyScopeOutput:
@@ -1960,7 +2460,7 @@ static OSStatus	SoundockDriver_GetDevicePropertyDataSize(AudioServerPlugInDriver
 			break;
 
 		case kAudioObjectPropertyControlList:
-			*outDataSize = 2 * sizeof(AudioObjectID);
+			*outDataSize = 2u * sizeof(AudioObjectID);
 			break;
 
 		case kAudioDevicePropertySafetyOffset:
@@ -2008,13 +2508,15 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 	OSStatus theAnswer = 0;
 	UInt32 theNumberItemsToFetch;
 	UInt32 theItemIndex;
+	SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inObjectID);
+	SoundockDriverDeviceIdentity identity;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetDevicePropertyData: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetDevicePropertyData: no address");
 	FailWithAction(outDataSize == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetDevicePropertyData: no place to put the return value size");
 	FailWithAction(outData == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetDevicePropertyData: no place to put the return value");
-	FailWithAction(inObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetDevicePropertyData: not the device object");
+	FailWithAction(device == NULL || !SoundockDriverIdentityForKey(device->key, &identity), theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetDevicePropertyData: not the device object");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required.
@@ -2047,7 +2549,20 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 		case kAudioObjectPropertyName:
 			//	This is the human readable name of the device.
 			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the return value of kAudioObjectPropertyName for the device");
-			*((CFStringRef*)outData) = CFSTR(SOUNDOCK_DEVICE_NAME_KEY);
+			pthread_mutex_lock(&gPlugIn_StateMutex);
+			const bool numbered = gDeviceListCount > 1u;
+			pthread_mutex_unlock(&gPlugIn_StateMutex);
+			if(device->key == 1u && !numbered)
+				*((CFStringRef*)outData) = CFSTR(SOUNDOCK_DEVICE_NAME_KEY);
+			else
+			{
+				CFStringRef base = strcmp(SOUNDOCK_DEVICE_NAME_KEY, "DeviceNameDev") == 0
+					? CFSTR("Soundock Dev") : CFSTR("Soundock");
+				*((CFStringRef*)outData) = CFStringCreateWithFormat(
+					kCFAllocatorDefault, NULL, CFSTR("%@ %llu"), base,
+					(unsigned long long)device->key);
+				FailWithAction(*((CFStringRef*)outData) == NULL, theAnswer = kAudioHardwareUnspecifiedError, Done, "SoundockDriver_GetDevicePropertyData: cannot create device name");
+			}
 			*outDataSize = sizeof(CFStringRef);
 			break;
 			
@@ -2095,30 +2610,30 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 			{
 				case kAudioObjectPropertyScopeGlobal:
 					//	global scope means return all objects
-					if(theNumberItemsToFetch > 3)
+					if(theNumberItemsToFetch > 3u)
 					{
-						theNumberItemsToFetch = 3;
+						theNumberItemsToFetch = 3u;
 					}
 					
 					const AudioObjectID theGlobalObjects[] = {
-						kObjectID_Stream_Input,
-						kObjectID_Volume_Input_Master,
-						kObjectID_Mute_Input_Master
+						identity.stream,
+						identity.volume,
+						identity.mute
 					};
 					memcpy(outData, theGlobalObjects, theNumberItemsToFetch * sizeof(AudioObjectID));
 					break;
 					
 				case kAudioObjectPropertyScopeInput:
 					//	input scope means just the objects on the input side
-					if(theNumberItemsToFetch > 3)
+					if(theNumberItemsToFetch > 3u)
 					{
-						theNumberItemsToFetch = 3;
+						theNumberItemsToFetch = 3u;
 					}
 					
 					const AudioObjectID theInputObjects[] = {
-						kObjectID_Stream_Input,
-						kObjectID_Volume_Input_Master,
-						kObjectID_Mute_Input_Master
+						identity.stream,
+						identity.volume,
+						identity.mute
 					};
 					memcpy(outData, theInputObjects, theNumberItemsToFetch * sizeof(AudioObjectID));
 					break;
@@ -2138,7 +2653,8 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 			//	audio device across boot sessions. Note that two instances of the same
 			//	device must have different values for this property.
 			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertyDeviceUID for the device");
-			*((CFStringRef*)outData) = CFSTR(kDevice_UID);
+			*((CFStringRef*)outData) = SoundockDriverCopyDeviceUID(CFSTR(kDevice_UID), device->key);
+			FailWithAction(*((CFStringRef*)outData) == NULL, theAnswer = kAudioHardwareUnspecifiedError, Done, "SoundockDriver_GetDevicePropertyData: cannot create device UID");
 			*outDataSize = sizeof(CFStringRef);
 			break;
 
@@ -2183,7 +2699,7 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 			//	Write the devices' object IDs into the return value
 			if(theNumberItemsToFetch > 0)
 			{
-				((AudioObjectID*)outData)[0] = kObjectID_Device;
+				((AudioObjectID*)outData)[0] = identity.device;
 			}
 			
 			//	report how much we wrote
@@ -2216,7 +2732,7 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 			//	we need to take both the state lock to check this value for thread safety.
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertyDeviceIsRunning for the device");
 			pthread_mutex_lock(&gPlugIn_StateMutex);
-			*((UInt32*)outData) = ((gDevice_IOIsRunning > 0) > 0) ? 1 : 0;
+			*((UInt32*)outData) = device->io_is_running > 0 ? 1 : 0;
 			pthread_mutex_unlock(&gPlugIn_StateMutex);
 			*outDataSize = sizeof(UInt32);
 			break;
@@ -2264,7 +2780,7 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 					//	fill out the list with as many objects as requested
 					if(theNumberItemsToFetch > 0)
 					{
-						((AudioObjectID*)outData)[0] = kObjectID_Stream_Input;
+						((AudioObjectID*)outData)[0] = identity.stream;
 					}
 					break;
 					
@@ -2278,7 +2794,7 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 					//	fill out the list with as many objects as requested
 					if(theNumberItemsToFetch > 0)
 					{
-						((AudioObjectID*)outData)[0] = kObjectID_Stream_Input;
+						((AudioObjectID*)outData)[0] = identity.stream;
 					}
 					break;
 					
@@ -2293,13 +2809,13 @@ static OSStatus	SoundockDriver_GetDevicePropertyData(AudioServerPlugInDriverRef 
 
 		case kAudioObjectPropertyControlList:
 			theNumberItemsToFetch = inDataSize / sizeof(AudioObjectID);
-			if(theNumberItemsToFetch > 2)
+			if(theNumberItemsToFetch > 2u)
 			{
-				theNumberItemsToFetch = 2;
+				theNumberItemsToFetch = 2u;
 			}
 			const AudioObjectID theControls[] = {
-				kObjectID_Volume_Input_Master,
-				kObjectID_Mute_Input_Master
+				identity.volume,
+				identity.mute
 			};
 			memcpy(outData, theControls, theNumberItemsToFetch * sizeof(AudioObjectID));
 			*outDataSize = theNumberItemsToFetch * sizeof(AudioObjectID);
@@ -2418,7 +2934,7 @@ static OSStatus	SoundockDriver_SetDevicePropertyData(AudioServerPlugInDriverRef 
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetDevicePropertyData: no address");
 	FailWithAction(outNumberPropertiesChanged == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetDevicePropertyData: no place to return the number of properties that changed");
 	FailWithAction(outChangedAddresses == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetDevicePropertyData: no place to return the properties that changed");
-	FailWithAction(inObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_SetDevicePropertyData: not the device object");
+	FailWithAction(SoundockDriverFindDeviceIO(inObjectID) == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_SetDevicePropertyData: not the device object");
 	
 	//	initialize the returned number of changed properties
 	*outNumberPropertiesChanged = 0;
@@ -2449,7 +2965,7 @@ static OSStatus	SoundockDriver_SetDevicePropertyData(AudioServerPlugInDriverRef 
 				//	we dispatch this so that the change can happen asynchronously
 				theOldSampleRate = *((const Float64*)inData);
 				theNewSampleRate = (UInt64)theOldSampleRate;
-				dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ gPlugIn_Host->RequestDeviceConfigurationChange(gPlugIn_Host, kObjectID_Device, theNewSampleRate, NULL); });
+				dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ gPlugIn_Host->RequestDeviceConfigurationChange(gPlugIn_Host, inObjectID, theNewSampleRate, NULL); });
 			}
 			break;
 
@@ -2477,7 +2993,7 @@ static Boolean	SoundockDriver_HasStreamProperty(AudioServerPlugInDriverRef inDri
 	//	check the arguments
 	FailIf(inDriver != gAudioServerPlugInDriverRef, Done, "SoundockDriver_HasStreamProperty: bad driver reference");
 	FailIf(inAddress == NULL, Done, "SoundockDriver_HasStreamProperty: no address");
-	FailIf(inObjectID != kObjectID_Stream_Input, Done, "SoundockDriver_HasStreamProperty: not the input stream");
+	FailIf(SoundockDriverFindStreamIO(inObjectID) == NULL, Done, "SoundockDriver_HasStreamProperty: not the input stream");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -2520,7 +3036,7 @@ static OSStatus	SoundockDriver_IsStreamPropertySettable(AudioServerPlugInDriverR
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_IsStreamPropertySettable: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_IsStreamPropertySettable: no address");
 	FailWithAction(outIsSettable == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_IsStreamPropertySettable: no place to put the return value");
-	FailWithAction(inObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_IsStreamPropertySettable: not the input stream");
+	FailWithAction(SoundockDriverFindStreamIO(inObjectID) == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_IsStreamPropertySettable: not the input stream");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -2569,7 +3085,7 @@ static OSStatus	SoundockDriver_GetStreamPropertyDataSize(AudioServerPlugInDriver
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyDataSize: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetStreamPropertyDataSize: no address");
 	FailWithAction(outDataSize == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetStreamPropertyDataSize: no place to put the return value");
-	FailWithAction(inObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyDataSize: not the input stream");
+	FailWithAction(SoundockDriverFindStreamIO(inObjectID) == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyDataSize: not the input stream");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -2642,13 +3158,15 @@ static OSStatus	SoundockDriver_GetStreamPropertyData(AudioServerPlugInDriverRef 
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	UInt32 theNumberItemsToFetch;
+	SoundockDriverDeviceIO *device = SoundockDriverFindStreamIO(inObjectID);
+	SoundockDriverDeviceIdentity identity;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyData: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetStreamPropertyData: no address");
 	FailWithAction(outDataSize == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetStreamPropertyData: no place to put the return value size");
 	FailWithAction(outData == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetStreamPropertyData: no place to put the return value");
-	FailWithAction(inObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyData: not the input stream");
+	FailWithAction(device == NULL || !SoundockDriverIdentityForKey(device->key, &identity), theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetStreamPropertyData: not the input stream");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required.
@@ -2674,7 +3192,7 @@ static OSStatus	SoundockDriver_GetStreamPropertyData(AudioServerPlugInDriverRef 
 		case kAudioObjectPropertyOwner:
 			//	The stream's owner is the device object
 			FailWithAction(inDataSize < sizeof(AudioObjectID), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetStreamPropertyData: not enough space for the return value of kAudioObjectPropertyOwner for the stream");
-			*((AudioObjectID*)outData) = kObjectID_Device;
+			*((AudioObjectID*)outData) = identity.device;
 			*outDataSize = sizeof(AudioObjectID);
 			break;
 			
@@ -2696,7 +3214,7 @@ static OSStatus	SoundockDriver_GetStreamPropertyData(AudioServerPlugInDriverRef 
 			//	value.
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetStreamPropertyData: not enough space for the return value of kAudioStreamPropertyIsActive for the stream");
 			pthread_mutex_lock(&gPlugIn_StateMutex);
-			*((UInt32*)outData) = gStream_Input_IsActive;
+			*((UInt32*)outData) = device->stream_active;
 			pthread_mutex_unlock(&gPlugIn_StateMutex);
 			*outDataSize = sizeof(UInt32);
 			break;
@@ -2807,13 +3325,15 @@ static OSStatus	SoundockDriver_SetStreamPropertyData(AudioServerPlugInDriverRef 
 	OSStatus theAnswer = 0;
 	Float64 theOldSampleRate;
 	UInt64 theNewSampleRate;
+	SoundockDriverDeviceIO *device = SoundockDriverFindStreamIO(inObjectID);
+	SoundockDriverDeviceIdentity identity;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_SetStreamPropertyData: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetStreamPropertyData: no address");
 	FailWithAction(outNumberPropertiesChanged == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetStreamPropertyData: no place to return the number of properties that changed");
 	FailWithAction(outChangedAddresses == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetStreamPropertyData: no place to return the properties that changed");
-	FailWithAction(inObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_SetStreamPropertyData: not the input stream");
+	FailWithAction(device == NULL || !SoundockDriverIdentityForKey(device->key, &identity), theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_SetStreamPropertyData: not the input stream");
 	
 	//	initialize the returned number of changed properties
 	*outNumberPropertiesChanged = 0;
@@ -2828,9 +3348,9 @@ static OSStatus	SoundockDriver_SetStreamPropertyData(AudioServerPlugInDriverRef 
 			//	so we can just save the state and send the notification.
 			FailWithAction(inDataSize != sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_SetStreamPropertyData: wrong size for the data for kAudioDevicePropertyNominalSampleRate");
 			pthread_mutex_lock(&gPlugIn_StateMutex);
-			if(gStream_Input_IsActive != (*((const UInt32*)inData) != 0))
+			if(device->stream_active != (*((const UInt32*)inData) != 0))
 			{
-				gStream_Input_IsActive = *((const UInt32*)inData) != 0;
+				device->stream_active = *((const UInt32*)inData) != 0;
 				*outNumberPropertiesChanged = 1;
 				outChangedAddresses[0].mSelector = kAudioStreamPropertyIsActive;
 				outChangedAddresses[0].mScope = kAudioObjectPropertyScopeGlobal;
@@ -2864,7 +3384,7 @@ static OSStatus	SoundockDriver_SetStreamPropertyData(AudioServerPlugInDriverRef 
 				//	we dispatch this so that the change can happen asynchronously
 				theOldSampleRate = ((const AudioStreamBasicDescription*)inData)->mSampleRate;
 				theNewSampleRate = (UInt64)theOldSampleRate;
-				dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ gPlugIn_Host->RequestDeviceConfigurationChange(gPlugIn_Host, kObjectID_Device, theNewSampleRate, NULL); });
+				dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ gPlugIn_Host->RequestDeviceConfigurationChange(gPlugIn_Host, identity.device, theNewSampleRate, NULL); });
 			}
 			break;
 		
@@ -2891,6 +3411,7 @@ static Boolean	SoundockDriver_HasControlProperty(AudioServerPlugInDriverRef inDr
 	//	check the arguments
 	FailIf(inDriver != gAudioServerPlugInDriverRef, Done, "SoundockDriver_HasControlProperty: bad driver reference");
 	FailIf(inAddress == NULL, Done, "SoundockDriver_HasControlProperty: no address");
+	inObjectID = SoundockDriverCanonicalControl(inObjectID, NULL);
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -2971,6 +3492,7 @@ static OSStatus	SoundockDriver_IsControlPropertySettable(AudioServerPlugInDriver
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_IsControlPropertySettable: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_IsControlPropertySettable: no address");
 	FailWithAction(outIsSettable == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_IsControlPropertySettable: no place to put the return value");
+	inObjectID = SoundockDriverCanonicalControl(inObjectID, NULL);
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -3075,6 +3597,7 @@ static OSStatus	SoundockDriver_GetControlPropertyDataSize(AudioServerPlugInDrive
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetControlPropertyDataSize: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetControlPropertyDataSize: no address");
 	FailWithAction(outDataSize == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetControlPropertyDataSize: no place to put the return value");
+	inObjectID = SoundockDriverCanonicalControl(inObjectID, NULL);
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -3237,12 +3760,16 @@ static OSStatus	SoundockDriver_GetControlPropertyData(AudioServerPlugInDriverRef
 	OSStatus theAnswer = 0;
 	UInt32 theNumberItemsToFetch;
 	UInt32 theItemIndex;
+	SoundockDriverDeviceIO *owner = NULL;
+	SoundockDriverDeviceIdentity identity;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetControlPropertyData: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetControlPropertyData: no address");
 	FailWithAction(outDataSize == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetControlPropertyData: no place to put the return value size");
 	FailWithAction(outData == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_GetControlPropertyData: no place to put the return value");
+	inObjectID = SoundockDriverCanonicalControl(inObjectID, &owner);
+	FailWithAction(!SoundockDriverIdentityForKey(owner->key, &identity), theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetControlPropertyData: bad owner");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required.
@@ -3272,7 +3799,7 @@ static OSStatus	SoundockDriver_GetControlPropertyData(AudioServerPlugInDriverRef
 				case kAudioObjectPropertyOwner:
 					//	The control's owner is the device object
 					FailWithAction(inDataSize < sizeof(AudioObjectID), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetControlPropertyData: not enough space for the return value of kAudioObjectPropertyOwner for the volume control");
-					*((AudioObjectID*)outData) = kObjectID_Device;
+					*((AudioObjectID*)outData) = identity.device;
 					*outDataSize = sizeof(AudioObjectID);
 					break;
 					
@@ -3300,7 +3827,7 @@ static OSStatus	SoundockDriver_GetControlPropertyData(AudioServerPlugInDriverRef
 					//	Note that we need to take the state lock to examine the value.
 					FailWithAction(inDataSize < sizeof(Float32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetControlPropertyData: not enough space for the return value of kAudioLevelControlPropertyScalarValue for the volume control");
 					pthread_mutex_lock(&gPlugIn_StateMutex);
-					*((Float32*)outData) = (inObjectID == kObjectID_Volume_Input_Master) ? gVolume_Input_Master_Value : gVolume_Output_Master_Value;
+					*((Float32*)outData) = (inObjectID == kObjectID_Volume_Input_Master) ? owner->input_volume : gVolume_Output_Master_Value;
 					pthread_mutex_unlock(&gPlugIn_StateMutex);
 					*outDataSize = sizeof(Float32);
 					break;
@@ -3310,7 +3837,7 @@ static OSStatus	SoundockDriver_GetControlPropertyData(AudioServerPlugInDriverRef
 					//	Note that we need to take the state lock to examine the value.
 					FailWithAction(inDataSize < sizeof(Float32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetControlPropertyData: not enough space for the return value of kAudioLevelControlPropertyDecibelValue for the volume control");
 					pthread_mutex_lock(&gPlugIn_StateMutex);
-					*((Float32*)outData) = (inObjectID == kObjectID_Volume_Input_Master) ? gVolume_Input_Master_Value : gVolume_Output_Master_Value;
+					*((Float32*)outData) = (inObjectID == kObjectID_Volume_Input_Master) ? owner->input_volume : gVolume_Output_Master_Value;
 					pthread_mutex_unlock(&gPlugIn_StateMutex);
 					
 					//	Note that we square the scalar value before converting to dB so as to
@@ -3404,7 +3931,7 @@ static OSStatus	SoundockDriver_GetControlPropertyData(AudioServerPlugInDriverRef
 				case kAudioObjectPropertyOwner:
 					//	The control's owner is the device object
 					FailWithAction(inDataSize < sizeof(AudioObjectID), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetControlPropertyData: not enough space for the return value of kAudioObjectPropertyOwner for the mute control");
-					*((AudioObjectID*)outData) = kObjectID_Device;
+					*((AudioObjectID*)outData) = identity.device;
 					*outDataSize = sizeof(AudioObjectID);
 					break;
 					
@@ -3433,7 +3960,7 @@ static OSStatus	SoundockDriver_GetControlPropertyData(AudioServerPlugInDriverRef
 					//	Note that we need to take the state lock to examine this value.
 					FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "SoundockDriver_GetControlPropertyData: not enough space for the return value of kAudioBooleanControlPropertyValue for the mute control");
 					pthread_mutex_lock(&gPlugIn_StateMutex);
-					*((UInt32*)outData) = (inObjectID == kObjectID_Mute_Input_Master) ? (gMute_Input_Master_Value ? 1 : 0) : (gMute_Output_Master_Value ? 1 : 0);
+					*((UInt32*)outData) = (inObjectID == kObjectID_Mute_Input_Master) ? (owner->input_muted ? 1 : 0) : (gMute_Output_Master_Value ? 1 : 0);
 					pthread_mutex_unlock(&gPlugIn_StateMutex);
 					*outDataSize = sizeof(UInt32);
 					break;
@@ -3594,12 +4121,14 @@ static OSStatus	SoundockDriver_SetControlPropertyData(AudioServerPlugInDriverRef
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	Float32 theNewVolume;
+	SoundockDriverDeviceIO *owner = NULL;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_SetControlPropertyData: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetControlPropertyData: no address");
 	FailWithAction(outNumberPropertiesChanged == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetControlPropertyData: no place to return the number of properties that changed");
 	FailWithAction(outChangedAddresses == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "SoundockDriver_SetControlPropertyData: no place to return the properties that changed");
+	inObjectID = SoundockDriverCanonicalControl(inObjectID, &owner);
 	
 	//	initialize the returned number of changed properties
 	*outNumberPropertiesChanged = 0;
@@ -3629,9 +4158,9 @@ static OSStatus	SoundockDriver_SetControlPropertyData(AudioServerPlugInDriverRef
 					pthread_mutex_lock(&gPlugIn_StateMutex);
 					if(inObjectID == kObjectID_Volume_Input_Master)
 					{
-						if(gVolume_Input_Master_Value != theNewVolume)
+						if(owner->input_volume != theNewVolume)
 						{
-							gVolume_Input_Master_Value = theNewVolume;
+							owner->input_volume = theNewVolume;
 							*outNumberPropertiesChanged = 2;
 							outChangedAddresses[0].mSelector = kAudioLevelControlPropertyScalarValue;
 							outChangedAddresses[0].mScope = kAudioObjectPropertyScopeGlobal;
@@ -3680,9 +4209,9 @@ static OSStatus	SoundockDriver_SetControlPropertyData(AudioServerPlugInDriverRef
 					pthread_mutex_lock(&gPlugIn_StateMutex);
 					if(inObjectID == kObjectID_Volume_Input_Master)
 					{
-						if(gVolume_Input_Master_Value != theNewVolume)
+						if(owner->input_volume != theNewVolume)
 						{
-							gVolume_Input_Master_Value = theNewVolume;
+							owner->input_volume = theNewVolume;
 							*outNumberPropertiesChanged = 2;
 							outChangedAddresses[0].mSelector = kAudioLevelControlPropertyScalarValue;
 							outChangedAddresses[0].mScope = kAudioObjectPropertyScopeGlobal;
@@ -3724,9 +4253,9 @@ static OSStatus	SoundockDriver_SetControlPropertyData(AudioServerPlugInDriverRef
 					pthread_mutex_lock(&gPlugIn_StateMutex);
 					if(inObjectID == kObjectID_Mute_Input_Master)
 					{
-						if(gMute_Input_Master_Value != (*((const UInt32*)inData) != 0))
+						if(owner->input_muted != (*((const UInt32*)inData) != 0))
 						{
-							gMute_Input_Master_Value = *((const UInt32*)inData) != 0;
+							owner->input_muted = *((const UInt32*)inData) != 0;
 							*outNumberPropertiesChanged = 1;
 							outChangedAddresses[0].mSelector = kAudioBooleanControlPropertyValue;
 							outChangedAddresses[0].mScope = kAudioObjectPropertyScopeGlobal;
@@ -3837,33 +4366,35 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	bool deviceStarted = false;
+	SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inDeviceObjectID);
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_StartIO: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_StartIO: bad device ID");
+	FailWithAction(device == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_StartIO: bad device ID");
 
 	//	we need to hold the state lock
 	pthread_mutex_lock(&gPlugIn_StateMutex);
 	
 	//	figure out what we need to do
-	if(gDevice_IOIsRunning == UINT64_MAX)
+	if(device->io_is_running == UINT64_MAX)
 	{
 		//	overflowing is an error
 		theAnswer = kAudioHardwareIllegalOperationError;
 	}
-	else if(gDevice_IOIsRunning == 0)
+	else if(device->io_is_running == 0)
 	{
 		//	We need to start the hardware, which in this case is just anchoring the time line.
-		gDevice_IOIsRunning = 1;
+		device->io_is_running = 1;
 		deviceStarted = true;
-		gDevice_NumberTimeStamps = 0;
-		gDevice_AnchorSampleTime = 0;
-		gDevice_AnchorHostTime = mach_absolute_time();
+		pthread_mutex_lock(&device->clock_mutex);
+		device->number_timestamps = 0;
+		device->anchor_host_time = mach_absolute_time();
+		pthread_mutex_unlock(&device->clock_mutex);
 	}
 	else
 	{
 		//	IO is already running, so just bump the counter
-		++gDevice_IOIsRunning;
+		++device->io_is_running;
 	}
 	
 	//	unlock the state lock
@@ -3873,10 +4404,10 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	{
 		if(deviceStarted)
 		{
-			SoundockRouteCycleCacheReset(&gDevice_InputCycleCache);
-			SoundockDriverControlClientDeviceStarted(&gDevice_ControlClient);
+			SoundockRouteCycleCacheReset(&device->cycle_cache);
+			SoundockDriverControlClientDeviceStarted(&device->control);
 		}
-		SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, true);
+		SoundockDriverControlClientIO(&device->control, inClientID, true);
 	}
 
 Done:
@@ -3892,16 +4423,17 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	bool deviceStopped = false;
+	SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inDeviceObjectID);
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_StopIO: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_StopIO: bad device ID");
+	FailWithAction(device == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_StopIO: bad device ID");
 
 	//	we need to hold the state lock
 	pthread_mutex_lock(&gPlugIn_StateMutex);
 	
 	//	figure out what we need to do
-	if(gDevice_IOIsRunning == 0)
+	if(device->io_is_running == 0)
 	{
 		// Some HAL versions issue one StopIO per IOProc even when they issued
 		// only one StartIO for the device. The device is already stopped, so
@@ -3909,16 +4441,16 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 		// it as a no-op instead of leaving a stale route behind.
 		theAnswer = 0;
 	}
-	else if(gDevice_IOIsRunning == 1)
+	else if(device->io_is_running == 1)
 	{
 		//	We need to stop the hardware, which in this case means that there's nothing to do.
-		gDevice_IOIsRunning = 0;
+		device->io_is_running = 0;
 		deviceStopped = true;
 	}
 	else
 	{
 		//	IO is still running, so just bump the counter
-		--gDevice_IOIsRunning;
+		--device->io_is_running;
 	}
 	
 	//	unlock the state lock
@@ -3928,11 +4460,11 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	{
 		if(deviceStopped)
 		{
-			SoundockRouteCycleCacheReset(&gDevice_InputCycleCache);
-			SoundockDriverControlClientDeviceStopped(&gDevice_ControlClient, inClientID);
+			SoundockRouteCycleCacheReset(&device->cycle_cache);
+			SoundockDriverControlClientDeviceStopped(&device->control, inClientID);
 		}
 		else
-			SoundockDriverControlClientIO(&gDevice_ControlClient, inClientID, false);
+			SoundockDriverControlClientIO(&device->control, inClientID, false);
 	}
 
 Done:
@@ -3948,7 +4480,7 @@ static OSStatus	SoundockDriver_GetZeroTimeStamp(AudioServerPlugInDriverRef inDri
 	//	where the zero time stamp is updated when wrapping around the ring buffer.
 	//
 	//	For this device, the zero time stamps' sample time increments every kDevice_RingBufferSize
-	//	frames and the host time increments by kDevice_RingBufferSize * gDevice_HostTicksPerFrame.
+	//	frames and the host time increments by kDevice_RingBufferSize * host ticks per frame.
 	
 	#pragma unused(inClientID)
 	
@@ -3958,35 +4490,36 @@ static OSStatus	SoundockDriver_GetZeroTimeStamp(AudioServerPlugInDriverRef inDri
 	Float64 theHostTicksPerRingBuffer;
 	Float64 theHostTickOffset;
 	UInt64 theNextHostTime;
+	SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inDeviceObjectID);
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetZeroTimeStamp: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetZeroTimeStamp: bad device ID");
+	FailWithAction(device == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_GetZeroTimeStamp: bad device ID");
 
 	//	we need to hold the locks
-	pthread_mutex_lock(&gDevice_IOMutex);
+	pthread_mutex_lock(&device->clock_mutex);
 	
 	//	get the current host time
 	theCurrentHostTime = mach_absolute_time();
 	
 	//	calculate the next host time
-	theHostTicksPerRingBuffer = gDevice_HostTicksPerFrame * ((Float64)kDevice_RingBufferSize);
-	theHostTickOffset = ((Float64)(gDevice_NumberTimeStamps + 1)) * theHostTicksPerRingBuffer;
-	theNextHostTime = gDevice_AnchorHostTime + ((UInt64)theHostTickOffset);
+	theHostTicksPerRingBuffer = device->host_ticks_per_frame * ((Float64)kDevice_RingBufferSize);
+	theHostTickOffset = ((Float64)(device->number_timestamps + 1)) * theHostTicksPerRingBuffer;
+	theNextHostTime = device->anchor_host_time + ((UInt64)theHostTickOffset);
 	
 	//	go to the next time if the next host time is less than the current time
 	if(theNextHostTime <= theCurrentHostTime)
 	{
-		++gDevice_NumberTimeStamps;
+		++device->number_timestamps;
 	}
 	
 	//	set the return values
-	*outSampleTime = gDevice_NumberTimeStamps * kDevice_RingBufferSize;
-	*outHostTime = gDevice_AnchorHostTime + (((Float64)gDevice_NumberTimeStamps) * theHostTicksPerRingBuffer);
+	*outSampleTime = device->number_timestamps * kDevice_RingBufferSize;
+	*outHostTime = device->anchor_host_time + (((Float64)device->number_timestamps) * theHostTicksPerRingBuffer);
 	*outSeed = 1;
 	
 	//	unlock the state lock
-	pthread_mutex_unlock(&gDevice_IOMutex);
+	pthread_mutex_unlock(&device->clock_mutex);
 	
 Done:
 	return theAnswer;
@@ -4004,7 +4537,7 @@ static OSStatus	SoundockDriver_WillDoIOOperation(AudioServerPlugInDriverRef inDr
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_WillDoIOOperation: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_WillDoIOOperation: bad device ID");
+	FailWithAction(SoundockDriverFindDeviceIO(inDeviceObjectID) == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_WillDoIOOperation: bad device ID");
 
 	//	figure out if we support the operation
 	bool willDo = false;
@@ -4057,28 +4590,57 @@ static OSStatus	SoundockDriver_BeginIOOperation(AudioServerPlugInDriverRef inDri
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_BeginIOOperation: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_BeginIOOperation: bad device ID");
+	FailWithAction(SoundockDriverFindDeviceIO(inDeviceObjectID) == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_BeginIOOperation: bad device ID");
 
 Done:
 	return theAnswer;
 }
 
+// Device-local RT delivery. The caller owns the device state for the entire
+// callback; this function only performs bounded atomic operations and copies.
+static void SoundockDriverProcessDeviceInput(
+	SoundockDriverDeviceIO *device, UInt32 clientID, UInt32 frameCount,
+	const AudioServerPlugInIOCycleInfo *cycleInfo, void *mainBuffer, void *secondaryBuffer)
+{
+	SoundockDriverControlClientObserveProcessInput(&device->control, clientID);
+	if(secondaryBuffer != NULL)
+	{
+		if(cycleInfo != NULL)
+		{
+			(void)SoundockRouteReadCommonCycle(
+				&device->control.routes, &device->cycle_cache, clientID,
+				cycleInfo->mIOCycleCounter, (float *)secondaryBuffer, frameCount);
+		}
+		else
+		{
+			// No cycle identity means safe fan-out cannot be established.
+			memset(secondaryBuffer, 0, (size_t)frameCount * 2u * sizeof(Float32));
+		}
+	}
+	else if(mainBuffer != NULL)
+	{
+		memset(mainBuffer, 0, (size_t)frameCount * 2u * sizeof(Float32));
+	}
+}
+
 static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, AudioObjectID inStreamObjectID, UInt32 inClientID, UInt32 inOperationID, UInt32 inIOBufferFrameSize, const AudioServerPlugInIOCycleInfo* inIOCycleInfo, void* ioMainBuffer, void* ioSecondaryBuffer)
 {
-	//	ReadInput establishes a silent native buffer. ProcessInput then reads the
-	//	client's identical copy of the common mix into the canonical buffer.
+	//	ReadInput establishes a silent native buffer. ProcessInput then returns
+	//	the common device mix using the per-cycle cache.
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
+	SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inDeviceObjectID);
+	SoundockDriverDeviceIdentity identity;
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad device ID");
-	FailWithAction(inStreamObjectID != kObjectID_Stream_Input, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad stream ID");
+	FailWithAction(device == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad device ID");
+	FailWithAction(!SoundockDriverIdentityForKey(device->key, &identity) ||
+		inStreamObjectID != identity.stream, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad stream ID");
 
 	// HAL may share the native ReadInput buffer between clients. ProcessInput is
-	// retained for active-client observation and one continuous SPSC consumption;
-	// all client rings contain the same common PCM.
+	// retained for active-client observation and one continuous SPSC consumption.
 	if(inOperationID == kAudioServerPlugInIOOperationReadInput)
 	{
 		if(ioMainBuffer != NULL)
@@ -4086,33 +4648,8 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	}
 	else if(inOperationID == kAudioServerPlugInIOOperationProcessInput)
 	{
-		// This call only publishes an atomic client ID; all registry/XPC work is non-realtime.
-		SoundockDriverControlClientObserveProcessInput(&gDevice_ControlClient, inClientID);
-		// ProcessInput is advertised out-of-place above. Read one canonical ring
-		// block per device IO cycle, then copy that block to every client callback
-		// in the cycle. This preserves both a continuous timeline and full common
-		// audio delivery to every consumer.
-		if(ioSecondaryBuffer != NULL)
-		{
-			if(inIOCycleInfo != NULL)
-			{
-				(void)SoundockRouteReadCommonCycle(
-					&gDevice_ControlClient.routes, &gDevice_InputCycleCache,
-					inClientID, inIOCycleInfo->mIOCycleCounter,
-					(float *)ioSecondaryBuffer, inIOBufferFrameSize);
-			}
-			else
-			{
-				// Preserve the established per-client route if a nonconforming host
-				// omits the cycle identity needed for safe common-block fan-out.
-				(void)SoundockRouteRead(&gDevice_ControlClient.routes, inClientID,
-					(float *)ioSecondaryBuffer, inIOBufferFrameSize);
-			}
-		}
-		else if(ioMainBuffer != NULL)
-		{
-			memset(ioMainBuffer, 0, (size_t)inIOBufferFrameSize * 2u * sizeof(Float32));
-		}
+		SoundockDriverProcessDeviceInput(device, inClientID, inIOBufferFrameSize,
+			inIOCycleInfo, ioMainBuffer, ioSecondaryBuffer);
 	}
 
 Done:
@@ -4131,7 +4668,7 @@ static OSStatus	SoundockDriver_EndIOOperation(AudioServerPlugInDriverRef inDrive
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_EndIOOperation: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_EndIOOperation: bad device ID");
+	FailWithAction(SoundockDriverFindDeviceIO(inDeviceObjectID) == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_EndIOOperation: bad device ID");
 
 Done:
 	return theAnswer;

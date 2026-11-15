@@ -1,4 +1,5 @@
 #import "SoundockSystemTap.h"
+#include "../AudioCore/SoundockTimedTapRing.h"
 
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
@@ -15,6 +16,7 @@
 
 struct SoundockSystemTap {
     SoundockTapRing *ring;
+    SoundockTimedTapRing *timed_ring;
     AudioObjectID tap_id;
     AudioObjectID aggregate_id;
     AudioDeviceIOProcID io_proc_id;
@@ -99,6 +101,23 @@ static void SoundockSystemTapWriteSystemOnly(SoundockSystemTap *tap, const float
         tap->system_only_scratch, frame_count);
 }
 
+static void SoundockSystemTapWriteFrames(
+    SoundockSystemTap *tap, const float *source, uint32_t frames,
+    const AudioTimeStamp *input_time, uint32_t offset)
+{
+    if(tap->timed_ring != NULL)
+    {
+        uint64_t host_time = 0u;
+        if(input_time != NULL && (input_time->mFlags & kAudioTimeStampHostTimeValid) != 0u)
+            (void)SoundockTimedTapAdvance(tap->timed_ring, input_time->mHostTime, offset, &host_time);
+        (void)SoundockTimedTapRingWrite(tap->timed_ring, source, frames, host_time);
+        return;
+    }
+    if(tap->system_only_writer == NULL)
+        (void)SoundockTapRingWriteFrames(tap->ring, source, frames);
+    SoundockSystemTapWriteSystemOnly(tap, source, frames);
+}
+
 static OSStatus SoundockSystemTapIOProc(
     AudioObjectID device_id,
     const AudioTimeStamp *now,
@@ -174,10 +193,8 @@ static OSStatus SoundockSystemTapIOProc(
             const uint32_t chunk = remaining < tap->max_callback_frames
                 ? remaining
                 : tap->max_callback_frames;
-            if(tap->system_only_writer == NULL)
-                (void)SoundockTapRingWriteFrames(tap->ring, source + ((size_t)offset * 2u), chunk);
-            SoundockSystemTapWriteSystemOnly(
-                tap, source + ((size_t)offset * 2u), chunk);
+            SoundockSystemTapWriteFrames(
+                tap, source + ((size_t)offset * 2u), chunk, input_time, offset);
             offset += chunk;
         }
         (void)atomic_fetch_sub_explicit(
@@ -239,10 +256,7 @@ static OSStatus SoundockSystemTapIOProc(
             chunk,
             timestamp_flags);
 #endif
-        if(tap->system_only_writer == NULL)
-            (void)SoundockTapRingWriteFrames(tap->ring, tap->interleaved_scratch, chunk);
-        SoundockSystemTapWriteSystemOnly(
-            tap, tap->interleaved_scratch, chunk);
+        SoundockSystemTapWriteFrames(tap, tap->interleaved_scratch, chunk, input_time, offset);
         offset += chunk;
     }
     (void)atomic_fetch_sub_explicit(
@@ -333,6 +347,8 @@ void SoundockSystemTapStop(SoundockSystemTap *tap)
         // is stopped by the caller before this non-realtime method.
         (void)SoundockTapRingReset(tap->ring);
     }
+    if(tap->timed_ring != NULL)
+        SoundockTimedTapRingReset(tap->timed_ring);
 }
 
 void SoundockSystemTapDestroy(SoundockSystemTap *tap)
@@ -351,14 +367,22 @@ bool SoundockSystemTapStart(
     SoundockSystemTap *tap,
     const AudioObjectID *processes,
     uint32_t process_count,
-    bool capture_all
+    SoundockSystemTapSelection selection
 ) API_AVAILABLE(macos(14.2))
 {
-    if(tap == NULL || (!capture_all && (processes == NULL || process_count == 0u)))
+    if(tap == NULL)
+        return false;
+    // A rejected reconfiguration must not leave an older, potentially broader
+    // capture running when the caller expected a new exclusion list.
+    SoundockSystemTapStop(tap);
+    if((selection != SoundockSystemTapIncludeProcesses &&
+        selection != SoundockSystemTapExcludeProcesses) ||
+       (process_count > 0u && processes == NULL) ||
+       (selection == SoundockSystemTapIncludeProcesses && process_count == 0u))
     {
+        tap->last_error = kAudioHardwareIllegalOperationError;
         return false;
     }
-    SoundockSystemTapStop(tap);
     SoundockRealtimeObserverReset(tap->realtime_observer);
     tap->last_error = noErr;
     if(@available(macOS 14.2, *))
@@ -382,13 +406,14 @@ bool SoundockSystemTapStart(
         }
         [process_objects addObject:@(processes[index])];
     }
-    CATapDescription *description = capture_all
-        ? [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[]]
+    const bool exclusive = selection == SoundockSystemTapExcludeProcesses;
+    CATapDescription *description = exclusive
+        ? [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:process_objects]
         : [[CATapDescription alloc] initStereoMixdownOfProcesses:process_objects];
-    description.exclusive = capture_all;
+    description.exclusive = exclusive;
     description.mixdown = YES;
     description.mono = NO;
-    description.name = capture_all
+    description.name = exclusive
         ? @"Soundock Global Mix Tap" : @"Soundock Active Consumer Mix Tap";
     description.UUID = [NSUUID UUID];
     description.privateTap = YES;
@@ -516,10 +541,19 @@ void SoundockSystemTapSetSystemOnlyWriter(
     {
         return;
     }
-    if(tap->io_proc_id != NULL) return;
+    if(tap->io_proc_id != NULL || (writer != NULL && tap->timed_ring != NULL)) return;
     tap->system_only_writer = writer;
     tap->system_only_writer_context = writer_context;
     tap->system_only_mixer_control = mixer_control;
+}
+
+bool SoundockSystemTapSetTimedRing(SoundockSystemTap *tap, SoundockTimedTapRing *ring)
+{
+    if(tap == NULL || tap->io_proc_id != NULL ||
+       (ring != NULL && tap->system_only_writer != NULL))
+        return false;
+    tap->timed_ring = ring;
+    return true;
 }
 
 OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap)
@@ -528,7 +562,7 @@ OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap)
 }
 
 // Immutable while callbacks run. One inclusive tap produces one common mix;
-// the app ring client fans that same PCM out to every active HAL client ring.
+// the driver copies its canonical ring block to every client in the cycle.
 typedef struct SoundockCommonCaptureRoute
 {
     SoundockAppRingClient *client;
@@ -571,7 +605,7 @@ static uint32_t SoundockCaptureForwardCommonMix(
         source,
         2u);
 #endif
-    return SoundockAppRingClientWriteAll(
+    return SoundockAppRingClientWriteCommon(
         route->client, route->generation, source, frames);
 }
 SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *client)
@@ -618,7 +652,9 @@ bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone, b
     if (!r)
         return false;
     SoundockCaptureRoutesStop(r);
-    if (!SoundockAppRingClientCopyConsumers(r->client, &r->snapshot))
+    uint64_t topology_generation = 0u;
+    SoundockAppRingClient *clients[] = {r->client};
+    if (!SoundockAppRingClientCopyTopology(clients, 1u, &r->snapshot, &topology_generation))
     {
         r->failure_flags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING;
         r->last_error = kAudioHardwareNotReadyError;
@@ -688,7 +724,9 @@ bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone, b
             }
             if(@available(macOS 14.2, *))
                 route->running = SoundockSystemTapStart(
-                    route->tap, r->processes, r->count, capture_all);
+                    route->tap, r->processes, r->count,
+                    capture_all ? SoundockSystemTapExcludeProcesses
+                                : SoundockSystemTapIncludeProcesses);
             else
                 r->last_error = kAudioHardwareUnsupportedOperationError;
             if(!route->running)
@@ -704,7 +742,7 @@ bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone, b
         }
     }
     if(ok)
-        atomic_store_explicit(&r->microphone_gate.gate, 0, memory_order_release);
+        SoundockRouteOpen(&r->microphone_gate);
     os_log_info(OS_LOG_DEFAULT,
                 "Soundock routes: clients %u, processes %u, ready %d failures 0x%x error %d",
                 r->snapshot.count, r->count, ok, r->failure_flags, (int)r->last_error);
@@ -785,6 +823,285 @@ bool SoundockCaptureRoutesGetDiagnostics(
             r->common.mix_observer, &snapshot->common_mix);
     return tap_ready && mix_ready;
 }
+
+uint32_t SoundockCaptureMixDestinations(
+    const SoundockCaptureMixDestination *destinations, uint32_t destination_count,
+    uint64_t generation, const SoundockMixerConfiguration *configuration,
+    const SoundockMixerSource *sources, uint32_t source_count,
+    const float *microphone, uint32_t microphone_frames,
+    float *scratch, uint32_t frame_count)
+{
+    if (!destinations || !destination_count || !generation || !configuration ||
+        !scratch || !frame_count || frame_count > 4096u || (source_count && !sources))
+        return 0u;
+    // Reject incomplete plans before writing any destination.
+    for (uint32_t i = 0u; i < destination_count; ++i)
+        if (!destinations[i].client || (source_count && !destinations[i].selected_sources) ||
+            !SoundockAppRingClientHasGeneration(destinations[i].client, generation))
+            return 0u;
+    uint32_t written = frame_count;
+    for (uint32_t i = 0u; i < destination_count; ++i)
+    {
+        if (!SoundockMixerProcessSelectedSources(
+                configuration, sources, destinations[i].selected_sources, source_count,
+                microphone, microphone_frames, scratch, frame_count))
+            return 0u;
+#if DEBUG
+        SoundockRealtimeObserverRecordPCM(
+            destinations[i].mix_observer, mach_absolute_time(), 0.0, frame_count,
+            kAudioTimeStampHostTimeValid, scratch, 2u);
+#endif
+        const uint32_t current = SoundockAppRingClientWriteCommon(
+            destinations[i].client, generation, scratch, frame_count);
+        if (current < written)
+            written = current;
+    }
+    return written;
+}
+
+uint32_t SoundockCaptureMixTimedWindow(
+    const SoundockCaptureMixDestination *destinations, uint32_t destination_count,
+    uint64_t generation, const SoundockMixerConfiguration *configuration,
+    const SoundockTimedCaptureSource *sources, SoundockMixerSource *source_views,
+    uint32_t source_count, uint64_t host_time,
+    const float *microphone, uint32_t microphone_frames,
+    float *scratch, uint32_t frame_count)
+{
+    if (!destinations || !destination_count || !generation || !configuration ||
+        !scratch || !frame_count || frame_count > 4096u || !host_time ||
+        (source_count && (!sources || !source_views)))
+        return 0u;
+    for (uint32_t i = 0u; i < destination_count; ++i)
+        if (!destinations[i].client || (source_count && !destinations[i].selected_sources) ||
+            !SoundockAppRingClientHasGeneration(destinations[i].client, generation))
+            return 0u;
+    for (uint32_t i = 0u; i < source_count; ++i)
+        if (!sources[i].ring || !sources[i].buffer || sources[i].capacity_frames < frame_count ||
+            !SoundockTimedTapRingCanReadWindow(sources[i].ring, host_time, frame_count))
+            return 0u;
+    for (uint32_t i = 0u; i < source_count; ++i)
+    {
+        (void)SoundockTimedTapRingReadWindow(
+            sources[i].ring, host_time, sources[i].buffer, frame_count);
+        source_views[i] = (SoundockMixerSource){sources[i].buffer, frame_count};
+    }
+    return SoundockCaptureMixDestinations(
+        destinations, destination_count, generation, configuration,
+        source_views, source_count, microphone, microphone_frames, scratch, frame_count);
+}
+
+struct SoundockTimedCaptureGraph
+{
+    uint64_t generation;
+    uint32_t destination_count;
+    uint32_t source_count;
+    uint32_t block_frames;
+    SoundockMixerConfiguration configuration;
+    SoundockCaptureMixDestination *destinations;
+    bool *selection;
+    SoundockTimedCaptureSource *sources;
+    SoundockMixerSource *views;
+    SoundockSystemTap **taps;
+    SoundockTapRing **legacy_rings;
+    AudioObjectID *processes;
+    float *source_storage;
+    float *scratch;
+    float *microphone_buffer;
+    SoundockTapRing *microphone_ring;
+    bool taps_started;
+    _Atomic(bool) rendering;
+};
+
+void SoundockTimedCaptureGraphDestroy(SoundockTimedCaptureGraph *graph)
+{
+    if (!graph)
+        return;
+    // The owner has already stopped the mixing producer and microphone worker.
+    for (uint32_t i = 0u; i < graph->source_count; ++i)
+    {
+        if (graph->taps)
+            SoundockSystemTapDestroy(graph->taps[i]);
+        if (graph->sources)
+            SoundockTimedTapRingDestroy(graph->sources[i].ring);
+        if (graph->legacy_rings)
+            SoundockTapRingDestroy(graph->legacy_rings[i]);
+    }
+    SoundockTapRingDestroy(graph->microphone_ring);
+    free(graph->microphone_buffer);
+    free(graph->scratch);
+    free(graph->source_storage);
+    free(graph->legacy_rings);
+    free(graph->taps);
+    free(graph->processes);
+    free(graph->views);
+    free(graph->sources);
+    free(graph->selection);
+    free(graph->destinations);
+    free(graph);
+}
+
+SoundockTimedCaptureGraph *SoundockTimedCaptureGraphCreate(
+    SoundockAppRingClient *const *clients, uint32_t destination_count, uint64_t generation,
+    const AudioObjectID *processes, uint32_t source_count, const bool *selection,
+    bool microphone, uint32_t block_frames, double ticks_per_frame)
+{
+    if (!clients || !destination_count || !generation || !block_frames ||
+        block_frames > 4096u || !isfinite(ticks_per_frame) || ticks_per_frame < 1.0 ||
+        (source_count && (!processes || !selection)) ||
+        (source_count && destination_count > SIZE_MAX / source_count) ||
+        (source_count && (size_t)source_count > SIZE_MAX / ((size_t)block_frames * 2u * sizeof(float))))
+        return NULL;
+    for (uint32_t i = 0u; i < destination_count; ++i)
+    {
+        if (!clients[i] || !SoundockAppRingClientHasGeneration(clients[i], generation))
+            return NULL;
+        for (uint32_t j = 0u; j < i; ++j)
+            if (clients[i] == clients[j])
+                return NULL;
+    }
+    for (uint32_t i = 0u; i < source_count; ++i)
+    {
+        if (processes[i] == kAudioObjectUnknown)
+            return NULL;
+        for (uint32_t j = 0u; j < i; ++j)
+            if (processes[i] == processes[j])
+                return NULL;
+    }
+    SoundockTimedCaptureGraph *graph = calloc(1u, sizeof(*graph));
+    if (!graph)
+        return NULL;
+    graph->generation = generation;
+    graph->destination_count = destination_count;
+    graph->source_count = source_count;
+    graph->block_frames = block_frames;
+    graph->configuration = (SoundockMixerConfiguration){0.5f, 0.5f, true, microphone};
+    atomic_init(&graph->rendering, false);
+    graph->destinations = calloc(destination_count, sizeof(*graph->destinations));
+    graph->scratch = calloc((size_t)block_frames * 2u, sizeof(float));
+    if (microphone)
+    {
+        graph->microphone_buffer = calloc((size_t)block_frames * 2u, sizeof(float));
+        graph->microphone_ring = SoundockTapRingCreate(SOUNDOCK_ROUTE_FRAMES);
+    }
+    if (source_count)
+    {
+        graph->selection = malloc((size_t)destination_count * source_count * sizeof(bool));
+        graph->sources = calloc(source_count, sizeof(*graph->sources));
+        graph->views = calloc(source_count, sizeof(*graph->views));
+        graph->taps = calloc(source_count, sizeof(*graph->taps));
+        graph->legacy_rings = calloc(source_count, sizeof(*graph->legacy_rings));
+        graph->processes = calloc(source_count, sizeof(*graph->processes));
+        graph->source_storage = calloc((size_t)source_count * block_frames * 2u, sizeof(float));
+    }
+    if (!graph->destinations || !graph->scratch ||
+        (microphone && (!graph->microphone_buffer || !graph->microphone_ring)) ||
+        (source_count && (!graph->selection || !graph->sources || !graph->views ||
+                          !graph->taps || !graph->legacy_rings || !graph->processes ||
+                          !graph->source_storage)))
+        goto fail;
+    if (source_count)
+    {
+        memcpy(graph->selection, selection, (size_t)destination_count * source_count * sizeof(bool));
+        memcpy(graph->processes, processes, (size_t)source_count * sizeof(*processes));
+    }
+    for (uint32_t i = 0u; i < destination_count; ++i)
+        graph->destinations[i] = (SoundockCaptureMixDestination){
+            clients[i], source_count ? graph->selection + (size_t)i * source_count : NULL, NULL};
+    for (uint32_t i = 0u; i < source_count; ++i)
+    {
+        graph->legacy_rings[i] = SoundockTapRingCreate(SOUNDOCK_ROUTE_FRAMES);
+        graph->sources[i].ring = SoundockTimedTapRingCreate(64u, 512u, ticks_per_frame);
+        graph->sources[i].buffer = graph->source_storage + (size_t)i * block_frames * 2u;
+        graph->sources[i].capacity_frames = block_frames;
+        graph->taps[i] = SoundockSystemTapCreate(graph->legacy_rings[i], 512u);
+        if (!graph->legacy_rings[i] || !graph->sources[i].ring || !graph->taps[i] ||
+            !SoundockSystemTapSetTimedRing(graph->taps[i], graph->sources[i].ring))
+            goto fail;
+    }
+    return graph;
+
+fail:
+    SoundockTimedCaptureGraphDestroy(graph);
+    return NULL;
+}
+
+bool SoundockTimedCaptureGraphStartTaps(SoundockTimedCaptureGraph *graph)
+{
+    if (!graph || graph->taps_started)
+        return false;
+    for (uint32_t i = 0u; i < graph->destination_count; ++i)
+        if (!SoundockAppRingClientHasGeneration(graph->destinations[i].client, graph->generation))
+            return false;
+    for (uint32_t i = 0u; i < graph->source_count; ++i)
+    {
+        if (@available(macOS 14.2, *))
+        {
+            if (!SoundockSystemTapStart(
+                    graph->taps[i], &graph->processes[i], 1u, SoundockSystemTapIncludeProcesses))
+                return false;
+        }
+        else
+            return false;
+    }
+    // Tap creation can take seconds; do not start a graph built for a bank
+    // that was revoked while process taps were starting.
+    for (uint32_t i = 0u; i < graph->destination_count; ++i)
+        if (!SoundockAppRingClientHasGeneration(graph->destinations[i].client, graph->generation))
+            return false;
+    graph->taps_started = true;
+    return true;
+}
+
+uint32_t SoundockTimedCaptureGraphRender(SoundockTimedCaptureGraph *graph, uint64_t host_time)
+{
+    if (!graph || !graph->taps_started || !host_time ||
+        atomic_exchange_explicit(&graph->rendering, true, memory_order_acquire))
+        return 0u;
+    uint32_t written = 0u;
+    // Avoid consuming microphone samples if a source or destination is
+    // already known to belong to a different generation/window.
+    for (uint32_t i = 0u; i < graph->destination_count; ++i)
+        if (!SoundockAppRingClientHasGeneration(graph->destinations[i].client, graph->generation))
+            goto done;
+    for (uint32_t i = 0u; i < graph->source_count; ++i)
+        if (!SoundockTimedTapRingCanReadWindow(graph->sources[i].ring, host_time, graph->block_frames))
+            goto done;
+    uint32_t microphone_frames = 0u;
+    if (graph->microphone_ring)
+        microphone_frames = SoundockTapRingReadFrames(
+            graph->microphone_ring, graph->microphone_buffer, graph->block_frames);
+    written = SoundockCaptureMixTimedWindow(
+        graph->destinations, graph->destination_count, graph->generation, &graph->configuration,
+        graph->sources, graph->views, graph->source_count, host_time,
+        graph->microphone_buffer, microphone_frames, graph->scratch, graph->block_frames);
+done:
+    atomic_store_explicit(&graph->rendering, false, memory_order_release);
+    return written;
+}
+
+uint32_t SoundockTimedCaptureGraphWriteMicrophone(void *context, const float *source, uint32_t frames)
+{
+    SoundockTimedCaptureGraph *graph = context;
+    return graph && graph->microphone_ring
+        ? SoundockTapRingWriteFrames(graph->microphone_ring, source, frames) : 0u;
+}
+
+uint32_t SoundockTimedCaptureGraphGetWarnings(const SoundockTimedCaptureGraph *graph)
+{
+    if (!graph)
+        return 0u;
+    uint32_t warnings = 0u;
+    for (uint32_t i = 0u; i < graph->source_count; ++i)
+    {
+        SoundockTimedTapRing *ring = graph->sources[i].ring;
+        if (ring && atomic_load_explicit(&ring->missing_timestamp_frames, memory_order_relaxed))
+            warnings |= SOUNDOCK_TIMED_GRAPH_WARNING_TIMESTAMP;
+        if (ring && atomic_load_explicit(&ring->dropped_frames, memory_order_relaxed))
+            warnings |= SOUNDOCK_TIMED_GRAPH_WARNING_DROPPED;
+    }
+    return warnings;
+}
+
 uint32_t SoundockCaptureRoutesWriteMicrophone(void *context, const float *source, uint32_t frames)
 {
     SoundockCaptureRoutes *r = context;
@@ -805,26 +1122,13 @@ uint32_t SoundockCaptureRoutesWriteMicrophone(void *context, const float *source
     const uint32_t got = SoundockTapRingReadFrames(route->ring, route->system, frames);
     const SoundockMixerConfiguration config =
         SoundockMixerControlGetConfiguration(route->control);
-    SoundockMixerProcess(
-        &config,
-        got > 0u ? route->system : NULL,
-        got,
-        source,
-        frames,
-        route->mixed,
-        frames);
-#if DEBUG
-    SoundockRealtimeObserverRecordPCM(
-        route->mix_observer,
-        mach_absolute_time(),
-        0.0,
-        frames,
-        kAudioTimeStampHostTimeValid,
-        route->mixed,
-        2u);
-#endif
-    const uint32_t written = SoundockAppRingClientWriteAll(
-        route->client, route->generation, route->mixed, frames);
+    const SoundockMixerSource system = {got > 0u ? route->system : NULL, got};
+    const bool selected = true;
+    const SoundockCaptureMixDestination destination = {
+        route->client, &selected, route->mix_observer};
+    const uint32_t written = SoundockCaptureMixDestinations(
+        &destination, 1u, route->generation, &config, &system, 1u,
+        source, frames, route->mixed, frames);
     atomic_store_explicit(&r->microphone_gate.readers[0], false, memory_order_release);
     SoundockRouteLeave(&r->microphone_gate);
     return written;

@@ -18,9 +18,18 @@ static void registry(void)
     assert(!SoundockRegistryAdd(&r, 0, 10));
     assert(SoundockRegistryAdd(&r, 100, 500));
     assert(SoundockRegistrySnapshot(&r).count == 0);
+    assert(r.revision == 1);
     assert(SoundockRegistryIO(&r, 100, true));
     assert(SoundockRegistrySnapshot(&r).count == 1);
+    const uint64_t active_revision = r.revision;
     assert(SoundockRegistryAdd(&r, 101, 500));
+    assert(r.revision == active_revision);
+    assert(SoundockRegistryAdd(&r, 102, 502));
+    assert(SoundockRegistryRemove(&r, 102));
+    assert(r.revision == active_revision);
+    assert(SoundockRegistryIO(&r, 100, true));
+    assert(SoundockRegistryIO(&r, 100, false));
+    assert(r.revision == active_revision);
     assert(SoundockRegistryIO(&r, 101, true));
     SoundockConsumerSnapshot s = SoundockRegistrySnapshot(&r);
     assert(s.count == 2 && s.clients[0].pid == s.clients[1].pid);
@@ -64,7 +73,9 @@ static void registry(void)
     assert(SoundockRegistryObserveInputClient(&pending, 301));
     assert(SoundockRegistrySnapshot(&pending).count == 2);
     // A later StartIO for the observed client is the same activation.
+    const uint64_t observed_revision = pending.revision;
     assert(SoundockRegistryIO(&pending, 301, true));
+    assert(pending.revision == observed_revision);
     assert(SoundockRegistryIO(&pending, 301, false));
     assert(SoundockRegistrySnapshot(&pending).count == 1);
 
@@ -111,7 +122,7 @@ static void routing(void)
     SoundockRouteViewInit(&v);
     v.bank = bank;
     v.size = SoundockRouteBankSize(s.count);
-    atomic_store(&v.gate, 0);
+    SoundockRouteOpen(&v);
     // Fan-out copies an already mixed block; gain and source selection belong
     // to the mixer and production capture-route tests.
     const float mixed[4] = {0.25f, -0.5f, 0.75f, -0.25f};
@@ -138,7 +149,7 @@ static void routing(void)
     free(bank);
     s.generation = 9;
     v.bank = make_bank(s);
-    atomic_store(&v.gate, 0);
+    SoundockRouteOpen(&v);
     assert(SoundockRouteRead(&v, 100, out, 1) == 0 && out[0] == 0);
     float *full=calloc(SOUNDOCK_ROUTE_FRAMES*2,sizeof(float));assert(full);
     assert(SoundockRouteWriteAll(&v,9,full,SOUNDOCK_ROUTE_FRAMES)==SOUNDOCK_ROUTE_FRAMES);
@@ -170,7 +181,7 @@ static void common_timeline(void)
     SoundockRouteCycleCacheInit(&cache);
     common.bank = make_bank(snapshot);
     common.size = SoundockRouteBankSize(snapshot.count);
-    atomic_store(&common.gate, 0);
+    SoundockRouteOpen(&common);
     for (unsigned callback = 0; callback < 6u; ++callback)
     {
         float input[block_frames * 2];
@@ -206,6 +217,25 @@ static void common_timeline(void)
     SoundockRouteClose(&common);
     free(common.bank);
 }
+
+static void late_rejected_entry(void)
+{
+    SoundockRouteView view;
+    SoundockRouteViewInit(&view);
+    SoundockRouteClose(&view);
+    // Close has observed zero. A callback can still start and increment the
+    // closed gate, then be preempted before undoing its rejected reference.
+    const uint64_t previous = atomic_fetch_add_explicit(&view.gate, 1u, memory_order_acq_rel);
+    assert(previous == SOUNDOCK_GATE_CLOSED);
+    SoundockRouteOpen(&view);
+    assert(atomic_load(&view.gate) == 1u);
+    atomic_fetch_sub_explicit(&view.gate, 1u, memory_order_release);
+    assert(atomic_load(&view.gate) == 0u);
+    assert(SoundockRouteEnter(&view));
+    SoundockRouteLeave(&view);
+    SoundockRouteClose(&view);
+}
+
 static SoundockRouteView concurrent;
 static _Atomic(bool) finish;
 static _Atomic(unsigned) simultaneous_ready;
@@ -248,7 +278,7 @@ static void concurrent_entries(void)
         snapshot.clients[i] = (SoundockConsumer){1000u + i, 2000 + (int32_t)i, 1u + i};
     concurrent.bank = make_bank(snapshot);
     concurrent.size = SoundockRouteBankSize(snapshot.count);
-    atomic_store(&concurrent.gate, 0);
+    SoundockRouteOpen(&concurrent);
     const float input[2] = {0.25f, -0.25f};
     assert(SoundockRouteWriteAll(&concurrent, 1u, input, 1u) == 1u);
     pthread_t threads[SIMULTANEOUS_ROUTE_ENTRIES];
@@ -282,7 +312,7 @@ static void race(void)
         .revision = 1, .generation = 1, .count = 1, .clients = {{100, 10, 1}}};
     SoundockRouteViewInit(&concurrent);
     concurrent.bank = make_bank(s);
-    atomic_store(&concurrent.gate, 0);
+    SoundockRouteOpen(&concurrent);
     pthread_t thread;
     assert(!pthread_create(&thread, NULL, reader, NULL));
     for (unsigned i = 0; i < 1000; i++)
@@ -292,7 +322,7 @@ static void race(void)
         s.generation++;
         s.clients[0].incarnation++;
         concurrent.bank = make_bank(s);
-        atomic_store_explicit(&concurrent.gate, 0, memory_order_release);
+        SoundockRouteOpen(&concurrent);
     }
     SoundockRouteClose(&concurrent);
     free(concurrent.bank);
@@ -305,6 +335,7 @@ int main(void)
     registry();
     routing();
     common_timeline();
+    late_rejected_entry();
     concurrent_entries();
     race();
     puts("Client registry, common fan-out, continuous shared timeline, independent rings, "
