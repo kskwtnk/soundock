@@ -102,6 +102,11 @@ int main(int argc, char **argv)
     AudioServerPlugInDriverRef driver = SoundockDriver_Create(NULL, kAudioServerPlugInTypeUUID);
     assert(driver && (*driver)->Initialize(driver, &host) == noErr);
     assert(gDeviceListCount == (restore ? 3u : 2u));
+    uint64_t restoredCount = 0u;
+    atomic_store(&stored_count, 17u);
+    assert(SoundockDriverReadDeviceCount(&restoredCount));
+    assert(restoredCount == SOUNDOCK_MAX_INPUTS && atomic_load(&stored_count) == 17u);
+    atomic_store(&stored_count, restore ? 3u : 0u);
 
     SoundockAppRingClient *apps[4] = {
         SoundockAppRingClientCreateForDevice(1u), NULL, NULL, NULL};

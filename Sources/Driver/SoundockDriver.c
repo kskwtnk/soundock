@@ -23,11 +23,11 @@ A minimal user-space driver.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/sysctl.h>
 #include <sys/syslog.h>
 
 #include "SoundockDriverControlClient.h"
 #include "SoundockDriverDeviceIdentity.h"
+#include "../ControlProtocol/SoundockControlProtocol.h"
 
 //==================================================================================================
 #pragma mark -
@@ -167,11 +167,7 @@ static bool gDeviceInitialization;
 static bool gDeviceStorageUnavailable;
 static dispatch_queue_t gDeviceOwnerQueue;
 
-typedef struct SoundockDriverDevicePage
-{
-    _Atomic(void *) slots[256];
-} SoundockDriverDevicePage;
-static SoundockDriverDevicePage gDeviceCatalog;
+static _Atomic(SoundockDriverDeviceIO *) gDeviceCatalog[SOUNDOCK_MAX_INPUTS];
 _Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "device lookup must be lock-free");
 
 // Non-RT, before publishing the device or starting its control connection.
@@ -196,79 +192,46 @@ static bool SoundockDriverPrepareDeviceIO(
     return true;
 }
 
-// State mutex must be held. Empty pages may remain allocated after a failed
-// creation; no partially initialized device is ever published in them.
-static SoundockDriverDevicePage *SoundockDriverEnsureDevicePageLocked(uint32_t key)
-{
-    SoundockDriverDevicePage *page = &gDeviceCatalog;
-    for (unsigned shift = 24u; shift > 0u; shift -= 8u)
-    {
-        const unsigned index = (key >> shift) & 0xffu;
-        SoundockDriverDevicePage *next =
-            atomic_load_explicit(&page->slots[index], memory_order_acquire);
-        if (!next)
-        {
-            next = calloc(1u, sizeof(*next));
-            if (!next)
-                return NULL;
-            for (unsigned i = 0u; i < 256u; ++i)
-                atomic_init(&next->slots[i], NULL);
-            atomic_store_explicit(&page->slots[index], next, memory_order_release);
-        }
-        page = next;
-    }
-    return page;
-}
-
 static bool SoundockDriverReserveDeviceKey(uint64_t key)
 {
-    SoundockDriverDeviceIdentity identity;
-    if (key == 1u || !SoundockDriverIdentityForKey(key, &identity))
+    if (key < 2u || key > SOUNDOCK_MAX_INPUTS)
         return false;
     pthread_mutex_lock(&gPlugIn_StateMutex);
-    SoundockDriverDevicePage *page = SoundockDriverEnsureDevicePageLocked((uint32_t)key);
-    const bool available = page &&
-        !atomic_load_explicit(&page->slots[(uint32_t)key & 0xffu], memory_order_acquire) &&
-        gDeviceListCount < UINT32_MAX / sizeof(AudioObjectID) - 1u;
+    const bool available =
+        !atomic_load_explicit(&gDeviceCatalog[key - 1u], memory_order_acquire) &&
+        gDeviceListCount < SOUNDOCK_MAX_INPUTS;
     pthread_mutex_unlock(&gPlugIn_StateMutex);
     return available;
 }
 
-// Non-RT. Pages and device states remain valid for the driver process
-// lifetime. A four-level radix lookup bounds RT work independently of input
-// count; the separate ordered list is read only while holding the state mutex.
+// Non-RT. Device states remain valid for the driver process lifetime.
+// The ordered list is read only while holding the state mutex.
 // The owner must initialize the device and coordinate the complete control
 // manifest before calling this. Removing device states requires a separate
 // lifetime protocol.
 static bool SoundockDriverPublishDeviceIO(SoundockDriverDeviceIO *device)
 {
     SoundockDriverDeviceIdentity identity;
-    if (!device || !SoundockDriverIdentityForKey(device->key, &identity))
+    if (!device || device->key > SOUNDOCK_MAX_INPUTS ||
+        !SoundockDriverIdentityForKey(device->key, &identity))
         return false;
     if (device->key == 1u)
         return device == &gDeviceIO;
     pthread_mutex_lock(&gPlugIn_StateMutex);
-    const uint32_t key = (uint32_t)device->key;
-    SoundockDriverDevicePage *page = SoundockDriverEnsureDevicePageLocked(key);
-    if (!page)
-    {
-        pthread_mutex_unlock(&gPlugIn_StateMutex);
-        return false;
-    }
-    const unsigned index = key & 0xffu;
-    void *existing = atomic_load_explicit(&page->slots[index], memory_order_acquire);
+    const size_t index = (size_t)device->key - 1u;
+    SoundockDriverDeviceIO *existing =
+        atomic_load_explicit(&gDeviceCatalog[index], memory_order_acquire);
     if (existing)
     {
         pthread_mutex_unlock(&gPlugIn_StateMutex);
         return existing == device;
     }
-    // Property byte sizes are UInt32, including the box in OwnedObjects.
-    if (device->list_next || gDeviceListCount >= UINT32_MAX / sizeof(AudioObjectID) - 1u)
+    if (device->list_next || gDeviceListCount >= SOUNDOCK_MAX_INPUTS)
     {
         pthread_mutex_unlock(&gPlugIn_StateMutex);
         return false;
     }
-    atomic_store_explicit(&page->slots[index], device, memory_order_release);
+    atomic_store_explicit(&gDeviceCatalog[index], device, memory_order_release);
     gDeviceListTail->list_next = device;
     gDeviceListTail = device;
     ++gDeviceListCount;
@@ -306,15 +269,9 @@ static SoundockDriverDeviceIO *SoundockDriverFindDeviceIO(AudioObjectID deviceID
         return NULL;
     if (key == 1u)
         return &gDeviceIO;
-    SoundockDriverDevicePage *page = &gDeviceCatalog;
-    for (unsigned shift = 24u; shift > 0u; shift -= 8u)
-    {
-        const unsigned index = ((uint32_t)key >> shift) & 0xffu;
-        page = atomic_load_explicit(&page->slots[index], memory_order_acquire);
-        if (!page)
-            return NULL;
-    }
-    return atomic_load_explicit(&page->slots[(uint32_t)key & 0xffu], memory_order_acquire);
+    if (key > SOUNDOCK_MAX_INPUTS)
+        return NULL;
+    return atomic_load_explicit(&gDeviceCatalog[key - 1u], memory_order_acquire);
 }
 static SoundockDriverDeviceIO *SoundockDriverFindStreamIO(AudioObjectID streamID)
 {
@@ -406,19 +363,7 @@ static CFStringRef SoundockDriverDeviceCountStorageKey(void)
 
 static bool SoundockDriverHasDeviceCapacity(uint64_t count)
 {
-    SoundockDriverDeviceIdentity identity;
-    if (!count || !SoundockDriverIdentityForKey(count, &identity))
-        return false;
-    if (count == 1u)
-        return true;
-    uint64_t physicalMemory = 0u;
-    size_t size = sizeof(physicalMemory);
-    if (sysctlbyname("hw.memsize", &physicalMemory, &size, NULL, 0u) != 0 ||
-        size != sizeof(physicalMemory))
-        return false;
-    // Bound coreaudiod's resident device state to a fraction of physical
-    // memory. This is a resource check, not an application-role slot limit.
-    return count <= (physicalMemory / 128u) / sizeof(SoundockDriverDeviceIO);
+    return count > 0u && count <= SOUNDOCK_MAX_INPUTS;
 }
 
 static bool SoundockDriverWriteDeviceCount(uint64_t count)
@@ -461,10 +406,17 @@ static bool SoundockDriverReadDeviceCount(uint64_t *count)
     const bool valid = CFGetTypeID(stored) == CFNumberGetTypeID() &&
         !CFNumberIsFloatType((CFNumberRef)stored) &&
         CFNumberGetValue((CFNumberRef)stored, kCFNumberSInt64Type, &value) &&
-        value > 0 && SoundockDriverHasDeviceCapacity((uint64_t)value);
+        value > 0;
     CFRelease(stored);
     if (valid)
-        *count = value == 1 && SoundockDriverHasDeviceCapacity(2u) ? 2u : (uint64_t)value;
+    {
+        // Keep the stored value intact if an older development build exposed
+        // more inputs. Those beyond the current limit are not published.
+        if ((uint64_t)value > SOUNDOCK_MAX_INPUTS)
+            os_log_error(OS_LOG_DEFAULT, "Soundock stored input count exceeds limit");
+        *count = value == 1 ? 2u :
+            ((uint64_t)value > SOUNDOCK_MAX_INPUTS ? SOUNDOCK_MAX_INPUTS : (uint64_t)value);
+    }
     return valid;
 }
 

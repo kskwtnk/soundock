@@ -214,9 +214,9 @@ static void TestDeviceIdentity(void)
 
 static void TestDeviceCatalog(void)
 {
-    // Catalog lookup stays bounded across page boundaries and sparse keys.
+    // Lookup is bounded to the supported input range.
     static SoundockDriverDeviceIO catalogDevices[4];
-    const uint64_t keys[] = {255u, 256u, 65536u, 16777216u};
+    const uint64_t keys[] = {3u, 4u, 15u, 16u};
     SoundockDriverDeviceIdentity identity;
     for (unsigned i = 0u; i < 4u; ++i)
     {
@@ -226,6 +226,9 @@ static void TestDeviceCatalog(void)
         assert(SoundockDriverPublishDeviceIO(&catalogDevices[i]));
         assert(SoundockDriverFindDeviceIO(identity.device) == &catalogDevices[i]);
     }
+    assert(SoundockDriverIdentityForKey(17u, &identity));
+    assert(SoundockDriverFindDeviceIO(identity.device) == NULL);
+    assert(!SoundockDriverReserveDeviceKey(17u));
 }
 
 int main(void)

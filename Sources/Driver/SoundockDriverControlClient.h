@@ -20,7 +20,6 @@ typedef struct SoundockDriverControlClient {
     SoundockRouteView routes;
     xpc_connection_t connection;
     dispatch_queue_t control_queue;
-    dispatch_group_t cancelled;
     dispatch_source_t retry_timer;
     dispatch_source_t prune_timer;
     unsigned retry_delay_seconds;
@@ -40,12 +39,12 @@ _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "observed client IDs must be lock-free
 // Starts the asynchronous control connection. Service absence is non-fatal:
 // the endpoint stays unpublished and input operations return silence until a retry succeeds.
 // Start/Stop are non-realtime operations and must not run on the control queue.
-// Stop drains cancellation events before returning so the owner may free the
+// Stop drains queued events before returning so the owner may free the
 // client only after all other callbacks using it have also stopped.
 bool SoundockDriverControlClientStart(SoundockDriverControlClient *client);
 bool SoundockDriverControlClientStartForDevice(SoundockDriverControlClient *client, uint64_t device);
-// Every device connection must announce the same sorted, complete manifest.
-// Reconfigure by stopping all device clients before publishing a changed list.
+// Logical device clients share one connection and announce the same sorted,
+// complete manifest before the helper publishes any shared banks.
 bool SoundockDriverControlClientStartWithManifest(
     SoundockDriverControlClient *client, uint64_t device, const uint64_t *devices, size_t count);
 // Non-RT, called by the serialized device owner, never by this client's queue.

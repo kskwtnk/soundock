@@ -49,10 +49,12 @@ static size_t connection_count;
 #endif
 
 static xpc_endpoint_t endpoint;
+static _Atomic(unsigned) hub_connection_count;
 static xpc_connection_t TestConnection(const char *name, dispatch_queue_t queue, uint64_t flags)
 {
     (void)name;
     assert(flags == XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
+    atomic_fetch_add(&hub_connection_count, 1u);
     xpc_connection_t connection = xpc_connection_create_from_endpoint(endpoint);
     xpc_connection_set_target_queue(connection, queue);
 #ifdef SOUNDOCK_TEST_TSAN_DISPATCH_XPC
@@ -137,7 +139,16 @@ static uint64_t WaitTopology(SoundockAppRingClient *const *apps, size_t count,
         }
         usleep(1000u);
     }
-    fprintf(stderr, "timed out waiting for coherent %zu-device topology\n", count);
+    fprintf(stderr, "timed out waiting for coherent %zu-device topology (previous %llu)\n",
+            count, (unsigned long long)old_generation);
+    dispatch_sync(helper_queue, ^{
+        fprintf(stderr, "helper manifest %zu conflict %d\n", gDeviceManifestCount, gManifestConflict);
+        for (SoundockControlState *state = &gState; state; state = state->next)
+            fprintf(stderr, "device %llu app %d driver %d roster %d revision %llu generation %llu\n",
+                    (unsigned long long)state->device, state->app != NULL, state->driver != NULL,
+                    state->roster_received, (unsigned long long)state->consumers.revision,
+                    (unsigned long long)state->generation);
+    });
     exit(EXIT_FAILURE);
 }
 
@@ -190,6 +201,7 @@ int main(void)
     assert(SoundockDriverControlClientStartWithManifest(&drivers[1], 2u, manifest, 2u));
     WaitManifest(apps[1], 2u);
     uint64_t generation = WaitTopology(apps, 2u, 0u, (uint32_t[]){0u, 0u});
+    assert(atomic_load(&hub_connection_count) == 2u); // One connection per role.
 
     const int32_t pid = (int32_t)getpid();
     for (unsigned i = 0; i < 2u; ++i)

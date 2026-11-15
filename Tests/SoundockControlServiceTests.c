@@ -90,6 +90,7 @@ static void TestMultipleDevices(void)
                               SOUNDOCK_CONTROL_COMMAND_CONSUMERS);
     xpc_dictionary_set_uint64(roster, SOUNDOCK_CONTROL_KEY_VERSION,
                               SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+    xpc_dictionary_set_uint64(roster, SOUNDOCK_CONTROL_KEY_DEVICE, 2u);
     xpc_dictionary_set_data(roster, SOUNDOCK_CONTROL_KEY_CONSUMERS, &next, sizeof(next));
     SoundockHandleMessage(other->driver, roster);
     xpc_release(roster);
@@ -135,6 +136,7 @@ int main(void)
     assert(SoundockCreateRing(&gState, SoundockNextGeneration()));
     xpc_object_t reset = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(reset, SOUNDOCK_CONTROL_KEY_COMMAND, SOUNDOCK_CONTROL_COMMAND_RESET_GENERATION);
+    xpc_dictionary_set_uint64(reset, SOUNDOCK_CONTROL_KEY_DEVICE, 1u);
     const uint64_t old_generation = gState.generation;
     SoundockHandleMessage(gState.app, reset);
     assert(gState.generation > old_generation);
@@ -154,6 +156,7 @@ int main(void)
     SoundockConsumerSnapshot snapshot={.revision=2,.count=2,.clients={{100,500,3},{101,500,4}}};
     xpc_dictionary_set_string(roster,SOUNDOCK_CONTROL_KEY_COMMAND,SOUNDOCK_CONTROL_COMMAND_CONSUMERS);
     xpc_dictionary_set_uint64(roster,SOUNDOCK_CONTROL_KEY_VERSION,SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+    xpc_dictionary_set_uint64(roster,SOUNDOCK_CONTROL_KEY_DEVICE,1u);
     xpc_dictionary_set_data(roster,SOUNDOCK_CONTROL_KEY_CONSUMERS,&snapshot,sizeof(snapshot));
     SoundockHandleMessage(gState.driver,roster);
     xpc_release(roster);
@@ -186,6 +189,7 @@ int main(void)
     xpc_object_t bad=xpc_dictionary_create(NULL,NULL,0);
     xpc_dictionary_set_string(bad,SOUNDOCK_CONTROL_KEY_COMMAND,SOUNDOCK_CONTROL_COMMAND_CONSUMERS);
     xpc_dictionary_set_uint64(bad,SOUNDOCK_CONTROL_KEY_VERSION,SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+    xpc_dictionary_set_uint64(bad,SOUNDOCK_CONTROL_KEY_DEVICE,1u);
     SoundockConsumerSnapshot incoming={.revision=10,.count=1,.clients={{201,601,9}}};
     xpc_dictionary_set_data(bad,SOUNDOCK_CONTROL_KEY_CONSUMERS,&incoming,sizeof(incoming));
     SoundockHandleMessage(gState.app,bad);assert(gState.consumers.revision==9);

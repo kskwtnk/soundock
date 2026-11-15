@@ -25,7 +25,11 @@ struct ContentView: View {
         Button(model.addingInput ? "入力を追加中…" : "入力を追加") {
             model.addInput()
         }
-        .disabled(!model.driverInstalled || model.deviceCount == 0 || model.addingInput)
+        .disabled(!model.driverInstalled || model.deviceCount == 0 ||
+                  model.deviceCount >= Int(SOUNDOCK_MAX_INPUTS) || model.addingInput)
+        if model.deviceCount >= Int(SOUNDOCK_MAX_INPUTS) {
+            Text("入力は最大16台です。")
+        }
         if let addInputError = model.addInputError {
             Text("⚠︎ \(addInputError)")
         }

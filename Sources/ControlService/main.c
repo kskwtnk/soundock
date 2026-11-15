@@ -78,13 +78,15 @@ static bool SoundockAcceptManifest(uint64_t device, const void *bytes, size_t si
     if (!bytes || !size || size % sizeof(uint64_t))
         return false;
     const size_t count = size / sizeof(uint64_t);
+    if (count > SOUNDOCK_MAX_INPUTS)
+        return false;
     bool found = false;
     uint64_t previous = 0u;
     for (size_t i = 0u; i < count; ++i)
     {
         uint64_t value;
         memcpy(&value, (const char *)bytes + i * sizeof(value), sizeof(value));
-        if (!value || (i && value <= previous))
+        if (!value || value > SOUNDOCK_MAX_INPUTS || (i && value <= previous))
             return false;
         if (value == device)
             found = true;
@@ -424,7 +426,7 @@ static bool SoundockPeerGroupAllowed(xpc_connection_t peer, const char *role, ui
 static void SoundockRegisterPeer(xpc_connection_t peer, const char *role, uint64_t device,
                                  const void *manifest, size_t manifest_size)
 {
-    if (!device || !SoundockRoleAllowed(peer, role) ||
+    if (!device || device > SOUNDOCK_MAX_INPUTS || !SoundockRoleAllowed(peer, role) ||
         !SoundockPeerGroupAllowed(peer, role, device))
     {
         SoundockSendError(peer, "role is not allowed for this client");
@@ -447,11 +449,10 @@ static void SoundockRegisterPeer(xpc_connection_t peer, const char *role, uint64
         return;
     }
     SoundockControlState *old = SoundockFindPeer(peer);
-    if (old && (old->device != device ||
-                (old->app == peer && strcmp(role, SOUNDOCK_CONTROL_ROLE_APP) != 0) ||
+    if (old && ((old->app == peer && strcmp(role, SOUNDOCK_CONTROL_ROLE_APP) != 0) ||
                 (old->driver == peer && strcmp(role, SOUNDOCK_CONTROL_ROLE_DRIVER) != 0)))
     {
-        SoundockSendError(peer, "connection already registered for another role or device");
+        SoundockSendError(peer, "connection already registered for another role");
         return;
     }
     SoundockControlState *state = SoundockGetDevice(device);
@@ -509,26 +510,29 @@ static void SoundockRegisterPeer(xpc_connection_t peer, const char *role, uint64
 
 static void SoundockHandleMessage(xpc_connection_t peer, xpc_object_t event)
 {
-    SoundockControlState *state = SoundockFindPeer(peer);
     if (xpc_get_type(event) != XPC_TYPE_DICTIONARY)
     {
         if (event == XPC_ERROR_CONNECTION_INVALID || event == XPC_ERROR_TERMINATION_IMMINENT)
         {
-            if (!state)
+            if (!SoundockFindPeer(peer))
                 return;
             SoundockRevokeAll();
-            if (peer == state->app)
+            SoundockControlState *state = &gState;
+            while (state)
             {
-                SoundockReleaseConnection(&state->app);
+                SoundockControlState *next = state->next;
+                if (peer == state->app)
+                    SoundockReleaseConnection(&state->app);
+                if (peer == state->driver)
+                {
+                    SoundockReleaseConnection(&state->driver);
+                    memset(&state->consumers, 0, sizeof(state->consumers));
+                    state->roster_received = false;
+                }
+                SoundockRemoveEmptyDevice(state);
+                state = next;
             }
-            if (peer == state->driver)
-            {
-                SoundockReleaseConnection(&state->driver);
-                memset(&state->consumers, 0, sizeof(state->consumers));
-                state->roster_received = false;
-                SoundockClearManifestIfNoDrivers();
-            }
-            SoundockRemoveEmptyDevice(state);
+            SoundockClearManifestIfNoDrivers();
             SoundockSendTopologyToApps();
             SoundockRebuildAll();
         }
@@ -536,6 +540,29 @@ static void SoundockHandleMessage(xpc_connection_t peer, xpc_object_t event)
     }
 
     const char *command = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_COMMAND);
+    const uint64_t device = xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_DEVICE);
+    SoundockControlState *state = device ? SoundockFindDevice(device) : NULL;
+    if (state && peer != state->app && peer != state->driver)
+        state = NULL;
+    if (command && strcmp(command, SOUNDOCK_CONTROL_COMMAND_GOODBYE) == 0)
+    {
+        if (!state)
+            return;
+        SoundockRevokeAll();
+        if (peer == state->app)
+            SoundockReleaseConnection(&state->app);
+        if (peer == state->driver)
+        {
+            SoundockReleaseConnection(&state->driver);
+            memset(&state->consumers, 0, sizeof(state->consumers));
+            state->roster_received = false;
+        }
+        SoundockRemoveEmptyDevice(state);
+        SoundockClearManifestIfNoDrivers();
+        SoundockSendTopologyToApps();
+        SoundockRebuildAll();
+        return;
+    }
     if (command && strcmp(command, SOUNDOCK_CONTROL_COMMAND_ADD_DEVICE) == 0)
     {
         if (!state || peer != state->app ||
