@@ -112,6 +112,7 @@ static void registry(void)
 }
 static void routing(void)
 {
+    {
     SoundockConsumerSnapshot s = {
         .revision = 1,
         .generation = 8,
@@ -140,7 +141,7 @@ static void routing(void)
     assert(SoundockRouteReadCommonCycle(&v, &cache, 100, 2u, out, 1) == 1);
     assert(SoundockRouteReadCommonCycle(&v, &cache, 103, 2u, out, 1) == 1);
     assert(SoundockRouteWriteCommon(&v, 7, tone, 1) == 0);
-    assert(SoundockRouteReadCommonCycle(&v, &cache, 999, 3u, out, 1) == 0 && out[0] == 0);
+    assert(SoundockRouteReadCommonCycle(&v, &cache, 999, 3u, out, 1) == 0 && out[0] == 0 && out[1] == 0);
     assert(SoundockRouteWriteCommon(&v, 8, tone, 1) == 1);
     atomic_store(&bank->valid, 0);
     assert(SoundockRouteReadCommonCycle(&v, &cache, 100, 2u, out, 1) == 0 && out[0] == 0);
@@ -162,9 +163,8 @@ static void routing(void)
     bank = make_bank(s);
     assert(SoundockRouteBankValidate(bank, SoundockRouteBankSize(0), 9));
     free(bank);
-}
-static void common_timeline(void)
-{
+    }
+    {
     enum { block_frames = 512 };
     const SoundockConsumerSnapshot snapshot = {
         .revision = 1,
@@ -210,11 +210,9 @@ static void common_timeline(void)
                &common, &cache, 200u, 5u, restarted_output, block_frames) == block_frames);
     for (unsigned sample = 0; sample < block_frames * 2u; ++sample)
         assert(restarted_output[sample] == 6.0f);
-    float unknown[2] = {1.0f, 1.0f};
-    assert(SoundockRouteReadCommonCycle(&common, &cache, 999u, 6u, unknown, 1) == 0);
-    assert(unknown[0] == 0.0f && unknown[1] == 0.0f);
     SoundockRouteClose(&common);
     free(common.bank);
+    }
 }
 
 static void late_rejected_entry(void)
@@ -338,7 +336,6 @@ int main(void)
 {
     registry();
     routing();
-    common_timeline();
     late_rejected_entry();
     concurrent_entries();
     race();
