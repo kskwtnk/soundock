@@ -291,6 +291,14 @@ done:
             i, SoundockProbeShortWindowAmplitude(window, analysisFrames, 440, rate),
             i, SoundockProbeShortWindowAmplitude(window, analysisFrames, 660, rate),
             i, SoundockProbeShortWindowAmplitude(window, analysisFrames, 880, rate)];
+        const uint32_t subwindowFrames = rate / 20u;
+        for (unsigned sub = 0; sub < 5; ++sub) {
+            const float *part = window + 2u * sub * subwindowFrames;
+            [metrics appendFormat:@"w%u_s%u_440=%.8f\nw%u_s%u_660=%.8f\nw%u_s%u_880=%.8f\n",
+                i, sub, SoundockProbeAmplitude(part, subwindowFrames, 440, rate),
+                i, sub, SoundockProbeAmplitude(part, subwindowFrames, 660, rate),
+                i, sub, SoundockProbeAmplitude(part, subwindowFrames, 880, rate)];
+        }
         const unsigned tones[] = {440, 660, 880};
         for (unsigned t = 0; t < 3; ++t) {
             double minimum, maximum;

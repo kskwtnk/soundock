@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check probe metrics without saving or loading PCM."""
 import math
+import statistics
 import sys
 
 
@@ -19,27 +20,24 @@ def evaluate(mode, results):
     ready = all(
         result.get("status") == 0 and result.get("frames", 0) >= minimum_frames
         and result.get("nonfinite") == 0
+        and result.get("input_timestamp_gaps") == 0
+        and result.get("input_timestamps_missing") == 0
         and all(math.isfinite(value) for value in result.values())
         for result in inputs
     )
-    if mode.startswith("scope-"):
-        ready = (ready and results[2].get("status") == 0 and
-                 results[2].get("rendered_frames", 0) >= minimum_frames)
     if mode == "mic":
         return ready and all(result.get("rms", 0) > 0.00001 for result in results), []
 
-    def amplitude(result, window, tone):
-        # A coherent 250 ms DFT can cancel a present tone when its phase
-        # changes within the interval. RMS of five 50 ms DFT magnitudes is
-        # phase-independent across those subwindows. All probe frequencies
-        # complete an integer number of cycles in 50 ms.
-        return result.get(f"w{window}_{tone}_short", 0.0)
+    ready = ready and all(
+        result.get("status") == 0 and result.get("rendered_frames", 0) >= minimum_frames
+        and result.get("output_timestamp_gaps") == 0
+        and result.get("output_timestamps_missing") == 0
+        and all(math.isfinite(value) for value in result.values())
+        for result in results
+    )
 
-    def contains(result, window, wanted, excluded):
-        present = [amplitude(result, window, tone) for tone in wanted]
-        return (all(value > 0.0002 for value in present) and
-                all(amplitude(result, window, tone) < min(present) * 0.05
-                    for tone in excluded))
+    def amplitude(result, window, subwindow, tone):
+        return result.get(f"w{window}_s{subwindow}_{tone}")
 
     if mode in ("cross", "third"):
         expected = [((660,), (440,)), ((440,), (660,))]
@@ -53,10 +51,37 @@ def evaluate(mode, results):
     else:
         expected = [((880,), (440, 660)), ((880,), (440, 660)),
                     ((440, 660), (880,))]
+
+    # Each 50 ms interval is checked separately. A per-source median prevents
+    # a brief remnant of a much louder tone from passing the absolute floor.
+    # A missing metric is a failed measurement, including for excluded tones.
+    baselines = []
+    for result, (wanted, _) in zip(inputs, expected):
+        levels = {}
+        for tone in wanted:
+            values = [amplitude(result, i, sub, tone)
+                      for i in range(24) for sub in range(5)]
+            if any(value is None or not math.isfinite(value) for value in values):
+                levels[tone] = None
+            else:
+                levels[tone] = statistics.median(values)
+        baselines.append(levels)
+
+    def contains(result, window, subwindow, wanted, excluded, levels):
+        present = [amplitude(result, window, subwindow, tone) for tone in wanted]
+        unwanted = [amplitude(result, window, subwindow, tone) for tone in excluded]
+        if any(value is None or not math.isfinite(value) or value < 0 for value in present + unwanted):
+            return False
+        if any(levels[tone] is None or levels[tone] <= 0.0002 for tone in wanted):
+            return False
+        return (all(value > max(0.0002, levels[tone] * 0.5)
+                    for tone, value in zip(wanted, present)) and
+                all(value < min(present) * 0.05 for value in unwanted))
+
     windows = [
-        all(contains(result, i, wanted, excluded)
-            for result, (wanted, excluded) in zip(inputs, expected))
-        for i in range(24)
+        all(contains(result, i, sub, wanted, excluded, levels)
+            for result, (wanted, excluded), levels in zip(inputs, expected, baselines))
+        for i in range(24) for sub in range(5)
     ]
     return ready and all(windows), windows
 
@@ -74,7 +99,7 @@ def main(arguments):
         print(f"FAIL: invalid probe results: {error}", file=sys.stderr)
         return 1
     if windows:
-        print("250 ms windows:", windows)
+        print("50 ms windows:", windows)
     label = "microphone signal at both inputs" if mode == "mic" else f"{mode} routing"
     print(f"{'PASS' if ok else 'FAIL'}: {label}")
     return 0 if ok else 1
