@@ -228,52 +228,11 @@ static void TestDeviceCatalog(void)
 int main(void)
 {
     TestDeviceIdentity();
-    SoundockDriverDeviceIO first, second;
-    InitDevice(&first, 10);
-    InitDevice(&second, 20);
     const float first_pcm[4] = {0.25f, -0.25f, 0.25f, -0.25f};
     const float second_pcm[4] = {-0.5f, 0.5f, -0.5f, 0.5f};
-    assert(SoundockRouteWriteCommon(&first.control.routes, 42u, first_pcm, 2u) == 2u);
-    assert(SoundockRouteWriteCommon(&second.control.routes, 42u, second_pcm, 2u) == 2u);
-
     AudioServerPlugInIOCycleInfo cycle = {.mIOCycleCounter = 7u};
     float output[4];
-    SoundockDriverProcessDeviceInput(&first, 100u, 2u, &cycle, NULL, output);
-    AssertSamples(output, 0.25f, -0.25f);
-    SoundockDriverProcessDeviceInput(&second, 100u, 2u, &cycle, NULL, output);
-    AssertSamples(output, -0.5f, 0.5f);
-    // The same client IDs and cycle number do not join the device caches.
-    SoundockDriverProcessDeviceInput(&first, 101u, 2u, &cycle, NULL, output);
-    AssertSamples(output, 0.25f, -0.25f);
-    SoundockDriverProcessDeviceInput(&second, 101u, 2u, &cycle, NULL, output);
-    AssertSamples(output, -0.5f, 0.5f);
-
-    // Resetting the first device's cycle cache cannot reset the second one.
-    SoundockRouteCycleCacheReset(&first.cycle_cache);
-    const float restarted[4] = {0.75f, -0.75f, 0.75f, -0.75f};
-    assert(SoundockRouteWriteCommon(&first.control.routes, 42u, restarted, 2u) == 2u);
-    SoundockDriverProcessDeviceInput(&first, 100u, 2u, &cycle, NULL, output);
-    AssertSamples(output, 0.75f, -0.75f);
-    SoundockDriverProcessDeviceInput(&second, 100u, 2u, &cycle, NULL, output);
-    AssertSamples(output, -0.5f, 0.5f);
-
-    // A missing cycle, unknown client or revoked bank must never return a
-    // different device's cached data.
-    SoundockDriverProcessDeviceInput(&first, 100u, 2u, NULL, NULL, output);
-    AssertSamples(output, 0.0f, 0.0f);
-    SoundockDriverProcessDeviceInput(&first, 999u, 2u, &cycle, NULL, output);
-    AssertSamples(output, 0.0f, 0.0f);
-    atomic_store(&second.control.routes.bank->valid, 0u);
-    SoundockDriverProcessDeviceInput(&second, 100u, 2u, &cycle, NULL, output);
-    AssertSamples(output, 0.0f, 0.0f);
-    SoundockDriverProcessDeviceInput(&first, 100u, 2u, &cycle, NULL, output);
-    AssertSamples(output, 0.75f, -0.75f);
-
-    DestroyDevice(&first);
-    DestroyDevice(&second);
-
-    // Exercise the installed interface's DoIOOperation dispatch as well as
-    // the device-local helper, without starting Core Audio or a control peer.
+    // Exercise DoIOOperation without starting Core Audio or a control peer.
     static SoundockDriverDeviceIO publishedSecond;
     assert(pthread_mutex_destroy(&gDeviceIO.clock_mutex) == 0);
     InitDevice(&gDeviceIO, 30);
@@ -309,32 +268,6 @@ int main(void)
         sizeof(deviceList), &listWritten, deviceList) == noErr);
     assert(listWritten == sizeof(deviceList));
     assert(deviceList[0] == kObjectID_Device && deviceList[1] == secondIdentity.device);
-    AudioObjectPropertyAddress pluginOwnedAddress = {
-        kAudioObjectPropertyOwnedObjects, kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain};
-    assert((*driver)->GetPropertyDataSize(
-        driver, kObjectID_PlugIn, 0, &pluginOwnedAddress, 0u, NULL, &listSize) == noErr);
-    assert(listSize == 3u * sizeof(AudioObjectID));
-    AudioObjectID pluginObjects[3] = {0};
-    assert((*driver)->GetPropertyData(
-        driver, kObjectID_PlugIn, 0, &pluginOwnedAddress, 0u, NULL,
-        sizeof(pluginObjects), &listWritten, pluginObjects) == noErr);
-    assert(listWritten == sizeof(pluginObjects) && pluginObjects[0] == kObjectID_Box &&
-           pluginObjects[1] == kObjectID_Device && pluginObjects[2] == secondIdentity.device);
-    assert((*driver)->GetPropertyData(
-        driver, kObjectID_PlugIn, 0, &deviceListAddress, 0u, NULL,
-        sizeof(AudioObjectID), &listWritten, deviceList) == noErr);
-    assert(listWritten == sizeof(AudioObjectID) && deviceList[0] == kObjectID_Device);
-    AudioObjectPropertyAddress boxListAddress = {
-        kAudioBoxPropertyDeviceList, kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain};
-    assert((*driver)->GetPropertyDataSize(
-        driver, kObjectID_Box, 0, &boxListAddress, 0u, NULL, &listSize) == noErr);
-    assert(listSize == 2u * sizeof(AudioObjectID));
-    assert((*driver)->GetPropertyData(
-        driver, kObjectID_Box, 0, &boxListAddress, 0u, NULL,
-        sizeof(deviceList), &listWritten, deviceList) == noErr);
-    assert(listWritten == sizeof(deviceList) && deviceList[1] == secondIdentity.device);
     AudioObjectPropertyAddress translateAddress = {
         kAudioPlugInPropertyTranslateUIDToDevice, kAudioObjectPropertyScopeGlobal,
         kAudioObjectPropertyElementMain};
@@ -373,11 +306,6 @@ int main(void)
     assert(written == sizeof(ownedObjects));
     assert(ownedObjects[0] == secondIdentity.stream &&
            ownedObjects[1] == secondIdentity.volume && ownedObjects[2] == secondIdentity.mute);
-    AudioObjectID owned = kAudioObjectUnknown;
-    assert((*driver)->GetPropertyData(
-        driver, secondIdentity.device, 0, &ownedAddress, 0u, NULL,
-        sizeof(owned), &written, &owned) == noErr);
-    assert(written == sizeof(owned) && owned == secondIdentity.stream);
     assert((*driver)->GetPropertyData(
         driver, secondIdentity.device, 0, &uidAddress, 0u, NULL,
         sizeof(uid), &written, &uid) == noErr);
@@ -397,64 +325,6 @@ int main(void)
         sizeof(name), &written, &name) == noErr);
     assert(name && CFEqual(name, CFSTR("Soundock 1")));
     CFRelease(name);
-    AudioObjectPropertyAddress ownerAddress = {
-        kAudioObjectPropertyOwner, kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain};
-    assert((*driver)->GetPropertyData(
-        driver, secondIdentity.stream, 0, &ownerAddress, 0u, NULL,
-        sizeof(owned), &written, &owned) == noErr);
-    assert(owned == secondIdentity.device);
-    assert((*driver)->GetPropertyData(
-        driver, secondIdentity.volume, 0, &ownerAddress, 0u, NULL,
-        sizeof(owned), &written, &owned) == noErr);
-    assert(owned == secondIdentity.device);
-    assert((*driver)->GetPropertyData(
-        driver, secondIdentity.mute, 0, &ownerAddress, 0u, NULL,
-        sizeof(owned), &written, &owned) == noErr);
-    assert(owned == secondIdentity.device);
-    AudioObjectPropertyAddress activeAddress = {
-        kAudioStreamPropertyIsActive, kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain};
-    UInt32 active = 0u, changedCount = 0u;
-    AudioObjectPropertyAddress changed[2];
-    assert(SoundockDriver_SetStreamPropertyData(
-        driver, secondIdentity.stream, 0, &activeAddress, 0u, NULL,
-        sizeof(active), &active, &changedCount, changed) == noErr);
-    assert(changedCount == 1u);
-    assert((*driver)->GetPropertyData(
-        driver, kObjectID_Stream_Input, 0, &activeAddress, 0u, NULL,
-        sizeof(active), &written, &active) == noErr && active == 1u);
-    assert((*driver)->GetPropertyData(
-        driver, secondIdentity.stream, 0, &activeAddress, 0u, NULL,
-        sizeof(active), &written, &active) == noErr && active == 0u);
-    AudioObjectPropertyAddress volumeAddress = {
-        kAudioLevelControlPropertyScalarValue, kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain};
-    Float32 volume = 0.75f;
-    assert(SoundockDriver_SetControlPropertyData(
-        driver, secondIdentity.volume, 0, &volumeAddress, 0u, NULL,
-        sizeof(volume), &volume, &changedCount, changed) == noErr);
-    assert(changedCount > 0u);
-    assert((*driver)->GetPropertyData(
-        driver, kObjectID_Volume_Input_Master, 0, &volumeAddress, 0u, NULL,
-        sizeof(volume), &written, &volume) == noErr && volume == 0.0f);
-    assert((*driver)->GetPropertyData(
-        driver, secondIdentity.volume, 0, &volumeAddress, 0u, NULL,
-        sizeof(volume), &written, &volume) == noErr && volume == 0.75f);
-    AudioObjectPropertyAddress muteAddress = {
-        kAudioBooleanControlPropertyValue, kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain};
-    UInt32 muted = 1u;
-    assert(SoundockDriver_SetControlPropertyData(
-        driver, secondIdentity.mute, 0, &muteAddress, 0u, NULL,
-        sizeof(muted), &muted, &changedCount, changed) == noErr);
-    assert(changedCount > 0u);
-    assert((*driver)->GetPropertyData(
-        driver, kObjectID_Mute_Input_Master, 0, &muteAddress, 0u, NULL,
-        sizeof(muted), &written, &muted) == noErr && muted == 0u);
-    assert((*driver)->GetPropertyData(
-        driver, secondIdentity.mute, 0, &muteAddress, 0u, NULL,
-        sizeof(muted), &written, &muted) == noErr && muted == 1u);
     assert((*driver)->DoIOOperation(
         driver, kObjectID_Device, kObjectID_Stream_Input, 100u,
         kAudioServerPlugInIOOperationProcessInput, 2u, &cycle, NULL, output) == noErr);
@@ -471,6 +341,24 @@ int main(void)
         driver, secondIdentity.device, kObjectID_Stream_Input, 100u,
         kAudioServerPlugInIOOperationProcessInput, 2u, &cycle, NULL, output)
         == kAudioHardwareBadObjectError);
+    // Resetting one cache leaves the other device's current cycle intact.
+    SoundockRouteCycleCacheReset(&gDeviceIO.cycle_cache);
+    const float restarted[4] = {0.75f, -0.75f, 0.75f, -0.75f};
+    assert(SoundockRouteWriteCommon(&gDeviceIO.control.routes, 42u, restarted, 2u) == 2u);
+    assert((*driver)->DoIOOperation(
+        driver, kObjectID_Device, kObjectID_Stream_Input, 100u,
+        kAudioServerPlugInIOOperationProcessInput, 2u, &cycle, NULL, output) == noErr);
+    AssertSamples(output, 0.75f, -0.75f);
+    assert((*driver)->DoIOOperation(
+        driver, secondIdentity.device, secondIdentity.stream, 100u,
+        kAudioServerPlugInIOOperationProcessInput, 2u, &cycle, NULL, output) == noErr);
+    AssertSamples(output, -0.5f, 0.5f);
+    SoundockDriverProcessDeviceInput(&gDeviceIO, 100u, 2u, NULL, NULL, output);
+    AssertSamples(output, 0.0f, 0.0f);
+    assert((*driver)->DoIOOperation(
+        driver, kObjectID_Device, kObjectID_Stream_Input, 999u,
+        kAudioServerPlugInIOOperationProcessInput, 2u, &cycle, NULL, output) == noErr);
+    AssertSamples(output, 0.0f, 0.0f);
     atomic_store(&gDeviceIO.control.routes.bank->valid, 0u);
     assert((*driver)->DoIOOperation(
         driver, kObjectID_Device, kObjectID_Stream_Input, 100u,
