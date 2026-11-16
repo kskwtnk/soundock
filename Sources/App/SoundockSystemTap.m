@@ -33,29 +33,6 @@ struct SoundockSystemTap {
 #define SOUNDOCK_TAP_CALLBACK_CLOSED (UINT64_C(1) << 63u)
 #define SOUNDOCK_TAP_CALLBACK_ACTIVE_MASK (SOUNDOCK_TAP_CALLBACK_CLOSED - UINT64_C(1))
 
-// Non-RT PID translation uses the SDK qualifier contract; unknown is failure.
-static AudioObjectID SoundockResolveProcess(int32_t pid)
-{
-    if (pid <= 0)
-        return kAudioObjectUnknown;
-    AudioObjectPropertyAddress a = {kAudioHardwarePropertyTranslatePIDToProcessObject,
-                                    kAudioObjectPropertyScopeGlobal,
-                                    kAudioObjectPropertyElementMain};
-    AudioObjectID object = kAudioObjectUnknown;
-    UInt32 size = sizeof(object);
-    pid_t native_pid = pid;
-    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, sizeof(native_pid), &native_pid,
-                                   &size, &object) != noErr)
-        return kAudioObjectUnknown;
-    a.mSelector = kAudioProcessPropertyPID;
-    pid_t actual = 0;
-    size = sizeof(actual);
-    if (object == kAudioObjectUnknown ||
-        AudioObjectGetPropertyData(object, &a, 0, NULL, &size, &actual) != noErr || actual != pid)
-        return kAudioObjectUnknown;
-    return object;
-}
-
 // AudioHardwareCreateAggregateDevice returns before the private tap-backed
 // device is usable. Starting its IOProc immediately can expose a transient
 // shared/zero stream while CoreAudio is still attaching the sub-tap. Keep
@@ -97,6 +74,14 @@ static void SoundockSystemTapWriteSystemOnly(SoundockSystemTap *tap, const float
         tap->system_only_scratch, frame_count);
     (void)tap->system_only_writer(tap->system_only_writer_context,
         tap->system_only_scratch, frame_count);
+}
+
+static void SoundockSystemTapWriteFrames(
+    SoundockSystemTap *tap, const float *source, uint32_t frames)
+{
+    if(tap->system_only_writer == NULL)
+        (void)SoundockTapRingWriteFrames(tap->ring, source, frames);
+    SoundockSystemTapWriteSystemOnly(tap, source, frames);
 }
 
 static OSStatus SoundockSystemTapIOProc(
@@ -174,9 +159,7 @@ static OSStatus SoundockSystemTapIOProc(
             const uint32_t chunk = remaining < tap->max_callback_frames
                 ? remaining
                 : tap->max_callback_frames;
-            if(tap->system_only_writer == NULL)
-                (void)SoundockTapRingWriteFrames(tap->ring, source + ((size_t)offset * 2u), chunk);
-            SoundockSystemTapWriteSystemOnly(
+            SoundockSystemTapWriteFrames(
                 tap, source + ((size_t)offset * 2u), chunk);
             offset += chunk;
         }
@@ -239,10 +222,7 @@ static OSStatus SoundockSystemTapIOProc(
             chunk,
             timestamp_flags);
 #endif
-        if(tap->system_only_writer == NULL)
-            (void)SoundockTapRingWriteFrames(tap->ring, tap->interleaved_scratch, chunk);
-        SoundockSystemTapWriteSystemOnly(
-            tap, tap->interleaved_scratch, chunk);
+        SoundockSystemTapWriteFrames(tap, tap->interleaved_scratch, chunk);
         offset += chunk;
     }
     (void)atomic_fetch_sub_explicit(
@@ -350,15 +330,19 @@ void SoundockSystemTapDestroy(SoundockSystemTap *tap)
 bool SoundockSystemTapStart(
     SoundockSystemTap *tap,
     const AudioObjectID *processes,
-    uint32_t process_count,
-    bool capture_all
+    uint32_t process_count
 ) API_AVAILABLE(macos(14.2))
 {
-    if(tap == NULL || (!capture_all && (processes == NULL || process_count == 0u)))
+    if(tap == NULL)
+        return false;
+    // A rejected reconfiguration must not leave an older, potentially broader
+    // capture running when the caller expected a different source list.
+    SoundockSystemTapStop(tap);
+    if(processes == NULL || process_count == 0u)
     {
+        tap->last_error = kAudioHardwareIllegalOperationError;
         return false;
     }
-    SoundockSystemTapStop(tap);
     SoundockRealtimeObserverReset(tap->realtime_observer);
     tap->last_error = noErr;
     if(@available(macOS 14.2, *))
@@ -382,14 +366,12 @@ bool SoundockSystemTapStart(
         }
         [process_objects addObject:@(processes[index])];
     }
-    CATapDescription *description = capture_all
-        ? [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[]]
-        : [[CATapDescription alloc] initStereoMixdownOfProcesses:process_objects];
-    description.exclusive = capture_all;
+    CATapDescription *description =
+        [[CATapDescription alloc] initStereoMixdownOfProcesses:process_objects];
+    description.exclusive = NO;
     description.mixdown = YES;
     description.mono = NO;
-    description.name = capture_all
-        ? @"Soundock Global Mix Tap" : @"Soundock Active Consumer Mix Tap";
+    description.name = @"Soundock Active Consumer Mix Tap";
     description.UUID = [NSUUID UUID];
     description.privateTap = YES;
     description.muteBehavior = CATapUnmuted;
@@ -528,7 +510,7 @@ OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap)
 }
 
 // Immutable while callbacks run. One inclusive tap produces one common mix;
-// the app ring client fans that same PCM out to every active HAL client ring.
+// the driver copies its canonical ring block to every client in the cycle.
 typedef struct SoundockCommonCaptureRoute
 {
     SoundockAppRingClient *client;
@@ -550,10 +532,6 @@ struct SoundockCaptureRoutes
     int32_t pids[SOUNDOCK_MAX_CLIENTS];
     AudioObjectID processes[SOUNDOCK_MAX_CLIENTS];
     SoundockCommonCaptureRoute common;
-    bool has_unresolved_process;
-    uint32_t retry_ticks;
-    uint32_t failure_flags;
-    OSStatus last_error;
 };
 static uint32_t SoundockCaptureForwardCommonMix(
     void *context,
@@ -571,7 +549,7 @@ static uint32_t SoundockCaptureForwardCommonMix(
         source,
         2u);
 #endif
-    return SoundockAppRingClientWriteAll(
+    return SoundockAppRingClientWriteCommon(
         route->client, route->generation, source, frames);
 }
 SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *client)
@@ -588,20 +566,14 @@ void SoundockCaptureRoutesStop(SoundockCaptureRoutes *r)
 {
     if (!r)
         return;
-    const bool had_routes = r->count > 0 || r->snapshot.count > 0;
+    const bool had_routes = r->snapshot.count > 0;
     SoundockRouteClose(&r->microphone_gate);
     SoundockSystemTapDestroy(r->common.tap);
     SoundockTapRingDestroy(r->common.ring);
     SoundockMixerControlDestroy(r->common.control);
     SoundockRealtimeObserverDestroy(r->common.mix_observer);
     memset(&r->common, 0, sizeof(r->common));
-    r->count = 0;
-    memset(r->pids, 0, sizeof(r->pids));
-    memset(r->processes, 0, sizeof(r->processes));
-    r->has_unresolved_process = false;
     memset(&r->snapshot, 0, sizeof(r->snapshot));
-    r->failure_flags = 0;
-    r->last_error = noErr;
     if (had_routes)
         os_log_info(OS_LOG_DEFAULT, "Soundock routes: clients 0, processes 0 (stopped)");
 }
@@ -612,153 +584,6 @@ void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *r)
         SoundockCaptureRoutesStop(r);
         free(r);
     }
-}
-bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *r, bool microphone, bool capture_all)
-{
-    if (!r)
-        return false;
-    SoundockCaptureRoutesStop(r);
-    if (!SoundockAppRingClientCopyConsumers(r->client, &r->snapshot))
-    {
-        r->failure_flags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING;
-        r->last_error = kAudioHardwareNotReadyError;
-        os_log_error(OS_LOG_DEFAULT,
-                     "Soundock routes configure failed: consumer mapping unavailable error %d",
-                     (int)r->last_error);
-        return false;
-    }
-    bool ok = true;
-    for (unsigned i = 0; !capture_all && i < r->snapshot.count; i++)
-    {
-        int32_t pid = r->snapshot.clients[i].pid;
-        bool exists = false;
-        for (unsigned j = 0; j < r->count; j++)
-            if (r->pids[j] == pid)
-                exists = true;
-        if (exists)
-            continue;
-        // A client with no live AudioObjectID cannot be given a route. Keep it
-        // out of the route count so a stale registration cannot become audio.
-        const AudioObjectID process = SoundockResolveProcess(pid);
-        // Never create a process tap after failed identity resolution.
-        if (process == kAudioObjectUnknown)
-        {
-            r->has_unresolved_process = true;
-            r->failure_flags |= SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS;
-            os_log_error(OS_LOG_DEFAULT,
-                         "Soundock route process unavailable pid %d client %u",
-                         pid, r->snapshot.clients[i].client_id);
-            ok = false;
-            continue;
-        }
-        r->pids[r->count] = pid;
-        r->processes[r->count] = process;
-        r->count++;
-        os_log_info(OS_LOG_DEFAULT,
-                    "Soundock route prepare client %u pid %d process-object %u generation %llu",
-                    r->snapshot.clients[i].client_id, pid, process,
-                    r->snapshot.generation);
-    }
-
-    if(ok && r->snapshot.count > 0u)
-    {
-        SoundockCommonCaptureRoute *route = &r->common;
-        route->client = r->client;
-        route->generation = r->snapshot.generation;
-        route->control = SoundockMixerControlCreate();
-        route->mix_observer = SoundockRealtimeObserverCreate();
-        route->ring = SoundockTapRingCreate(SOUNDOCK_ROUTE_FRAMES);
-        route->tap = SoundockSystemTapCreate(route->ring, 4096u);
-        if(!route->control || !route->ring || !route->tap || !route->mix_observer)
-        {
-            r->failure_flags |= SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION;
-            r->last_error = kAudioHardwareUnspecifiedError;
-            ok = false;
-        }
-        if(ok)
-        {
-            SoundockMixerControlSetSources(route->control, true, microphone);
-            if(!microphone)
-            {
-                SoundockSystemTapSetSystemOnlyWriter(
-                    route->tap,
-                    SoundockCaptureForwardCommonMix,
-                    route,
-                    route->control);
-            }
-            if(@available(macOS 14.2, *))
-                route->running = SoundockSystemTapStart(
-                    route->tap, r->processes, r->count, capture_all);
-            else
-                r->last_error = kAudioHardwareUnsupportedOperationError;
-            if(!route->running)
-            {
-                r->failure_flags |= SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP;
-                if(r->last_error == noErr)
-                    r->last_error = SoundockSystemTapGetLastError(route->tap);
-                os_log_error(OS_LOG_DEFAULT,
-                             "Soundock common route unavailable processes %u error %d",
-                             r->count, (int)SoundockSystemTapGetLastError(route->tap));
-                ok = false;
-            }
-        }
-    }
-    if(ok)
-        atomic_store_explicit(&r->microphone_gate.gate, 0, memory_order_release);
-    os_log_info(OS_LOG_DEFAULT,
-                "Soundock routes: clients %u, processes %u, ready %d failures 0x%x error %d",
-                r->snapshot.count, r->count, ok, r->failure_flags, (int)r->last_error);
-    return ok;
-}
-bool SoundockCaptureRoutesChanged(SoundockCaptureRoutes *r)
-{
-    if (!r)
-        return false;
-    SoundockConsumerSnapshot snapshot = {0};
-    if (!SoundockAppRingClientCopyConsumers(r->client, &snapshot))
-        return r->snapshot.generation != 0;
-    if (snapshot.generation != r->snapshot.generation ||
-        snapshot.revision != r->snapshot.revision ||
-        snapshot.count != r->snapshot.count ||
-        memcmp(snapshot.clients, r->snapshot.clients, sizeof(snapshot.clients)) != 0)
-        return true;
-    for (unsigned i = 0; i < r->count; i++)
-        if (SoundockResolveProcess(r->pids[i]) != r->processes[i])
-            return true;
-    if (++r->retry_ticks >= 5)
-    {
-        r->retry_ticks = 0;
-        if (r->has_unresolved_process)
-        {
-            // Unresolved identities are omitted from r->count. Retry only
-            // when HAL now exposes one of those process objects; otherwise a
-            // permanent stale PID would cause a rebuild every five seconds.
-            for (unsigned i = 0; i < snapshot.count; i++)
-            {
-                bool represented = false;
-                for (unsigned j = 0; j < r->count; j++)
-                    if (r->pids[j] == snapshot.clients[i].pid)
-                    {
-                        represented = true;
-                        break;
-                    }
-                if (!represented && SoundockResolveProcess(snapshot.clients[i].pid) !=
-                                     kAudioObjectUnknown)
-                    return true;
-            }
-        }
-        if(r->snapshot.count > 0u && !r->common.running)
-            return true;
-    }
-    return false;
-}
-uint32_t SoundockCaptureRoutesGetFailureFlags(const SoundockCaptureRoutes *r)
-{
-    return r ? r->failure_flags : SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING;
-}
-OSStatus SoundockCaptureRoutesGetLastError(const SoundockCaptureRoutes *r)
-{
-    return r ? r->last_error : kAudioHardwareUnspecifiedError;
 }
 bool SoundockCaptureRoutesGetDiagnostics(
     SoundockCaptureRoutes *r,
@@ -785,6 +610,7 @@ bool SoundockCaptureRoutesGetDiagnostics(
             r->common.mix_observer, &snapshot->common_mix);
     return tap_ready && mix_ready;
 }
+
 uint32_t SoundockCaptureRoutesWriteMicrophone(void *context, const float *source, uint32_t frames)
 {
     SoundockCaptureRoutes *r = context;
@@ -805,27 +631,198 @@ uint32_t SoundockCaptureRoutesWriteMicrophone(void *context, const float *source
     const uint32_t got = SoundockTapRingReadFrames(route->ring, route->system, frames);
     const SoundockMixerConfiguration config =
         SoundockMixerControlGetConfiguration(route->control);
-    SoundockMixerProcess(
-        &config,
-        got > 0u ? route->system : NULL,
-        got,
-        source,
-        frames,
-        route->mixed,
-        frames);
-#if DEBUG
-    SoundockRealtimeObserverRecordPCM(
-        route->mix_observer,
-        mach_absolute_time(),
-        0.0,
-        frames,
-        kAudioTimeStampHostTimeValid,
-        route->mixed,
-        2u);
-#endif
-    const uint32_t written = SoundockAppRingClientWriteAll(
-        route->client, route->generation, route->mixed, frames);
+    SoundockMixerProcess(&config, route->system, got, source, frames, route->mixed, frames);
+    const uint32_t written = SoundockCaptureForwardCommonMix(route, route->mixed, frames);
     atomic_store_explicit(&r->microphone_gate.readers[0], false, memory_order_release);
     SoundockRouteLeave(&r->microphone_gate);
     return written;
+}
+
+struct SoundockInputCaptureGraph
+{
+    SoundockCaptureRoutes **routes;
+    AudioObjectID *processes;
+    bool *selection;
+    uint32_t destination_count;
+    uint32_t process_count;
+    uint64_t generation;
+    bool microphone;
+};
+
+static uint32_t SoundockInputCaptureForward(void *context, const float *source, uint32_t frames)
+{
+    SoundockCaptureRoutes *routes = context;
+    if (!SoundockRouteEnter(&routes->microphone_gate))
+        return 0u;
+    const uint32_t written = SoundockCaptureForwardCommonMix(&routes->common, source, frames);
+    SoundockRouteLeave(&routes->microphone_gate);
+    return written;
+}
+
+SoundockInputCaptureGraph *SoundockInputCaptureGraphCreate(
+    SoundockAppRingClient *const *clients, uint32_t destination_count, uint64_t generation,
+    const AudioObjectID *processes, uint32_t process_count, const bool *selection, bool microphone)
+{
+    if (!clients || !destination_count || !generation ||
+        (process_count && (!processes || !selection)) ||
+        (size_t)destination_count > SIZE_MAX / (process_count ? process_count : 1u))
+        return NULL;
+    SoundockInputCaptureGraph *graph = calloc(1u, sizeof(*graph));
+    if (!graph)
+        return NULL;
+    graph->destination_count = destination_count;
+    graph->process_count = process_count;
+    graph->generation = generation;
+    graph->microphone = microphone;
+    graph->routes = calloc(destination_count, sizeof(*graph->routes));
+    if (process_count)
+    {
+        graph->processes = malloc((size_t)process_count * sizeof(*processes));
+        graph->selection = malloc((size_t)destination_count * process_count * sizeof(*selection));
+    }
+    if (!graph->routes || (process_count && (!graph->processes || !graph->selection)))
+        goto fail;
+    if (process_count)
+    {
+        memcpy(graph->processes, processes, (size_t)process_count * sizeof(*processes));
+        memcpy(graph->selection, selection, (size_t)destination_count * process_count * sizeof(*selection));
+    }
+    for (uint32_t i = 0u; i < destination_count; ++i)
+    {
+        if (!clients[i] || !SoundockAppRingClientHasGeneration(clients[i], generation))
+            goto fail;
+        graph->routes[i] = SoundockCaptureRoutesCreate(clients[i]);
+        if (!graph->routes[i])
+            goto fail;
+    }
+    return graph;
+fail:
+    SoundockInputCaptureGraphDestroy(graph);
+    return NULL;
+}
+
+bool SoundockInputCaptureGraphStart(SoundockInputCaptureGraph *graph)
+{
+    if (!graph)
+        return false;
+    AudioObjectID *selected = graph->process_count ?
+        calloc(graph->process_count, sizeof(*selected)) : NULL;
+    if (graph->process_count && !selected)
+        return false;
+    bool ok = true;
+    for (uint32_t i = 0u; i < graph->destination_count && ok; ++i)
+    {
+        SoundockCaptureRoutes *routes = graph->routes[i];
+        SoundockCommonCaptureRoute *route = &routes->common;
+        uint32_t count = 0u;
+        for (uint32_t j = 0u; j < graph->process_count; ++j)
+            if (graph->selection[(size_t)i * graph->process_count + j])
+                selected[count++] = graph->processes[j];
+        routes->count = count < SOUNDOCK_MAX_CLIENTS ? count : SOUNDOCK_MAX_CLIENTS;
+        for (uint32_t j = 0u; j < routes->count; ++j)
+        {
+            routes->processes[j] = selected[j];
+            AudioObjectPropertyAddress address = {
+                kAudioProcessPropertyPID, kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain};
+            UInt32 size = sizeof(routes->pids[j]);
+            (void)AudioObjectGetPropertyData(selected[j], &address, 0u, NULL,
+                                             &size, &routes->pids[j]);
+        }
+        route->client = routes->client;
+        route->generation = graph->generation;
+        route->control = SoundockMixerControlCreate();
+        route->mix_observer = SoundockRealtimeObserverCreate();
+        route->ring = SoundockTapRingCreate(SOUNDOCK_ROUTE_FRAMES);
+        if (!route->control || !route->mix_observer || !route->ring ||
+            !SoundockAppRingClientCopyConsumers(route->client, &routes->snapshot) ||
+            routes->snapshot.generation != graph->generation ||
+            !SoundockAppRingClientHasGeneration(route->client, graph->generation))
+        {
+            ok = false;
+            break;
+        }
+        SoundockMixerControlSetSources(route->control, count != 0u, graph->microphone);
+        if (count)
+        {
+            route->tap = SoundockSystemTapCreate(route->ring, 4096u);
+            if (!route->tap)
+            {
+                ok = false;
+                break;
+            }
+            if (!graph->microphone)
+                SoundockSystemTapSetSystemOnlyWriter(
+                    route->tap, SoundockInputCaptureForward, routes, route->control);
+            if (@available(macOS 14.2, *))
+                route->running = SoundockSystemTapStart(route->tap, selected, count);
+            if (!route->running)
+            {
+                ok = false;
+                break;
+            }
+        }
+        else
+            route->running = true;
+    }
+    free(selected);
+    return ok;
+}
+
+void SoundockInputCaptureGraphActivate(SoundockInputCaptureGraph *graph)
+{
+    if (graph)
+        for (uint32_t i = 0u; i < graph->destination_count; ++i)
+            SoundockRouteOpen(&graph->routes[i]->microphone_gate);
+}
+
+uint32_t SoundockInputCaptureGraphWriteMicrophone(void *context, const float *source, uint32_t frames)
+{
+    SoundockInputCaptureGraph *graph = context;
+    if (!graph || !source || !graph->microphone)
+        return 0u;
+    uint32_t written = frames;
+    for (uint32_t i = 0u; i < graph->destination_count; ++i)
+    {
+        const uint32_t count = SoundockCaptureRoutesWriteMicrophone(graph->routes[i], source, frames);
+        if (count < written)
+            written = count;
+    }
+    return written;
+}
+
+bool SoundockInputCaptureGraphGetDiagnostics(
+    SoundockInputCaptureGraph *graph, SoundockCaptureDiagnosticsSnapshot *snapshot)
+{
+    return graph && graph->destination_count &&
+        SoundockCaptureRoutesGetDiagnostics(graph->routes[0], snapshot);
+}
+
+uint32_t SoundockInputCaptureGraphGetDestinationCount(const SoundockInputCaptureGraph *graph)
+{
+    return graph ? graph->destination_count : 0u;
+}
+
+bool SoundockInputCaptureGraphGetDestinationDiagnostics(
+    SoundockInputCaptureGraph *graph, uint32_t index, uint64_t *key,
+    SoundockCaptureDiagnosticsSnapshot *snapshot)
+{
+    if (!graph || index >= graph->destination_count || !key || !snapshot)
+        return false;
+    SoundockCaptureRoutes *routes = graph->routes[index];
+    *key = SoundockAppRingClientGetDeviceKey(routes->client);
+    return SoundockCaptureRoutesGetDiagnostics(routes, snapshot);
+}
+
+void SoundockInputCaptureGraphDestroy(SoundockInputCaptureGraph *graph)
+{
+    if (!graph)
+        return;
+    if (graph->routes)
+        for (uint32_t i = 0u; i < graph->destination_count; ++i)
+            SoundockCaptureRoutesDestroy(graph->routes[i]);
+    free(graph->routes);
+    free(graph->processes);
+    free(graph->selection);
+    free(graph);
 }

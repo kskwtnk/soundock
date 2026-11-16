@@ -12,7 +12,7 @@
 static unsigned descriptions;
 static AudioObjectID included_processes[64];
 static unsigned included_process_count;
-static bool fail_resolution;
+static bool tap_exclusive;
 
 static OSStatus FakeProperty(
     AudioObjectID object,
@@ -23,19 +23,8 @@ static OSStatus FakeProperty(
     void *output)
 {
     (void)size;
-    if(address->mSelector == kAudioHardwarePropertyTranslatePIDToProcessObject)
-    {
-        assert(qualifier_size == sizeof(pid_t));
-        *(AudioObjectID *)output = fail_resolution
-            ? kAudioObjectUnknown
-            : (AudioObjectID)*(const pid_t *)qualifier + 1000u;
-        return noErr;
-    }
-    if(address->mSelector == kAudioProcessPropertyPID)
-    {
-        *(pid_t *)output = (pid_t)object - 1000;
-        return noErr;
-    }
+    (void)qualifier_size;
+    (void)qualifier;
     if(address->mSelector == kAudioTapPropertyFormat)
     {
         *(AudioStreamBasicDescription *)output = (AudioStreamBasicDescription){
@@ -67,12 +56,11 @@ static OSStatus FakeProperty(
 
 static OSStatus FakeTap(CATapDescription *description, AudioObjectID *identifier)
 {
-    assert(description.processes.count > 0u);
     assert(description.processes.count <= 64u);
     assert(description.isPrivate);
-    assert(!description.isExclusive);
     assert(description.isMixdown);
     assert(!description.isMono);
+    tap_exclusive = description.isExclusive;
     included_process_count = (unsigned)description.processes.count;
     for(unsigned index = 0u; index < included_process_count; ++index)
         included_processes[index] = description.processes[index].unsignedIntValue;
@@ -142,121 +130,227 @@ static void InstallSnapshot(
     assert(SoundockRouteBankInitialize(memory, size, snapshot));
     client->routes.bank = memory;
     client->routes.size = size;
-    atomic_store(&client->routes.gate, 0u);
+    SoundockRouteOpen(&client->routes);
 }
 
-static void SimulateCommonSystem(SoundockCaptureRoutes *routes)
+// Model separate device banks with real app writers and the driver's common
+// cycle reader. Source lists are supplied by the test, not a process resolver.
+// This does not create HAL devices or test clock alignment between tap IOProcs.
+static void TestIndependentDeviceBanks(void)
 {
-    float source[8] = { 0 };
-    source[0] = 0.2f;
-    source[1] = 0.2f;
-    AudioBufferList data = {
-        .mNumberBuffers = 1u,
-        .mBuffers = {{
-            .mNumberChannels = 2u,
-            .mDataByteSize = sizeof(source),
-            .mData = source
-        }}
+    enum { device_count = 3, frame_count = 2, samples = frame_count * 2 };
+    SoundockAppRingClient *devices[device_count] = {0};
+    SoundockRouteCycleCache caches[device_count];
+    for(unsigned i = 0; i < device_count; ++i)
+    {
+        devices[i] = SoundockAppRingClientCreateForDevice(i + 1u);
+        assert(devices[i] != NULL);
+        SoundockRouteCycleCacheInit(&caches[i]);
+        SoundockConsumerSnapshot snapshot = {
+            .revision = 1u,
+            .generation = 100u,
+            .count = i == 0u ? 2u : 1u,
+            .clients = {{100u, 10, 1u}, {101u, 11, 2u}}
+        };
+        // Client IDs can be the same on different devices. Device 0 has two
+        // consumers, which must receive the same cached block.
+        InstallSnapshot(devices[i], snapshot);
+    }
+    const uint64_t manifest[] = {1u, 2u, 3u};
+    memcpy(gAppDevices, manifest, sizeof(manifest));
+    gAppDeviceCount = device_count;
+    SoundockConsumerSnapshot topology[device_count];
+    uint64_t topology_generation = 0u;
+    assert(SoundockAppRingClientCopyTopology(
+        devices, device_count, topology, &topology_generation));
+    assert(topology_generation == 100u && topology[0].count == 2u);
+    assert(!SoundockAppRingClientCopyTopology(NULL, 1u, topology, &topology_generation));
+    assert(topology_generation == 0u && topology[0].generation == 0u);
+    assert(!SoundockAppRingClientCopyTopology(devices, 2u, topology, &topology_generation));
+    SoundockAppRingClient *duplicate[] = {devices[0], devices[0]};
+    assert(!SoundockAppRingClientCopyTopology(duplicate, 2u, topology, &topology_generation));
+    assert(topology_generation == 0u && topology[0].generation == 0u);
+    SoundockConsumerSnapshot changed = {
+        .revision = 2u, .generation = 101u, .count = 1u, .clients = {{100u, 10, 1u}}};
+    InstallSnapshot(devices[2], changed);
+    assert(!SoundockAppRingClientCopyTopology(
+        devices, device_count, topology, &topology_generation));
+    for(unsigned i = 0; i < device_count; ++i)
+        assert(topology[i].generation == 0u);
+    changed.generation = 100u;
+    InstallSnapshot(devices[2], changed);
+    assert(SoundockAppRingClientCopyTopology(
+        devices, device_count, topology, &topology_generation));
+
+    // Each destination gets its own inclusive tap. Microphone-only frames
+    // reach both banks, while no graph output is admitted before activation.
+    const AudioObjectID graphProcesses[] = {1010u, 1011u};
+    const bool graphSelection[] = {false, true, true, false};
+    SoundockInputCaptureGraph *inputGraph = SoundockInputCaptureGraphCreate(
+        devices, 2u, 100u, graphProcesses, 2u, graphSelection, true);
+    assert(inputGraph);
+    const unsigned previousDescriptions = descriptions;
+    assert(SoundockInputCaptureGraphStart(inputGraph));
+    assert(descriptions == previousDescriptions + 2u);
+    assert(!tap_exclusive && included_process_count == 1u &&
+           included_processes[0] == graphProcesses[0]);
+    assert(SoundockInputCaptureGraphGetDestinationCount(inputGraph) == 2u);
+    assert(SoundockInputCaptureGraphGetDestinationCount(NULL) == 0u);
+    SoundockCaptureDiagnosticsSnapshot diagnostics;
+    uint64_t diagnosticKey = 0u;
+    for (uint32_t i = 0u; i < 2u; ++i)
+    {
+        // A snapshot is populated even before tap/mix statistics are ready.
+        (void)SoundockInputCaptureGraphGetDestinationDiagnostics(
+            inputGraph, i, &diagnosticKey, &diagnostics);
+        assert(diagnosticKey == i + 1u);
+        assert(diagnostics.consumers.generation == 100u);
+        assert(diagnostics.process_count == 1u);
+        assert(diagnostics.process_object_ids[0] == graphProcesses[1u - i]);
+    }
+    assert(!SoundockInputCaptureGraphGetDestinationDiagnostics(
+        inputGraph, 2u, &diagnosticKey, &diagnostics));
+    const float graphMic[] = {0.25f, -0.25f, 0.25f, -0.25f};
+    assert(SoundockInputCaptureGraphWriteMicrophone(inputGraph, graphMic, 2u) == 0u);
+    SoundockInputCaptureGraphActivate(inputGraph);
+    assert(SoundockInputCaptureGraphWriteMicrophone(inputGraph, graphMic, 2u) == 2u);
+    for (unsigned i = 0u; i < 2u; ++i)
+    {
+        float actual[4];
+        SoundockRouteCycleCache graphCache;
+        SoundockRouteCycleCacheInit(&graphCache);
+        assert(SoundockRouteReadCommonCycle(&devices[i]->routes, &graphCache, 100u, 1u,
+                                             actual, 2u) == 2u);
+        assert(actual[0] == 0.125f && actual[1] == -0.125f);
+    }
+    SoundockInputCaptureGraphDestroy(inputGraph);
+
+    inputGraph = SoundockInputCaptureGraphCreate(
+        devices, 1u, 100u, graphProcesses, 2u, graphSelection, false);
+    assert(inputGraph && SoundockInputCaptureGraphStart(inputGraph));
+    SoundockSystemTapWriteFrames(inputGraph->routes[0]->common.tap, graphMic, 2u);
+    assert(SoundockRingFillFrames(SoundockRouteRing(devices[0]->routes.bank, 0u)) == 0u);
+    SoundockInputCaptureGraphActivate(inputGraph);
+    SoundockSystemTapWriteFrames(inputGraph->routes[0]->common.tap, graphMic, 2u);
+    SoundockRouteCycleCache graphCache;
+    SoundockRouteCycleCacheInit(&graphCache);
+    float graphOutput[4];
+    assert(SoundockRouteReadCommonCycle(&devices[0]->routes, &graphCache, 100u, 2u,
+                                         graphOutput, 2u) == 2u);
+    assert(graphOutput[0] == 0.125f && graphOutput[1] == -0.125f);
+    SoundockInputCaptureGraphDestroy(inputGraph);
+
+    const float expected[device_count][2] = {
+        {0.3125f, -0.1875f},
+        {0.375f, -0.25f},
+        {0.25f, -0.125f}
     };
-    assert(SoundockSystemTapIOProc(
-        0u, NULL, &data, NULL, NULL, NULL, routes->common.tap) == noErr);
-}
-
-static void AssertIncludedProcesses(const AudioObjectID *expected, unsigned count)
-{
-    assert(included_process_count == count);
-    for(unsigned i = 0u; i < count; ++i)
+    const float sample[samples] = {0.25f, -0.125f, 0.25f, -0.125f};
+    assert(SoundockAppRingClientWriteCommon(devices[2], 99u, sample, frame_count) == 0u);
+    changed.generation = 101u;
+    InstallSnapshot(devices[2], changed);
+    assert(SoundockAppRingClientWriteCommon(devices[2], 100u, sample, frame_count) == 0u);
+    changed.generation = 100u;
+    InstallSnapshot(devices[2], changed);
+    for(unsigned i = 0; i < device_count; ++i)
     {
-        unsigned matches = 0u;
-        for(unsigned j = 0u; j < included_process_count; ++j)
-            matches += included_processes[j] == expected[i];
-        assert(matches == 1u);
+        const float input[samples] = {expected[i][0], expected[i][1],
+                                      expected[i][0], expected[i][1]};
+        assert(SoundockAppRingClientWriteCommon(devices[i], 100u, input, frame_count)
+               == frame_count);
+        float output[samples];
+        assert(SoundockRouteReadCommonCycle(&devices[i]->routes, &caches[i], 100u, 5u,
+                                            output, frame_count) == frame_count);
+        for(unsigned frame = 0; frame < frame_count; ++frame)
+        {
+            assert(output[frame * 2u] == expected[i][0]);
+            assert(output[frame * 2u + 1u] == expected[i][1]);
+        }
+        if(i == 0u)
+        {
+            float second[samples];
+            assert(SoundockRouteReadCommonCycle(&devices[i]->routes, &caches[i], 101u, 5u,
+                                                second, frame_count) == frame_count);
+            assert(memcmp(output, second, sizeof(output)) == 0);
+        }
     }
-}
 
-static void AssertCommonMix(
-    SoundockAppRingClient *client,
-    const uint32_t *client_ids,
-    unsigned client_count,
-    bool microphone)
-{
-    for(unsigned index = 0u; index < client_count; ++index)
+    // The driver consumes only ring zero. More than one ring capacity of
+    // continuous writes must still report success for a shared device, rather
+    // than fail because its other per-client ABI rings are never consumed.
+    enum { long_frames = 512, long_samples = long_frames * 2 };
+    for(uint64_t cycle = 6u; cycle < 42u; ++cycle)
     {
-        float output[8] = { 0 };
-        assert(SoundockRouteRead(
-            &client->routes, client_ids[index], output, 4u) == 4u);
-        assert(output[0] == 0.1f);
-        assert(output[2] == 0.0f);
-        assert(output[4] == 0.0f);
-        assert(output[6] == (microphone ? 0.1f : 0.0f));
+        for(unsigned i = 0; i < device_count; ++i)
+        {
+            float input[long_samples];
+            for(unsigned frame = 0u; frame < long_frames; ++frame)
+            {
+                input[frame * 2u] = expected[i][0];
+                input[frame * 2u + 1u] = expected[i][1];
+            }
+            assert(SoundockAppRingClientWriteCommon(devices[i], 100u, input, long_frames)
+                   == long_frames);
+            float block[long_samples];
+            assert(SoundockRouteReadCommonCycle(
+                &devices[i]->routes, &caches[i], 100u, cycle, block, long_frames)
+                == long_frames);
+            assert(block[0] == expected[i][0] && block[1] == expected[i][1]);
+            if(i == 0u)
+            {
+                float second[long_samples];
+                assert(SoundockRouteReadCommonCycle(
+                    &devices[i]->routes, &caches[i], 101u, cycle, second, long_frames)
+                    == long_frames);
+                assert(memcmp(block, second, sizeof(block)) == 0);
+            }
+        }
     }
+    assert(SoundockRingFillFrames(SoundockRouteRing(devices[0]->routes.bank, 1u)) == 0u);
+
+    // Revoking one bank invalidates even its cached cycle, without affecting
+    // a different device whose cycle counter and client ID are identical.
+    atomic_store(&devices[0]->routes.bank->valid, 0u);
+    assert(!SoundockAppRingClientCopyTopology(
+        devices, device_count, topology, &topology_generation));
+    float output[long_samples];
+    for(unsigned i = 0; i < long_samples; ++i)
+        output[i] = 1.0f;
+    assert(SoundockRouteReadCommonCycle(&devices[0]->routes, &caches[0], 100u, 41u,
+                                        output, long_frames) == 0u);
+    for(unsigned i = 0; i < long_samples; ++i)
+        assert(output[i] == 0.0f);
+    float other[long_samples];
+    assert(SoundockRouteReadCommonCycle(&devices[1]->routes, &caches[1], 100u, 41u,
+                                        other, long_frames) == long_frames);
+    assert(other[0] == expected[1][0] && other[1] == expected[1][1]);
+
+    for(unsigned i = 0; i < device_count; ++i)
+        SoundockAppRingClientDestroy(devices[i]);
 }
 
 int main(void)
 {
     @autoreleasepool
     {
-        SoundockAppRingClient *client = SoundockAppRingClientCreate();
-        assert(client != NULL);
-        SoundockConsumerSnapshot multiple = {
-            .revision = 1u,
-            .generation = 10u,
-            .count = 4u,
-            .clients = {
-                { 100u, 10, 1u },
-                { 101u, 11, 2u },
-                { 102u, 10, 3u },
-                { 103u, 12, 4u }
-            }
-        };
-        InstallSnapshot(client, multiple);
-        const uint32_t client_ids[] = { 100u, 101u, 102u, 103u };
-        SoundockCaptureRoutes *routes = SoundockCaptureRoutesCreate(client);
-        assert(routes != NULL);
+        TestIndependentDeviceBanks();
+        SoundockTapRing *tap_ring = SoundockTapRingCreate(SOUNDOCK_ROUTE_FRAMES);
+        SoundockSystemTap *tap = SoundockSystemTapCreate(tap_ring, 4096u);
+        assert(tap_ring != NULL && tap != NULL);
+        const AudioObjectID included[] = {1010u, 1011u};
+        assert(SoundockSystemTapStart(tap, included, 2u));
+        assert(!tap_exclusive && included_process_count == 2u);
+        assert(included_processes[0] == included[0] && included_processes[1] == included[1]);
+        unsigned before_invalid = descriptions;
+        assert(!SoundockSystemTapStart(tap, NULL, 1u));
+        assert(tap->tap_id == kAudioObjectUnknown && tap->io_proc_id == NULL);
+        assert(!SoundockSystemTapStart(tap, NULL, 0u));
+        const AudioObjectID invalid[] = {1010u, kAudioObjectUnknown};
+        assert(!SoundockSystemTapStart(tap, invalid, 2u));
+        assert(descriptions == before_invalid);
+        SoundockSystemTapDestroy(tap);
+        SoundockTapRingDestroy(tap_ring);
 
-        for(unsigned microphone = 0u; microphone < 2u; ++microphone)
-        {
-            const unsigned before = descriptions;
-            assert(SoundockCaptureRoutesConfigure(routes, microphone != 0u, false));
-            assert(descriptions == before + 1u);
-            AssertIncludedProcesses((AudioObjectID[]){1010u, 1011u, 1012u}, 3u);
-            SimulateCommonSystem(routes);
-            if(microphone != 0u)
-            {
-                float mic[8] = { 0, 0, 0, 0, 0, 0, 0.2f, 0.2f };
-                assert(SoundockCaptureRoutesWriteMicrophone(routes, mic, 4u) == 4u);
-            }
-            AssertCommonMix(client, client_ids, 4u, microphone != 0u);
-        }
-
-        fail_resolution = true;
-        const unsigned before_failed_resolution = descriptions;
-        assert(SoundockCaptureRoutesChanged(routes));
-        assert(!SoundockCaptureRoutesConfigure(routes, true, false));
-        assert(descriptions == before_failed_resolution);
-        float mic[8] = { 0.5f };
-        float output[8] = { 0 };
-        assert(SoundockCaptureRoutesWriteMicrophone(routes, mic, 4u) == 0u);
-        assert(SoundockRouteRead(&client->routes, 100u, output, 4u) == 0u);
-        fail_resolution = false;
-
-        SoundockConsumerSnapshot single = {
-            .revision = 2u,
-            .generation = 11u,
-            .count = 1u,
-            .clients = {{ 200u, 10, 4u }}
-        };
-        InstallSnapshot(client, single);
-        const unsigned before_single = descriptions;
-        assert(SoundockCaptureRoutesConfigure(routes, false, false));
-        assert(descriptions == before_single + 1u);
-        AssertIncludedProcesses((AudioObjectID[]){1010u}, 1u);
-        SimulateCommonSystem(routes);
-        const uint32_t single_client_id[] = { 200u };
-        AssertCommonMix(client, single_client_id, 1u, false);
-        SoundockCaptureRoutesDestroy(routes);
-        SoundockAppRingClientDestroy(client);
-        puts("Production inclusive CATapDescription, N-process common mix, mic fan-out, "
-             "single-process self mix and unresolved-process silence passed");
+        puts("Per-input tap selection, microphone fan-out and shared cycle passed");
     }
 }

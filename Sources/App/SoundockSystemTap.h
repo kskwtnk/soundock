@@ -33,9 +33,10 @@ SoundockSystemTap *SoundockSystemTapCreate(
 );
 void SoundockSystemTapDestroy(SoundockSystemTap *tap);
 
-// Non-RT. In scoped mode, process IDs are Core Audio AudioObjectIDs, never PIDs.
+// Non-RT. Process IDs are Core Audio AudioObjectIDs, never PIDs.
+// An inclusive list must not be empty.
 bool SoundockSystemTapStart(
-    SoundockSystemTap *, const AudioObjectID *, uint32_t, bool capture_all)
+    SoundockSystemTap *, const AudioObjectID *, uint32_t)
     API_AVAILABLE(macos(14.2));
 
 // When no physical microphone is selected, the tap is the sole producer for
@@ -68,16 +69,29 @@ typedef struct SoundockCaptureRoutes SoundockCaptureRoutes;
 SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *);
 void SoundockCaptureRoutesStop(SoundockCaptureRoutes *);
 void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *);
-bool SoundockCaptureRoutesConfigure(SoundockCaptureRoutes *, bool microphone, bool capture_all);
-bool SoundockCaptureRoutesChanged(SoundockCaptureRoutes *);
-uint32_t SoundockCaptureRoutesGetFailureFlags(const SoundockCaptureRoutes *);
-OSStatus SoundockCaptureRoutesGetLastError(const SoundockCaptureRoutes *);
 // Non-RT aggregate snapshot. It contains metrics and identities only; PCM is
 // never retained. Returns false when routes are unavailable.
 bool SoundockCaptureRoutesGetDiagnostics(
     SoundockCaptureRoutes *, SoundockCaptureDiagnosticsSnapshot *);
+
 // Single conversion worker passes 48 kHz normalized stereo microphone PCM here.
 uint32_t SoundockCaptureRoutesWriteMicrophone(void *, const float *, uint32_t);
+
+// One inclusive tap per active input. Selection is row-major by input and
+// process; microphone writes are fanned out by the single conversion worker.
+typedef struct SoundockInputCaptureGraph SoundockInputCaptureGraph;
+SoundockInputCaptureGraph *SoundockInputCaptureGraphCreate(
+    SoundockAppRingClient *const *, uint32_t, uint64_t,
+    const AudioObjectID *, uint32_t, const bool *, bool);
+bool SoundockInputCaptureGraphStart(SoundockInputCaptureGraph *);
+void SoundockInputCaptureGraphActivate(SoundockInputCaptureGraph *);
+uint32_t SoundockInputCaptureGraphWriteMicrophone(void *, const float *, uint32_t);
+bool SoundockInputCaptureGraphGetDiagnostics(
+    SoundockInputCaptureGraph *, SoundockCaptureDiagnosticsSnapshot *);
+uint32_t SoundockInputCaptureGraphGetDestinationCount(const SoundockInputCaptureGraph *);
+bool SoundockInputCaptureGraphGetDestinationDiagnostics(
+    SoundockInputCaptureGraph *, uint32_t, uint64_t *, SoundockCaptureDiagnosticsSnapshot *);
+void SoundockInputCaptureGraphDestroy(SoundockInputCaptureGraph *);
 
 #ifdef __cplusplus
 }

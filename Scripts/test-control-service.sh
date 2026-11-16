@@ -39,7 +39,6 @@ run_case() {
     -o "$TEST_BINARY"
   /usr/bin/codesign --force --sign - --timestamp=none \
     --identifier "$APP_IDENTIFIER" "$TEST_BINARY"
-
   /bin/cp "$SERVICE_TEMPLATE" "$TEST_PLIST"
   /usr/bin/plutil -replace ProgramArguments \
     -json "[\"$SERVICE_BINARY\"]" "$TEST_PLIST"

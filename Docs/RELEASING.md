@@ -72,14 +72,14 @@ spctl --assess --type install --verbose=4 .build/releases/Soundock-0.4.1.pkg
 ## 配布するpkgの確認
 
 Apple Silicon搭載Mac、macOS 14.2以降、48 kHz出力、1chまたは2chの物理マイク、ヘッドホン、ビデオ会議アプリとGPT-Liveを用意します。
-音声到達には会議相手役の別端末を使います。
+音が届くかの確認には会議相手役の別端末を使います。
 配布するものと同じpkg・sha256で確認します。
 
 | 操作 | 確認内容 |
 |---|---|
 | 新規導入 | pkgをFinderから導入して再起動。appと仮想入力が現れ、権限を許可できる。 |
 | 更新 | 既存appと音声アプリを終了し、pkg一式を上書き導入して再起動。app/driver/helperが同じ配布物に揃う。 |
-| 音声 | [共通mixの実アプリ確認](COMMON_MIX_VALIDATION.md)で、会議相手・mic・GPTの声の到達と聴感を確認する。入力名は`Soundock`を使う。 |
+| 音声 | [配布版の実アプリ確認](COMMON_MIX_VALIDATION.md#配布版のビデオ会議とgpt-live)で、会議相手・mic・GPTの声の到達と聴感を確認する。 |
 | 削除 | 添付scriptで削除して再起動。配布版app・仮想入力・helper・LaunchDaemonが残らない。 |
 
 リポジトリ直下で、導入済みのチャンネルと署名を確認できます。
@@ -97,8 +97,8 @@ shasum -a 256 \
   /Library/PrivilegedHelperTools/com.kskwtnk.soundock.driver-control
 ```
 
-このscriptだけではロードされたdriverや音声到達を確認できないため、再起動と音声確認を省略しません。
-確認結果は対象pkg・実施日とともにSTATUSへ反映します。
+このscriptだけではロードされたdriverや音が届くかを確認できないため、再起動と音声確認を省略しません。
+確認の詳細は対象pkg・実施日とともにリリースまたはプルリクエストに記録し、現在の確認範囲をSTATUSへ反映します。
 v0.4.1では、[低いサンプルレートのマイクと切り替え](COMMON_MIX_VALIDATION.md#低いサンプルレートのマイクと切り替え)も確認します。
 
 ## 公開・削除・旧版への戻し方
@@ -106,7 +106,7 @@ v0.4.1では、[低いサンプルレートのマイクと切り替え](COMMON_M
 STATUS、CHANGELOG、利用者READMEを公開内容に揃え、対象commitに版のtagを付けます。
 GitHub Releaseには同じpkg、削除script、staple後sha256を添付します。
 リリースノートには[CHANGELOG](../CHANGELOG.md)の該当バージョンの本文を使い、変更内容と更新方法を記載します。
-確認結果はSTATUSに記載します。
+現在の確認範囲はSTATUSに記載します。
 Debug app、`.build`全体、診断PCM、会議録音、個人設定・認証情報は添付しません。
 
 削除は利用者がダウンロード先で実行し、その後Macを再起動します。

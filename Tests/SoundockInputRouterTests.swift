@@ -17,6 +17,7 @@ struct SoundockInputRouterTests {
     @MainActor
     static func main() throws {
         checkRouteFailures()
+        checkMultiRouting()
         for rate in [16_000.0, 24_000.0, 44_100.0, 48_000.0, 96_000.0] {
             let captured = CapturedAudio()
             let converter = try MicrophoneSampleConverter(sampleRate: rate,
@@ -111,7 +112,13 @@ struct SoundockInputRouterTests {
     static func checkRouteFailures() {
         let queue = DispatchQueue(label: "soundock.route-regression")
         let input = SoundockInputConfiguration(uid: "unsupported", deviceID: 147, channels: 3, sampleRate: 24_000)
-        let controller = AudioRouteController(queue: queue, resolveInput: { _ in input })
+        let observations = [
+            SoundockProcessObservation(objectID: 110, pid: 10, owner: "A", startToken: 1, outputActive: true),
+            SoundockProcessObservation(objectID: 120, pid: 20, owner: "B", startToken: 2, outputActive: true),
+            SoundockProcessObservation(objectID: 130, pid: 30, owner: "C", startToken: 3, outputActive: true)
+        ]
+        let controller = AudioRouteController(
+            queue: queue, resolveInput: { _ in input }, observeProcesses: { observations })
         queue.sync {
             SoundockTestResetRoutes()
             controller.start()
@@ -121,7 +128,9 @@ struct SoundockInputRouterTests {
             precondition(SoundockTestConfigureCount() == 1)
             let invalid = AudioRouteSelection(inputUID: input.uid, captureAll: true,
                 driverInstalled: true, permissionGranted: true, retryRevision: 1)
-            precondition(controller.update(invalid).state == .connecting)
+            guard case .failed = controller.update(invalid).state else {
+                preconditionFailure("invalid microphone did not fail immediately")
+            }
             precondition(SoundockTestResetCount() == 1)
             for _ in 0..<100 {
                 guard case .failed = controller.update(invalid).state else {
@@ -136,13 +145,35 @@ struct SoundockInputRouterTests {
             precondition(SoundockTestResetCount() == 1)
             precondition(controller.update(systemOnly).state == .running)
             precondition(SoundockTestConfigureCount() == 2)
+            // The helper announces devices before publishing banks. Open each
+            // endpoint and build one grouped capture graph after they agree.
+            SoundockTestFailDeviceCreate(3)
+            SoundockTestSetDeviceCount(3)
+            precondition(controller.update(systemOnly).state == .connecting)
+            precondition(SoundockTestExtraCreated() == 1)
+            for _ in 0..<3 { _ = controller.update(systemOnly) }
+            precondition(SoundockTestExtraCreated() == 1)
+            SoundockTestFailDeviceCreate(0)
+            precondition(controller.update(systemOnly).state == .running)
+            precondition(SoundockTestExtraCreated() == 2)
+            precondition(SoundockTestExtraStarted() == 2)
+            SoundockTestFailDevice(2)
+            precondition(controller.update(systemOnly).state == .running)
+            precondition(SoundockTestExtraStarted() == 3)
+            for _ in 0..<100 { _ = controller.update(systemOnly) }
+            precondition(SoundockTestExtraCreated() == 2)
+            precondition(SoundockTestConfigureCount() == 3)
+            SoundockTestSetDeviceCount(1)
+            precondition(controller.update(systemOnly).state == .running)
+            precondition(SoundockTestExtraDestroyed() == 2)
+            precondition(SoundockTestConfigureCount() == 4)
             controller.shutdown()
 
             // A transient tap failure cannot be accelerated by internal device
             // notifications while its retry interval has not elapsed.
             SoundockTestResetRoutes()
             SoundockTestFailTap(true)
-            let failing = AudioRouteController(queue: queue)
+            let failing = AudioRouteController(queue: queue, observeProcesses: { observations })
             failing.start()
             for _ in 0..<100 { _ = failing.update(systemOnly) }
             precondition(SoundockTestConfigureCount() == 1)
@@ -150,6 +181,51 @@ struct SoundockInputRouterTests {
             failing.shutdown()
         }
         print("Route failure, generation change, source recovery and retry-loop checks passed")
+    }
+
+    static func checkMultiRouting() {
+        let queue = DispatchQueue(label: "soundock.multi-route-regression")
+        var observations = [
+            SoundockProcessObservation(objectID: 110, pid: 10, owner: "A", startToken: 1, outputActive: true),
+            SoundockProcessObservation(objectID: 120, pid: 20, owner: "B", startToken: 2, outputActive: true),
+            SoundockProcessObservation(objectID: 130, pid: 30, owner: "C", startToken: 3, outputActive: true),
+            SoundockProcessObservation(objectID: 140, pid: 40, owner: "Music", startToken: 4, outputActive: true),
+            SoundockProcessObservation(objectID: 199, pid: 99, owner: nil, startToken: 5, outputActive: true)
+        ]
+        let controller = AudioRouteController(queue: queue, observeProcesses: { observations })
+        queue.sync {
+            SoundockTestResetRoutes()
+            SoundockTestSetDeviceCount(3)
+            controller.start()
+            let active = AudioRouteSelection(inputUID: "", captureAll: false,
+                driverInstalled: true, permissionGranted: true, retryRevision: 0)
+            let initial = controller.update(active)
+            precondition(initial.state == .running && initial.captureWarning != nil)
+            precondition(SoundockTestLastDestinations() == 3 && SoundockTestLastSources() == 3)
+            let expected = [false, true, true, true, false, true, true, true, false]
+            for (index, selected) in expected.enumerated() {
+                precondition(SoundockTestLastSelection(UInt32(index)) == selected)
+            }
+
+            observations[1] = SoundockProcessObservation(
+                objectID: 120, pid: 20, owner: nil, startToken: 2, outputActive: true)
+            precondition(controller.update(active).state == .connecting)
+            let unknown = controller.update(active)
+            precondition(unknown.state == .running && unknown.captureWarning != nil)
+            precondition(SoundockTestLastSources() == 0)
+
+            observations[1] = SoundockProcessObservation(
+                objectID: 120, pid: 20, owner: "B", startToken: 2, outputActive: true)
+            let all = AudioRouteSelection(inputUID: "", captureAll: true,
+                driverInstalled: true, permissionGranted: true, retryRevision: 0)
+            precondition(controller.update(all).state == .connecting)
+            let full = controller.update(all)
+            precondition(full.state == .running && full.captureWarning != nil)
+            precondition(SoundockTestLastSources() == 4)
+            precondition(!SoundockTestLastSelection(0) && SoundockTestLastSelection(3))
+            controller.shutdown()
+        }
+        print("Multi-input source selection, unknown-owner silence and mode changes passed")
     }
 
 }

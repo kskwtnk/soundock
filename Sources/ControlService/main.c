@@ -4,11 +4,9 @@
 
 #include <Security/Security.h>
 #include <dispatch/dispatch.h>
-#include <errno.h>
 #include <pwd.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -20,326 +18,464 @@
 #define SOUNDOCK_CONTROL_ALLOWED_APP_IDENTIFIER "com.kskwtnk.soundock"
 #endif
 
-typedef struct SoundockControlState
-{
+typedef struct SoundockControlDevice {
     SoundockConsumerSnapshot consumers;
-    xpc_connection_t app;
-    xpc_connection_t driver;
-    void *mixed_ring;
-    size_t mapped_size;
-    xpc_object_t mixed_ring_object;
-    uint64_t generation;
-} SoundockControlState;
+    bool registered;
+    bool roster_received;
+    void *bank;
+    size_t size;
+    xpc_object_t memory;
+} SoundockControlDevice;
 
-static SoundockControlState gState;
-
-static void SoundockReleaseConnection(xpc_connection_t *connection)
-{
-    if (*connection != NULL)
-    {
-        xpc_release(*connection);
-        *connection = NULL;
-    }
-}
-
-static void SoundockDestroyRing(void)
-{
-    if (gState.mixed_ring)
-        atomic_store_explicit(&((SoundockRouteBank *)gState.mixed_ring)->valid, 0,
-                              memory_order_release);
-    if (gState.mixed_ring_object)
-        xpc_release(gState.mixed_ring_object);
-    if (gState.mixed_ring)
-        munmap(gState.mixed_ring, gState.mapped_size);
-    gState.mixed_ring = NULL;
-    gState.mixed_ring_object = NULL;
-    gState.mapped_size = 0;
-}
-static bool SoundockCreateRing(void)
-{
-    SoundockDestroyRing();
-    if (!gState.consumers.revision)
-        return false;
-    size_t size = SoundockRouteBankSize(gState.consumers.count);
-    long page = sysconf(_SC_PAGESIZE);
-    if (page <= 0 || !size)
-        return false;
-    size = (size + (size_t)page - 1) & ~((size_t)page - 1);
-    void *address = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
-    if (address == MAP_FAILED)
-        return false;
-    // Random initial session seed prevents helper restart from reusing a generation.
-    if (!gState.generation)
-    {
-        arc4random_buf(&gState.generation, sizeof(gState.generation));
-        gState.generation &= UINT64_MAX >> 1;
-    }
-    if (++gState.generation == 0)
-        ++gState.generation;
-    SoundockConsumerSnapshot snapshot = gState.consumers;
-    snapshot.generation = gState.generation;
-    if (!SoundockRouteBankInitialize(address, size, snapshot))
-    {
-        munmap(address, size);
-        return false;
-    }
-    xpc_object_t object = xpc_shmem_create(address, size);
-    if (!object)
-    {
-        munmap(address, size);
-        return false;
-    }
-    gState.mixed_ring = address;
-    gState.mapped_size = size;
-    gState.mixed_ring_object = object;
-    return true;
-}
-
-static void SoundockSendError(xpc_connection_t peer, const char *message)
-{
-    xpc_object_t reply = xpc_dictionary_create(NULL, NULL, 0u);
-    xpc_dictionary_set_string(reply, SOUNDOCK_CONTROL_KEY_ERROR, message);
-    xpc_connection_send_message(peer, reply);
-    xpc_release(reply);
-}
-
-static void SoundockSendRevoke(xpc_connection_t peer)
-{
-    if (peer == NULL)
-    {
-        return;
-    }
-    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
-    xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
-                              SOUNDOCK_CONTROL_COMMAND_REVOKE);
-    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_GENERATION, gState.generation);
-    xpc_connection_send_message(peer, message);
-    xpc_release(message);
-}
-
-static void SoundockSendConfiguration(xpc_connection_t peer)
-{
-    if (peer == NULL || gState.mixed_ring_object == NULL)
-    {
-        return;
-    }
-    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
-    xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
-                              SOUNDOCK_CONTROL_COMMAND_CONFIGURE);
-    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_VERSION,
-                              SOUNDOCK_CONTROL_PROTOCOL_VERSION);
-    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_GENERATION, gState.generation);
-    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_MAPPED_SIZE,
-                              (uint64_t)gState.mapped_size);
-    xpc_dictionary_set_value(message, SOUNDOCK_CONTROL_KEY_ROUTES, gState.mixed_ring_object);
-    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_REVISION, gState.consumers.revision);
-    xpc_connection_send_message(peer, message);
-    xpc_release(message);
-}
+// All session and device state belongs to the listener's serial queue.
+static SoundockControlDevice gDevices[SOUNDOCK_MAX_INPUTS];
+static uint64_t gDeviceKeys[SOUNDOCK_MAX_INPUTS];
+static size_t gDeviceCount;
+static uint64_t gGeneration;
+static xpc_connection_t gApp;
+static xpc_connection_t gDriver;
+static bool gDriverRejected;
 
 static bool SoundockRoleAllowed(xpc_connection_t peer, const char *role)
 {
     const uid_t effective_uid = xpc_connection_get_euid(peer);
+    if (xpc_connection_get_pid(peer) <= 0)
+        return false;
     if (strcmp(role, SOUNDOCK_CONTROL_ROLE_DRIVER) == 0)
     {
         const struct passwd *core_audio_user = getpwnam("_coreaudiod");
         return effective_uid == 0u ||
                (core_audio_user != NULL && effective_uid == core_audio_user->pw_uid);
     }
-    if (strcmp(role, SOUNDOCK_CONTROL_ROLE_APP) == 0)
-    {
-        const pid_t pid = xpc_connection_get_pid(peer);
-        CFNumberRef pid_number = CFNumberCreate(NULL, kCFNumberIntType, &pid);
-        if (pid_number == NULL)
-        {
-            return false;
-        }
-        const void *keys[] = {kSecGuestAttributePid};
-        const void *values[] = {pid_number};
-        CFDictionaryRef attributes =
-            CFDictionaryCreate(NULL, keys, values, 1u, &kCFTypeDictionaryKeyCallBacks,
-                               &kCFTypeDictionaryValueCallBacks);
-        CFRelease(pid_number);
-        if (attributes == NULL)
-        {
-            return false;
-        }
-
-        SecCodeRef code = NULL;
-        const OSStatus code_status =
-            SecCodeCopyGuestWithAttributes(NULL, attributes, kSecCSDefaultFlags, &code);
-        CFRelease(attributes);
-        if (code_status != errSecSuccess || code == NULL)
-        {
-            return false;
-        }
-
-        CFDictionaryRef signing_information = NULL;
-        const OSStatus signing_status =
-            SecCodeCopySigningInformation(code, kSecCSSigningInformation, &signing_information);
-        CFRelease(code);
-        if (signing_status != errSecSuccess || signing_information == NULL)
-        {
-            return false;
-        }
-        CFStringRef identifier = CFDictionaryGetValue(signing_information, kSecCodeInfoIdentifier);
-        const bool allowed = identifier != NULL &&
-            CFEqual(identifier, CFSTR(SOUNDOCK_CONTROL_ALLOWED_APP_IDENTIFIER));
-        CFRelease(signing_information);
-        return allowed;
-    }
-    return false;
+    if (strcmp(role, SOUNDOCK_CONTROL_ROLE_APP) != 0)
+        return false;
+    const pid_t pid = xpc_connection_get_pid(peer);
+    CFNumberRef pid_number = CFNumberCreate(NULL, kCFNumberIntType, &pid);
+    if (!pid_number)
+        return false;
+    const void *keys[] = {kSecGuestAttributePid};
+    const void *values[] = {pid_number};
+    CFDictionaryRef attributes = CFDictionaryCreate(
+        NULL, keys, values, 1u, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFRelease(pid_number);
+    if (!attributes)
+        return false;
+    SecCodeRef code = NULL;
+    const OSStatus code_status =
+        SecCodeCopyGuestWithAttributes(NULL, attributes, kSecCSDefaultFlags, &code);
+    CFRelease(attributes);
+    if (code_status != errSecSuccess || !code)
+        return false;
+    CFDictionaryRef information = NULL;
+    const OSStatus signing_status =
+        SecCodeCopySigningInformation(code, kSecCSSigningInformation, &information);
+    CFRelease(code);
+    if (signing_status != errSecSuccess || !information)
+        return false;
+    CFStringRef identifier = CFDictionaryGetValue(information, kSecCodeInfoIdentifier);
+    const bool allowed = identifier &&
+        CFEqual(identifier, CFSTR(SOUNDOCK_CONTROL_ALLOWED_APP_IDENTIFIER));
+    CFRelease(information);
+    return allowed;
 }
 
-static void SoundockRegisterPeer(xpc_connection_t peer, const char *role)
+static void SoundockReleaseConnection(xpc_connection_t *connection)
 {
-    if (!SoundockRoleAllowed(peer, role))
+    if (*connection)
     {
-        SoundockSendError(peer, "role is not allowed for this client");
-        xpc_connection_cancel(peer);
-        return;
+        xpc_release(*connection);
+        *connection = NULL;
     }
+}
 
-    if (strcmp(role, SOUNDOCK_CONTROL_ROLE_DRIVER) == 0)
-    {
-        if (gState.driver == peer)
-        {
-            SoundockSendConfiguration(peer);
-            return;
-        }
-        if (gState.driver != NULL && gState.driver != peer)
-        {
-            xpc_connection_cancel(gState.driver);
-        }
-        SoundockReleaseConnection(&gState.driver);
-        gState.driver = xpc_retain(peer);
-        SoundockSendRevoke(gState.app);
-        SoundockDestroyRing();
-        memset(&gState.consumers, 0, sizeof(gState.consumers));
+static void SoundockSendError(xpc_connection_t peer, const char *text)
+{
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
+    xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_ERROR, text);
+    xpc_connection_send_message(peer, message);
+    xpc_release(message);
+}
+
+static void SoundockDestroyBank(SoundockControlDevice *device)
+{
+    if (device->bank)
+        atomic_store_explicit(&((SoundockRouteBank *)device->bank)->valid, 0u,
+                              memory_order_release);
+    if (device->memory)
+        xpc_release(device->memory);
+    if (device->bank)
+        munmap(device->bank, device->size);
+    device->bank = NULL;
+    device->memory = NULL;
+    device->size = 0u;
+}
+
+static void SoundockSendRevoke(xpc_connection_t peer)
+{
+    if (!peer)
         return;
-    }
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
+    xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
+                              SOUNDOCK_CONTROL_COMMAND_REVOKE);
+    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_GENERATION, gGeneration);
+    xpc_connection_send_message(peer, message);
+    xpc_release(message);
+}
 
-    if (strcmp(role, SOUNDOCK_CONTROL_ROLE_APP) == 0)
+static void SoundockRevokeAll(void)
+{
+    for (size_t i = 0u; i < SOUNDOCK_MAX_INPUTS; ++i)
+        SoundockDestroyBank(&gDevices[i]);
+    SoundockSendRevoke(gApp);
+    SoundockSendRevoke(gDriver);
+}
+
+// Driver keys are contiguous and persisted as a count. Reject incomplete or
+// malformed lists before changing the current topology.
+static bool SoundockSetTopology(const void *bytes, size_t size)
+{
+    if (!bytes || !size || size % sizeof(uint64_t))
+        return false;
+    const size_t count = size / sizeof(uint64_t);
+    if (count > SOUNDOCK_MAX_INPUTS)
+        return false;
+    for (size_t i = 0u; i < count; ++i)
     {
-        if (gState.app != NULL && gState.app != peer)
-        {
-            SoundockSendError(peer, "an app client is already connected");
-            xpc_connection_cancel(peer);
+        uint64_t key;
+        memcpy(&key, (const char *)bytes + i * sizeof(key), sizeof(key));
+        if (key != i + 1u)
+            return false;
+    }
+    for (size_t i = 0u; i < count; ++i)
+        gDeviceKeys[i] = i + 1u;
+    gDeviceCount = count;
+    return true;
+}
+
+static void SoundockSendTopology(void)
+{
+    if (!gApp)
+        return;
+    const uint64_t primary = SOUNDOCK_CONTROL_DEFAULT_DEVICE;
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
+    xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
+                              SOUNDOCK_CONTROL_COMMAND_TOPOLOGY);
+    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_VERSION,
+                              SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+    xpc_dictionary_set_data(message, SOUNDOCK_CONTROL_KEY_DEVICES,
+                            gDeviceCount ? gDeviceKeys : &primary,
+                            gDeviceCount ? gDeviceCount * sizeof(primary) : sizeof(primary));
+    xpc_connection_send_message(gApp, message);
+    xpc_release(message);
+}
+
+static bool SoundockCreateBank(SoundockControlDevice *device, uint64_t generation)
+{
+    size_t size = SoundockRouteBankSize(device->consumers.count);
+    const long page = sysconf(_SC_PAGESIZE);
+    if (!size || page <= 0)
+        return false;
+    size = (size + (size_t)page - 1u) & ~((size_t)page - 1u);
+    void *bank = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    if (bank == MAP_FAILED)
+        return false;
+    SoundockConsumerSnapshot snapshot = device->consumers;
+    snapshot.generation = generation;
+    if (!SoundockRouteBankInitialize(bank, size, snapshot))
+    {
+        munmap(bank, size);
+        return false;
+    }
+    xpc_object_t memory = xpc_shmem_create(bank, size);
+    if (!memory)
+    {
+        munmap(bank, size);
+        return false;
+    }
+    device->bank = bank;
+    device->size = size;
+    device->memory = memory;
+    return true;
+}
+
+static void SoundockSendConfigurations(xpc_connection_t peer, size_t count)
+{
+    if (!peer)
+        return;
+    xpc_object_t banks = xpc_array_create(NULL, 0u);
+    const uint64_t primary = SOUNDOCK_CONTROL_DEFAULT_DEVICE;
+    for (size_t i = 0u; i < count; ++i)
+    {
+        SoundockControlDevice *device = &gDevices[i];
+        xpc_object_t entry = xpc_dictionary_create(NULL, NULL, 0u);
+        xpc_dictionary_set_string(entry, SOUNDOCK_CONTROL_KEY_COMMAND,
+                                  SOUNDOCK_CONTROL_COMMAND_CONFIGURE);
+        xpc_dictionary_set_uint64(entry, SOUNDOCK_CONTROL_KEY_VERSION,
+                                  SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+        xpc_dictionary_set_uint64(entry, SOUNDOCK_CONTROL_KEY_DEVICE, i + 1u);
+        xpc_dictionary_set_data(entry, SOUNDOCK_CONTROL_KEY_DEVICES,
+                                gDeviceCount ? gDeviceKeys : &primary,
+                                gDeviceCount ? gDeviceCount * sizeof(primary) : sizeof(primary));
+        xpc_dictionary_set_uint64(entry, SOUNDOCK_CONTROL_KEY_GENERATION, gGeneration);
+        xpc_dictionary_set_uint64(entry, SOUNDOCK_CONTROL_KEY_MAPPED_SIZE, device->size);
+        xpc_dictionary_set_uint64(entry, SOUNDOCK_CONTROL_KEY_REVISION, device->consumers.revision);
+        xpc_dictionary_set_value(entry, SOUNDOCK_CONTROL_KEY_ROUTES, device->memory);
+        xpc_array_append_value(banks, entry);
+        xpc_release(entry);
+    }
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
+    xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
+                              SOUNDOCK_CONTROL_COMMAND_CONFIGURE);
+    xpc_dictionary_set_value(message, SOUNDOCK_CONTROL_KEY_BANKS, banks);
+    xpc_connection_send_message(peer, message);
+    xpc_release(message);
+    xpc_release(banks);
+}
+
+static void SoundockRebuildAll(void)
+{
+    if (!gApp || gDriverRejected)
+        return;
+    for (size_t i = 0u; i < SOUNDOCK_MAX_INPUTS; ++i)
+        if (gDevices[i].bank)
             return;
-        }
-        if (gState.app == NULL)
-        {
-            gState.app = xpc_retain(peer);
-            if (!gState.consumers.revision)
-                gState.consumers.revision = 1;
-            if (gState.consumers.revision && !SoundockCreateRing())
-            {
-                SoundockSendError(peer, "unable to create shared ring");
-                SoundockReleaseConnection(&gState.app);
+    const size_t count = gDriver ? gDeviceCount : 1u;
+    if (!count)
+        return;
+    if (gDriver)
+    {
+        for (size_t i = 0u; i < SOUNDOCK_MAX_INPUTS; ++i)
+            if ((i < count && (!gDevices[i].registered || !gDevices[i].roster_received)) ||
+                (i >= count && gDevices[i].registered))
                 return;
-            }
-        }
-        SoundockSendConfiguration(gState.app);
-        SoundockSendConfiguration(gState.driver);
     }
+    else if (!gDevices[0].consumers.revision)
+        gDevices[0].consumers.revision = 1u;
+    if (!gGeneration)
+    {
+        arc4random_buf(&gGeneration, sizeof(gGeneration));
+        gGeneration &= UINT64_MAX >> 1u;
+    }
+    if (gGeneration == UINT64_MAX)
+        return;
+    ++gGeneration;
+    for (size_t i = 0u; i < count; ++i)
+        if (!SoundockCreateBank(&gDevices[i], gGeneration))
+        {
+            SoundockRevokeAll();
+            SoundockSendError(gApp, "unable to create shared rings");
+            return;
+        }
+    SoundockSendConfigurations(gDriver, count);
+    SoundockSendConfigurations(gApp, count);
+}
+
+static void SoundockClearDriver(void)
+{
+    SoundockReleaseConnection(&gDriver);
+    gDeviceCount = 0u;
+    gDriverRejected = false;
+    for (size_t i = 0u; i < SOUNDOCK_MAX_INPUTS; ++i)
+    {
+        memset(&gDevices[i].consumers, 0, sizeof(gDevices[i].consumers));
+        gDevices[i].registered = false;
+        gDevices[i].roster_received = false;
+    }
+}
+
+static bool SoundockValidRoster(const SoundockConsumerSnapshot *snapshot)
+{
+    if (!snapshot->revision || snapshot->count > SOUNDOCK_MAX_CLIENTS)
+        return false;
+    for (unsigned i = 0u; i < snapshot->count; ++i)
+    {
+        if (!snapshot->clients[i].client_id || snapshot->clients[i].pid <= 0 ||
+            !snapshot->clients[i].incarnation)
+            return false;
+        for (unsigned j = 0u; j < i; ++j)
+            if (snapshot->clients[i].client_id == snapshot->clients[j].client_id)
+                return false;
+    }
+    return true;
 }
 
 static void SoundockHandleMessage(xpc_connection_t peer, xpc_object_t event)
 {
     if (xpc_get_type(event) != XPC_TYPE_DICTIONARY)
     {
-        if (event == XPC_ERROR_CONNECTION_INVALID || event == XPC_ERROR_TERMINATION_IMMINENT)
+        if ((event == XPC_ERROR_CONNECTION_INVALID || event == XPC_ERROR_TERMINATION_IMMINENT) &&
+            (peer == gApp || peer == gDriver))
         {
-            if (peer == gState.app)
-            {
-                SoundockSendRevoke(gState.driver);
-                SoundockReleaseConnection(&gState.app);
-                SoundockDestroyRing();
-            }
-            if (peer == gState.driver)
-            {
-                SoundockReleaseConnection(&gState.driver);
-                memset(&gState.consumers, 0, sizeof(gState.consumers));
-                SoundockSendRevoke(gState.app);
-                SoundockDestroyRing();
-            }
+            SoundockRevokeAll();
+            if (peer == gApp)
+                SoundockReleaseConnection(&gApp);
+            if (peer == gDriver)
+                SoundockClearDriver();
+            SoundockSendTopology();
+            SoundockRebuildAll();
         }
         return;
     }
-
     const char *command = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_COMMAND);
-    if (command && strcmp(command, SOUNDOCK_CONTROL_COMMAND_CONSUMERS) == 0)
+    const uint64_t key = xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_DEVICE);
+    if (!command || !key || key > SOUNDOCK_MAX_INPUTS)
+        return;
+    SoundockControlDevice *device = &gDevices[key - 1u];
+    if (strcmp(command, SOUNDOCK_CONTROL_COMMAND_HELLO) == 0)
     {
-        size_t size = 0;
-        const void *data = xpc_dictionary_get_data(event, SOUNDOCK_CONTROL_KEY_CONSUMERS, &size);
-        if (peer != gState.driver ||
-            xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) !=
-                SOUNDOCK_CONTROL_PROTOCOL_VERSION ||
-            !data || size != sizeof(SoundockConsumerSnapshot))
+        const char *role = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_ROLE);
+        if (!role || xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) !=
+                         SOUNDOCK_CONTROL_PROTOCOL_VERSION ||
+            !SoundockRoleAllowed(peer, role))
         {
-            SoundockSendError(peer, "invalid consumer roster");
+            SoundockSendError(peer, "invalid control handshake");
+            xpc_connection_cancel(peer);
             return;
         }
+        if (!strcmp(role, SOUNDOCK_CONTROL_ROLE_APP))
+        {
+            if (key != SOUNDOCK_CONTROL_DEFAULT_DEVICE || (gApp && gApp != peer) || peer == gDriver)
+            {
+                SoundockSendError(peer, "app session already connected");
+                xpc_connection_cancel(peer);
+                return;
+            }
+            if (!gApp)
+            {
+                SoundockRevokeAll();
+                gApp = xpc_retain(peer);
+            }
+            SoundockSendTopology();
+            if (gDevices[0].memory)
+                SoundockSendConfigurations(gApp, gDriver ? gDeviceCount : 1u);
+            else
+                SoundockRebuildAll();
+            return;
+        }
+        if (strcmp(role, SOUNDOCK_CONTROL_ROLE_DRIVER) || (gDriver && gDriver != peer) ||
+            peer == gApp)
+        {
+            SoundockSendError(peer, "driver session already connected");
+            xpc_connection_cancel(peer);
+            return;
+        }
+        if (key == SOUNDOCK_CONTROL_DEFAULT_DEVICE)
+        {
+            size_t size = 0u;
+            const void *data = xpc_dictionary_get_data(event, SOUNDOCK_CONTROL_KEY_DEVICES, &size);
+            const size_t previous = gDeviceCount;
+            if (!SoundockSetTopology(data, size))
+            {
+                SoundockRevokeAll();
+                if (!gDriver)
+                    gDriver = xpc_retain(peer);
+                gDriverRejected = true;
+                SoundockSendError(peer, "invalid driver topology");
+                xpc_connection_cancel(peer);
+                return;
+            }
+            if (previous != gDeviceCount)
+                SoundockRevokeAll();
+        }
+        if (!gDriver)
+            gDriver = xpc_retain(peer);
+        if (!device->registered)
+        {
+            SoundockRevokeAll();
+            memset(&device->consumers, 0, sizeof(device->consumers));
+            device->registered = true;
+            device->roster_received = false;
+        }
+        SoundockSendTopology();
+        if (gDevices[0].memory)
+            SoundockSendConfigurations(gDriver, gDeviceCount);
+        else
+            SoundockRebuildAll();
+        return;
+    }
+    if (!strcmp(command, SOUNDOCK_CONTROL_COMMAND_TOPOLOGY) && peer == gDriver &&
+        key == SOUNDOCK_CONTROL_DEFAULT_DEVICE)
+    {
+        size_t size = 0u;
+        const void *data = xpc_dictionary_get_data(event, SOUNDOCK_CONTROL_KEY_DEVICES, &size);
+        SoundockRevokeAll();
+        if (xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) !=
+                SOUNDOCK_CONTROL_PROTOCOL_VERSION || !SoundockSetTopology(data, size))
+        {
+            gDriverRejected = true;
+            SoundockSendError(peer, "invalid driver topology");
+            xpc_connection_cancel(peer);
+            return;
+        }
+        SoundockSendTopology();
+        SoundockRebuildAll();
+        return;
+    }
+    if (!strcmp(command, SOUNDOCK_CONTROL_COMMAND_GOODBYE))
+    {
+        if (peer == gApp && key == SOUNDOCK_CONTROL_DEFAULT_DEVICE)
+        {
+            SoundockRevokeAll();
+            SoundockReleaseConnection(&gApp);
+        }
+        else if (peer == gDriver && device->registered)
+        {
+            SoundockRevokeAll();
+            memset(&device->consumers, 0, sizeof(device->consumers));
+            device->registered = false;
+            device->roster_received = false;
+            SoundockRebuildAll();
+        }
+        return;
+    }
+    if (!strcmp(command, SOUNDOCK_CONTROL_COMMAND_CONSUMERS) && peer == gDriver &&
+        device->registered)
+    {
+        size_t size = 0u;
+        const void *data = xpc_dictionary_get_data(event, SOUNDOCK_CONTROL_KEY_CONSUMERS, &size);
+        if (!data || size != sizeof(SoundockConsumerSnapshot) ||
+            xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) !=
+                SOUNDOCK_CONTROL_PROTOCOL_VERSION)
+            return;
         SoundockConsumerSnapshot snapshot;
         memcpy(&snapshot, data, sizeof(snapshot));
-        if (!snapshot.revision || snapshot.revision <= gState.consumers.revision ||
-            snapshot.count > SOUNDOCK_MAX_CLIENTS)
+        if (!SoundockValidRoster(&snapshot) ||
+            (device->roster_received && snapshot.revision <= device->consumers.revision))
             return;
-        for (unsigned i = 0; i < snapshot.count; i++)
-        {
-            if (!snapshot.clients[i].client_id || snapshot.clients[i].pid <= 0 ||
-                !snapshot.clients[i].incarnation)
-                return;
-            for (unsigned j = 0; j < i; j++)
-                if (snapshot.clients[i].client_id == snapshot.clients[j].client_id)
-                    return;
-        }
-        SoundockDestroyRing();
-        SoundockSendRevoke(gState.app);
-        SoundockSendRevoke(gState.driver);
-        gState.consumers = snapshot;
-        if (gState.app && SoundockCreateRing())
-        {
-            SoundockSendConfiguration(gState.driver);
-            SoundockSendConfiguration(gState.app);
-        }
+        SoundockRevokeAll();
+        device->consumers = snapshot;
+        device->roster_received = true;
+        SoundockRebuildAll();
         return;
     }
-    if (command != NULL && strcmp(command, SOUNDOCK_CONTROL_COMMAND_RESET_GENERATION) == 0)
+    if (!strcmp(command, SOUNDOCK_CONTROL_COMMAND_RESET_GENERATION) &&
+        peer == gApp && key == SOUNDOCK_CONTROL_DEFAULT_DEVICE)
     {
-        if (peer != gState.app)
-        {
-            SoundockSendError(peer, "only the app may reset the audio generation");
-            return;
-        }
-        SoundockSendRevoke(gState.app);
-        SoundockSendRevoke(gState.driver);
-        if (!SoundockCreateRing())
-        {
-            SoundockSendError(peer, "unable to reset shared ring");
-            return;
-        }
-        SoundockSendConfiguration(gState.app);
-        SoundockSendConfiguration(gState.driver);
+        SoundockRevokeAll();
+        SoundockRebuildAll();
         return;
     }
-    const char *role = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_ROLE);
-    const uint64_t version = xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION);
-    if (command == NULL || strcmp(command, SOUNDOCK_CONTROL_COMMAND_HELLO) != 0 || role == NULL ||
-        version != SOUNDOCK_CONTROL_PROTOCOL_VERSION)
+    if ((!strcmp(command, SOUNDOCK_CONTROL_COMMAND_ADD_DEVICE) ||
+         !strcmp(command, SOUNDOCK_CONTROL_COMMAND_REMOVE_LAST_DEVICE)) &&
+        peer == gApp && gDriver && key == SOUNDOCK_CONTROL_DEFAULT_DEVICE &&
+        xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) ==
+            SOUNDOCK_CONTROL_PROTOCOL_VERSION)
     {
-        SoundockSendError(peer, "invalid control handshake");
-        return;
+        xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0u);
+        xpc_dictionary_set_string(request, SOUNDOCK_CONTROL_KEY_COMMAND, command);
+        xpc_dictionary_set_uint64(request, SOUNDOCK_CONTROL_KEY_VERSION,
+                                  SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+        xpc_dictionary_set_uint64(request, SOUNDOCK_CONTROL_KEY_DEVICE, key);
+        xpc_connection_send_message(gDriver, request);
+        xpc_release(request);
     }
-    SoundockRegisterPeer(peer, role);
 }
 
 static void SoundockAcceptConnection(xpc_connection_t peer)
 {
-    // Accepted peers do not inherit the listener queue. Serialize all access to
-    // gState, including app resets racing driver registration/disconnection.
     xpc_connection_set_target_queue(peer, dispatch_get_main_queue());
     xpc_connection_set_event_handler(peer, ^(xpc_object_t event) {
+        dispatch_assert_queue(dispatch_get_main_queue());
         SoundockHandleMessage(peer, event);
     });
     xpc_connection_activate(peer);
@@ -347,20 +483,14 @@ static void SoundockAcceptConnection(xpc_connection_t peer)
 
 int main(void)
 {
-    gState.generation = 0u;
     xpc_connection_t listener =
         xpc_connection_create_mach_service(SOUNDOCK_CONTROL_SERVICE_NAME, dispatch_get_main_queue(),
                                            XPC_CONNECTION_MACH_SERVICE_LISTENER);
-    if (listener == NULL)
-    {
+    if (!listener)
         return EXIT_FAILURE;
-    }
-
     xpc_connection_set_event_handler(listener, ^(xpc_object_t event) {
         if (xpc_get_type(event) == XPC_TYPE_CONNECTION)
-        {
             SoundockAcceptConnection((xpc_connection_t)event);
-        }
     });
     xpc_connection_activate(listener);
     dispatch_main();

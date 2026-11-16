@@ -94,6 +94,33 @@ class LiveQualityAnalyzerTests(unittest.TestCase):
             "discard": "4", "write": "10", "read": "8",
         })
 
+    def test_input_metrics_remain_separate_when_order_changes(self):
+        values = [{"source": "marker", "unix_time": 1, "event": "start", "phase": "p"}]
+        for time, inputs in (
+            (2, [(1, 100), (2, 1000)]),
+            (3, [(2, 1200), (1, 150)]),
+        ):
+            values.append({
+                "source": "soundock-app",
+                "unix_time": time,
+                "inputs": [
+                    {"device_key": key, "common_mix": {"frames": frames}}
+                    for key, frames in inputs
+                ],
+            })
+        values.append({"source": "marker", "unix_time": 4, "event": "end", "phase": "p"})
+        with tempfile.TemporaryDirectory() as temporary:
+            path = pathlib.Path(temporary) / "timeline.jsonl"
+            path.write_text("\n".join(json.dumps(value) for value in values))
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(ANALYZER.main(["analyzer", str(path)]), 0)
+        rows = {row[1]: row for row in
+                (line.split("\t") for line in output.getvalue().splitlines())
+                if len(row) > 2 and row[1].startswith("input:")}
+        self.assertEqual(rows["input:1:common_mix"][2], "50")
+        self.assertEqual(rows["input:2:common_mix"][2], "200")
+
 
 if __name__ == "__main__":
     unittest.main()

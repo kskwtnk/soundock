@@ -79,24 +79,7 @@ struct AudioDeviceService {
     }
 
     func devices() throws -> [AudioDevice] {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var byteCount: UInt32 = 0
-        try check(
-            AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &byteCount),
-            "Reading the audio device list size"
-        )
-
-        let count = Int(byteCount) / MemoryLayout<AudioDeviceID>.size
-        var ids = Array(repeating: AudioDeviceID(kAudioObjectUnknown), count: count)
-        try check(
-            AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &byteCount, &ids),
-            "Reading the audio device list"
-        )
-
+        let ids = try deviceIDs()
         return ids.compactMap { id in
             guard let uid = try? stringProperty(id, kAudioDevicePropertyDeviceUID) else {
                 return nil
@@ -116,6 +99,48 @@ struct AudioDeviceService {
             return AudioDevice(id: id, uid: uid, name: name, inputChannels: inputChannels)
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    // Count actual HAL devices, not a manifest announced before publication.
+    func virtualDeviceCount() throws -> Int {
+        try deviceIDs().reduce(into: 0) { count, id in
+            guard let uid = try? stringProperty(id, kAudioDevicePropertyDeviceUID) else { return }
+            if uid == Self.virtualDeviceUID {
+                count += 1
+                return
+            }
+            let prefix = Self.virtualDeviceUID + "."
+            guard uid.hasPrefix(prefix) else { return }
+            let suffix = String(uid.dropFirst(prefix.count))
+            guard let number = UInt64(suffix), number >= 2, String(number) == suffix else { return }
+            count += 1
+        }
+    }
+
+    private func deviceIDs() throws -> [AudioDeviceID] {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var byteCount: UInt32 = 0
+        try check(
+            AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &byteCount),
+            "Reading the audio device list size"
+        )
+
+        let count = Int(byteCount) / MemoryLayout<AudioDeviceID>.size
+        var ids = Array(repeating: AudioDeviceID(kAudioObjectUnknown), count: count)
+        try check(
+            AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &byteCount, &ids),
+            "Reading the audio device list"
+        )
+
+        guard byteCount % UInt32(MemoryLayout<AudioDeviceID>.size) == 0,
+              Int(byteCount) <= ids.count * MemoryLayout<AudioDeviceID>.size else {
+            throw AudioDeviceError.malformedProperty("device list")
+        }
+        return Array(ids.prefix(Int(byteCount) / MemoryLayout<AudioDeviceID>.size))
     }
 
     func virtualDeviceIsInstalled() -> Bool {

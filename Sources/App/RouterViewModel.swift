@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import CoreAudio
+import Darwin
 import Foundation
 
 #if DEBUG
@@ -47,9 +48,11 @@ struct AudioRouteStatus {
     var lastError: OSStatus = noErr
     var inputDeviceID: AudioDeviceID = kAudioObjectUnknown
     var inputSampleRate = 0.0
+    var captureWarning: String?
 #if DEBUG
     var capture = SoundockCaptureDiagnosticsSnapshot()
     var captureAvailable = false
+    var captures: [(key: UInt64, available: Bool, snapshot: SoundockCaptureDiagnosticsSnapshot)] = []
     var microphone: SoundockRealtimeSnapshot?
 #endif
 }
@@ -60,13 +63,15 @@ final class AudioRouteController: @unchecked Sendable {
     // Sendable is unchecked because these resources are confined to routeQueue.
     private let queue: DispatchQueue
     private let resolveInput: (String) throws -> SoundockInputConfiguration?
+    private let observeProcesses: () throws -> [SoundockProcessObservation]
     private let inputRouter = AudioInputRouter()
     private var ringClient = SoundockAppRingClientCreate()
-    private var captureRoutes: OpaquePointer?
+    private var deviceClients: [UInt64: OpaquePointer] = [:]
+    private var inputGraph: OpaquePointer?
+    private var activeProcessPlan: SoundockProcessRoutingPlan?
     private var activeInput: SoundockInputConfiguration?
     private var activeCaptureAll = true
     private var activeGeneration: UInt64 = 0
-    private var activeRevision: UInt64 = 0
     private var configured = false
     private var retryAfter = 0.0
     private var retryRevision: UInt64 = 0
@@ -77,18 +82,28 @@ final class AudioRouteController: @unchecked Sendable {
     init(queue: DispatchQueue,
          resolveInput: @escaping (String) throws -> SoundockInputConfiguration? = {
              try AudioDeviceService().inputConfiguration(forUID: $0)
+         },
+         observeProcesses: @escaping () throws -> [SoundockProcessObservation] = {
+             guard #available(macOS 14.2, *) else {
+                 throw SoundockProcessObservationError.unavailable(kAudioHardwareUnsupportedOperationError)
+             }
+             return try SoundockProcessObservationProvider().observe()
          }) {
         self.queue = queue
         self.resolveInput = resolveInput
-        captureRoutes = SoundockCaptureRoutesCreate(ringClient)
+        self.observeProcesses = observeProcesses
+        if let ringClient {
+            deviceClients[SoundockAppRingClientGetDeviceKey(ringClient)] = ringClient
+        }
     }
 
     func shutdown() {
         dispatchPrecondition(condition: .onQueue(queue))
-        inputRouter.stop()
-        SoundockCaptureRoutesDestroy(captureRoutes)
-        captureRoutes = nil
-        SoundockAppRingClientDestroy(ringClient)
+        stop(revoke: false)
+        for client in deviceClients.values {
+            SoundockAppRingClientDestroy(client)
+        }
+        deviceClients.removeAll()
         ringClient = nil
     }
 
@@ -97,15 +112,72 @@ final class AudioRouteController: @unchecked Sendable {
         _ = SoundockAppRingClientStart(ringClient)
     }
 
+    func requestAdditionalInput() -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        return SoundockAppRingClientRequestAddDevice(ringClient)
+    }
+
+    func requestRemoveLastInput() -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        return SoundockAppRingClientRequestRemoveLastDevice(ringClient)
+    }
+
     private func stop(revoke: Bool) {
+        // Close the sole multi-device producer before requesting a generation
+        // reset; the primary input may be idle while other inputs are active.
         if revoke && configured {
             // Invalidate once before draining the old producer, never in a
             // recurring failure handler. A new mapping arrives asynchronously.
             _ = SoundockAppRingClientRequestGenerationReset(ringClient)
         }
         inputRouter.stop()
-        SoundockCaptureRoutesStop(captureRoutes)
+        SoundockInputCaptureGraphDestroy(inputGraph)
+        inputGraph = nil
+        activeProcessPlan = nil
         configured = false
+        status.captureWarning = nil
+    }
+
+    // The helper announces its full device manifest before it can publish any
+    // bank. Open the corresponding app endpoints first; waiting for a bank
+    // before opening them would deadlock multi-device startup.
+    private func reconcileDeviceClients(_ primary: OpaquePointer) -> [UInt64]? {
+        var required = 0
+        _ = SoundockAppRingClientCopyDeviceManifest(primary, nil, 0, &required)
+        guard required > 0 else { return nil }
+        var devices = [UInt64](repeating: 0, count: required)
+        var copied = 0
+        let copiedManifest = devices.withUnsafeMutableBufferPointer { buffer in
+            SoundockAppRingClientCopyDeviceManifest(
+                primary, buffer.baseAddress, buffer.count, &copied)
+        }
+        guard copiedManifest, copied == devices.count,
+              devices.contains(SoundockAppRingClientGetDeviceKey(primary)) else {
+            return nil
+        }
+        let desired = Set(devices)
+        if desired != Set(deviceClients.keys) {
+            // Helper revocation precedes topology announcements. Stop and
+            // drain callbacks before destroying any client they could hold.
+            stop(revoke: false)
+            for key in deviceClients.keys.filter({ !desired.contains($0) }) {
+                if let old = deviceClients.removeValue(forKey: key) {
+                    SoundockAppRingClientDestroy(old)
+                }
+            }
+            for key in devices where deviceClients[key] == nil {
+                guard let client = SoundockAppRingClientCreateForDevice(key) else {
+                    return nil
+                }
+                deviceClients[key] = client
+                _ = SoundockAppRingClientStart(client)
+            }
+        }
+        for client in deviceClients.values
+            where SoundockAppRingClientGetState(client) == kSoundockAppRingClientFailed {
+            _ = SoundockAppRingClientStart(client)
+        }
+        return devices
     }
 
     func update(_ selection: AudioRouteSelection) -> AudioRouteStatus {
@@ -116,7 +188,14 @@ final class AudioRouteController: @unchecked Sendable {
         }
         updateRoutes(selection)
 #if DEBUG
-        status.captureAvailable = SoundockCaptureRoutesGetDiagnostics(captureRoutes, &status.capture)
+        status.captureAvailable = SoundockInputCaptureGraphGetDiagnostics(inputGraph, &status.capture)
+        status.captures = (0..<SoundockInputCaptureGraphGetDestinationCount(inputGraph)).map { index in
+            var key: UInt64 = 0
+            var snapshot = SoundockCaptureDiagnosticsSnapshot()
+            let available = SoundockInputCaptureGraphGetDestinationDiagnostics(
+                inputGraph, index, &key, &snapshot)
+            return (key: key, available: available, snapshot: snapshot)
+        }
         status.microphone = inputRouter.diagnosticsSnapshot()
 #endif
         return status
@@ -132,19 +211,34 @@ final class AudioRouteController: @unchecked Sendable {
             status = AudioRouteStatus()
             return
         }
+        guard let devices = reconcileDeviceClients(ringClient) else {
+            stop(revoke: false)
+            if SoundockAppRingClientGetState(ringClient) == kSoundockAppRingClientFailed {
+                _ = SoundockAppRingClientStart(ringClient)
+            }
+            status.state = .connecting
+            return
+        }
         guard selection.permissionGranted else {
             stop(revoke: true)
             failureGate.clear()
             status.state = .permissionDenied
             return
         }
-        var consumers = SoundockConsumerSnapshot()
-        guard SoundockAppRingClientGetState(ringClient) == kSoundockAppRingClientConnected,
-              SoundockAppRingClientCopyConsumers(ringClient, &consumers) else {
-            stop(revoke: false)
-            if SoundockAppRingClientGetState(ringClient) == kSoundockAppRingClientFailed {
-                _ = SoundockAppRingClientStart(ringClient)
+        let clients: [OpaquePointer?] = devices.map { deviceClients[$0] }
+        var snapshots = [SoundockConsumerSnapshot](
+            repeating: SoundockConsumerSnapshot(), count: devices.count)
+        var topologyGeneration: UInt64 = 0
+        let topologyReady = clients.withUnsafeBufferPointer { clientBuffer in
+            snapshots.withUnsafeMutableBufferPointer { snapshotBuffer in
+                SoundockAppRingClientCopyTopology(
+                    clientBuffer.baseAddress, clientBuffer.count,
+                    snapshotBuffer.baseAddress, &topologyGeneration)
             }
+        }
+        guard topologyReady,
+              devices.contains(SoundockAppRingClientGetDeviceKey(ringClient)) else {
+            stop(revoke: false)
             status.state = .connecting
             return
         }
@@ -175,14 +269,84 @@ final class AudioRouteController: @unchecked Sendable {
             status.state = .failed(error)
             return
         }
-        let sameSource = activeInput == input && activeCaptureAll == selection.captureAll
-        if configured && sameSource && activeGeneration == consumers.generation {
-            // A transient tap failure may retry, but device-list notifications
-            // caused by our own aggregate must not accelerate that retry.
-            if ProcessInfo.processInfo.systemUptime < retryAfter && activeRevision == consumers.revision { return }
-            if !SoundockCaptureRoutesChanged(captureRoutes) { return }
+        updateInputRoutes(selection, devices: devices, clients: clients, snapshots: snapshots,
+                          generation: topologyGeneration, input: input)
+    }
+
+    private func updateInputRoutes(
+        _ selection: AudioRouteSelection, devices: [UInt64], clients: [OpaquePointer?],
+        snapshots: [SoundockConsumerSnapshot], generation: UInt64,
+        input: SoundockInputConfiguration?
+    ) {
+        if let input {
+            let reason: String?
+            if !input.isAlive { reason = "マイクが接続されていません" }
+            else if !input.sampleRate.isFinite || input.sampleRate <= 0 {
+                reason = "入力のサンプルレートを取得できません"
+            } else if input.channels != 1 && input.channels != 2 {
+                reason = "1または2チャンネルの入力が必要です"
+            } else { reason = nil }
+            if let reason {
+                let error = AudioInputRouterError.unsupportedFormat(reason)
+                failureGate.record(input)
+                inputFailureMessage = error.localizedDescription
+                stop(revoke: true)
+                status.state = .failed(inputFailureMessage)
+                return
+            }
         }
-        if configured && status.state == .running && activeGeneration == consumers.generation {
+        let activeIndices = snapshots.indices.filter { snapshots[$0].count > 0 }
+        if activeIndices.isEmpty {
+            if inputGraph != nil { stop(revoke: false) }
+            activeInput = input
+            activeCaptureAll = selection.captureAll
+            activeGeneration = generation
+            activeProcessPlan = nil
+            configured = true
+            status.failureFlags = 0
+            status.lastError = noErr
+            status.captureWarning = nil
+            status.state = .running
+            return
+        }
+        let activeDevices = activeIndices.map { devices[$0] }
+        let activeClients = activeIndices.map { clients[$0] }
+        var consumers: [SoundockProcessConsumer] = []
+        for index in activeIndices {
+            let snapshot = snapshots[index]
+            let entries = withUnsafeBytes(of: snapshot.clients) {
+                Array($0.bindMemory(to: SoundockConsumer.self).prefix(Int(snapshot.count)))
+            }
+            consumers.append(contentsOf: entries.map {
+                SoundockProcessConsumer(device: devices[index], pid: $0.pid)
+            })
+        }
+        let observations: [SoundockProcessObservation]
+        do {
+            observations = try observeProcesses()
+        } catch {
+            stop(revoke: true)
+            status.failureFlags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS
+            status.state = .unavailable("再生processを確認できません。")
+            return
+        }
+        guard let plan = SoundockProcessRouting.plan(
+            devices: activeDevices, consumers: consumers, processes: observations,
+            captureAll: selection.captureAll) else {
+            stop(revoke: true)
+            status.failureFlags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS
+            status.state = .unavailable("再生processの情報を確認できません。")
+            return
+        }
+        let warning = captureWarning(plan: plan, captureAll: selection.captureAll)
+        let samePlan = activeProcessPlan?.sources == plan.sources &&
+            activeProcessPlan?.selection == plan.selection
+        let sameSource = activeInput == input && activeCaptureAll == selection.captureAll
+        if configured && sameSource && samePlan && activeGeneration == generation {
+            status.captureWarning = warning
+            if inputGraph != nil || ProcessInfo.processInfo.systemUptime < retryAfter { return }
+        }
+        if configured && status.state == .running && activeGeneration == generation {
             stop(revoke: true)
             status.state = .connecting
             return
@@ -191,40 +355,85 @@ final class AudioRouteController: @unchecked Sendable {
         status.failureFlags = 0
         status.lastError = noErr
         do {
+            guard let destinationCount = UInt32(exactly: activeClients.count),
+                  let sourceCount = UInt32(exactly: plan.sources.count) else {
+                status.failureFlags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION
+                status.state = .unavailable("音声routeを準備できません。")
+                return
+            }
+            let processIDs = plan.sources.map(\.objectID)
+            let graph = activeClients.withUnsafeBufferPointer { clientBuffer in
+                processIDs.withUnsafeBufferPointer { processBuffer in
+                    plan.selection.withUnsafeBufferPointer { maskBuffer in
+                        SoundockInputCaptureGraphCreate(
+                            clientBuffer.baseAddress, destinationCount, generation,
+                            processBuffer.baseAddress, sourceCount, maskBuffer.baseAddress,
+                            input != nil)
+                    }
+                }
+            }
+            guard let graph else {
+                activeInput = input
+                activeCaptureAll = selection.captureAll
+                activeGeneration = generation
+                activeProcessPlan = plan
+                configured = true
+                retryAfter = ProcessInfo.processInfo.systemUptime + 5
+                status.failureFlags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION
+                status.state = .unavailable("音声routeを準備できません。")
+                return
+            }
+            inputGraph = graph
             if let input {
-                guard input.isAlive else {
-                    throw AudioInputRouterError.unsupportedFormat("マイクが接続されていません")
-                }
-                guard input.sampleRate.isFinite && input.sampleRate > 0 else {
-                    throw AudioInputRouterError.unsupportedFormat("入力のサンプルレートを取得できません")
-                }
-                guard input.channels == 1 || input.channels == 2 else {
-                    throw AudioInputRouterError.unsupportedFormat("1または2チャンネルの入力が必要です")
-                }
-                if consumers.count > 0 {
-                    try inputRouter.prepare(
-                        deviceID: input.deviceID, inputChannels: UInt32(input.channels),
-                        sampleRate: input.sampleRate, writer: SoundockCaptureRoutesWriteMicrophone,
-                        writerContext: UnsafeMutableRawPointer(captureRoutes))
-                }
+                try inputRouter.prepare(
+                    deviceID: input.deviceID, inputChannels: UInt32(input.channels),
+                    sampleRate: input.sampleRate, writer: SoundockInputCaptureGraphWriteMicrophone,
+                    writerContext: UnsafeMutableRawPointer(graph))
             }
-            let ready = SoundockCaptureRoutesConfigure(
-                captureRoutes, input != nil, selection.captureAll)
-            status.failureFlags = SoundockCaptureRoutesGetFailureFlags(captureRoutes)
-            status.lastError = SoundockCaptureRoutesGetLastError(captureRoutes)
-            if ready && consumers.count > 0 && input != nil {
-                try inputRouter.start()
-            } else {
-                inputRouter.stop()
+            guard SoundockInputCaptureGraphStart(graph) else {
+                stop(revoke: false)
+                activeInput = input
+                activeCaptureAll = selection.captureAll
+                activeGeneration = generation
+                activeProcessPlan = plan
+                configured = true
+                retryAfter = ProcessInfo.processInfo.systemUptime + 5
+                status.failureFlags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP
+                status.lastError = kAudioHardwareUnspecifiedError
+                status.state = .unavailable("再生音tapを開始できません。")
+                return
             }
+            // Process objects can change during slow tap creation. No graph
+            // writes until a second identity snapshot agrees with the plan.
+            let confirmed: [SoundockProcessObservation]
+            do {
+                confirmed = try observeProcesses()
+            } catch {
+                stop(revoke: false)
+                status.failureFlags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS
+                status.state = .unavailable("再生processを再確認できません。")
+                return
+            }
+            guard let confirmedPlan = SoundockProcessRouting.plan(
+                devices: activeDevices, consumers: consumers, processes: confirmed,
+                captureAll: selection.captureAll),
+                confirmedPlan.sources == plan.sources,
+                confirmedPlan.selection == plan.selection else {
+                stop(revoke: false)
+                status.state = .connecting
+                return
+            }
+            SoundockInputCaptureGraphActivate(graph)
+            if input != nil { try inputRouter.start() }
             activeInput = input
             activeCaptureAll = selection.captureAll
-            activeGeneration = consumers.generation
-            activeRevision = consumers.revision
+            activeGeneration = generation
+            activeProcessPlan = plan
             configured = true
             failureGate.clear()
-            retryAfter = ready ? 0 : ProcessInfo.processInfo.systemUptime + 5
-            status.state = ready ? .running : .unavailable("システム音声または入力processを利用できません。")
+            retryAfter = 0
+            status.captureWarning = captureWarning(plan: plan, captureAll: selection.captureAll)
+            status.state = .running
         } catch {
             if let input {
                 let permanent: Bool
@@ -238,6 +447,14 @@ final class AudioRouteController: @unchecked Sendable {
             NSLog("Soundock microphone configuration failed: %@ (%@)",
                 error.localizedDescription, String(describing: error))
         }
+    }
+
+    private func captureWarning(plan: SoundockProcessRoutingPlan, captureAll: Bool) -> String? {
+        var messages: [String] = []
+        if plan.omittedUnknown || captureAll {
+            messages.append("関連付けを確認できない再生音は、安全のため入力に含めません。")
+        }
+        return messages.isEmpty ? nil : messages.joined(separator: " ")
     }
 }
 
@@ -269,6 +486,12 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var microphonePermissionState: MicrophonePermissionState = .notDetermined
     @Published private(set) var systemAudioCaptureFailureFlags: UInt32 = 0
     @Published private(set) var systemAudioCaptureLastError: OSStatus = noErr
+    @Published private(set) var captureWarning: String?
+    @Published private(set) var deviceCount = 0
+    @Published private(set) var addingInput = false
+    @Published private(set) var removingInput = false
+    @Published private(set) var addInputError: String?
+    @Published private(set) var removeInputError: String?
     @Published private(set) var errorMessage: String?
 
     @Published var selectedInputUID: String {
@@ -303,6 +526,10 @@ final class RouterViewModel: ObservableObject {
     private var microphonePermissionRequestInFlight = false
     private var refreshTimer: AnyCancellable?
     private var isRefreshingDevices = false
+    private var pendingAddBaseline = 0
+    private var pendingAddDeadline = 0.0
+    private var pendingRemoveBaseline = 0
+    private var pendingRemoveDeadline = 0.0
 #if DEBUG
     private let diagnosticsRecorder = DebugDiagnosticsRecorder()
 #endif
@@ -461,8 +688,10 @@ final class RouterViewModel: ObservableObject {
             let previousDriverInstalled = driverInstalled
             let all = try service.devices()
             let inputs = all.filter { $0.inputChannels > 0 }
+            let publishedDeviceCount = try service.virtualDeviceCount()
             let installed = service.virtualDeviceIsInstalled()
             if inputDevices != inputs { inputDevices = inputs }
+            if deviceCount != publishedDeviceCount { deviceCount = publishedDeviceCount }
             if driverInstalled != installed { driverInstalled = installed }
             isRefreshingDevices = true
             selectFallbacksIfNeeded()
@@ -482,10 +711,71 @@ final class RouterViewModel: ObservableObject {
         configureInputRouter()
     }
 
+    func addInput() {
+        guard driverInstalled, deviceCount > 0, deviceCount < Int(SOUNDOCK_MAX_INPUTS),
+              !addingInput, !removingInput else { return }
+        addingInput = true
+        addInputError = nil
+        pendingAddBaseline = deviceCount
+        pendingAddDeadline = ProcessInfo.processInfo.systemUptime + 30
+        let controller = routeController
+        routeQueue.async { [weak self] in
+            let sent = controller.requestAdditionalInput()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !sent {
+                    self.addingInput = false
+                    self.addInputError = "入力の追加を要求できません。接続状態を確認してください。"
+                } else if self.deviceCount > self.pendingAddBaseline {
+                    self.addingInput = false
+                }
+            }
+        }
+    }
+
+    func removeLastInput() {
+        guard driverInstalled, deviceCount > 2, !addingInput, !removingInput else { return }
+        removingInput = true
+        removeInputError = nil
+        pendingRemoveBaseline = deviceCount
+        pendingRemoveDeadline = ProcessInfo.processInfo.systemUptime + 30
+        let controller = routeController
+        routeQueue.async { [weak self] in
+            let sent = controller.requestRemoveLastInput()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !sent {
+                    self.removingInput = false
+                    self.removeInputError = "入力の削除を要求できません。接続状態を確認してください。"
+                } else if self.deviceCount < self.pendingRemoveBaseline {
+                    self.removingInput = false
+                }
+            }
+        }
+    }
+
 #if DEBUG
     private func recordDiagnostics(_ status: AudioRouteStatus) {
-        let capture = status.capture
-        let captureAvailable = status.captureAvailable
+        var record = Self.captureMetrics(status.capture, available: status.captureAvailable)
+        record["source"] = "soundock-app"
+        record["unix_time"] = Date().timeIntervalSince1970
+        record["router_state"] = String(describing: inputRouterState)
+        record["input_uid"] = selectedInputUID
+        record["input_sample_rate"] = status.inputSampleRate
+        record["inputs"] = status.captures.map { capture in
+            var metrics = Self.captureMetrics(capture.snapshot, available: capture.available)
+            metrics["device_key"] = capture.key
+            return metrics
+        }
+        if !selectedInputUID.isEmpty, let microphone = status.microphone {
+            record["physical_microphone"] = Self.metrics(microphone)
+        }
+        diagnosticsRecorder.append(record)
+    }
+
+    private static func captureMetrics(
+        _ capture: SoundockCaptureDiagnosticsSnapshot, available: Bool
+    ) -> [String: Any] {
         let clients: [[String: Any]] = withUnsafeBytes(of: capture.consumers.clients) { raw in
             Array(raw.bindMemory(to: SoundockConsumer.self).prefix(Int(capture.consumers.count))).map {
                 ["client_id": $0.client_id, "pid": $0.pid, "incarnation": $0.incarnation]
@@ -513,13 +803,8 @@ final class RouterViewModel: ObservableObject {
                 ]
             }
         }
-        var record: [String: Any] = [
-            "source": "soundock-app",
-            "unix_time": Date().timeIntervalSince1970,
-            "capture_available": captureAvailable,
-            "router_state": String(describing: inputRouterState),
-            "input_uid": selectedInputUID,
-            "input_sample_rate": status.inputSampleRate,
+        return [
+            "capture_available": available,
             "generation": capture.consumers.generation,
             "revision": capture.consumers.revision,
             "clients": clients,
@@ -531,10 +816,6 @@ final class RouterViewModel: ObservableObject {
             "app_to_driver_rings": Self.ringMetrics(capture.app_to_driver_rings),
             "app_to_driver_client_rings": clientRings
         ]
-        if !selectedInputUID.isEmpty, let microphone = status.microphone {
-            record["physical_microphone"] = Self.metrics(microphone)
-        }
-        diagnosticsRecorder.append(record)
     }
 
     private static func metrics(_ value: SoundockRealtimeSnapshot) -> [String: Any] {
@@ -560,6 +841,7 @@ final class RouterViewModel: ObservableObject {
             "silent_frames": value.silent_frame_count,
             "max_silent_run_frames": value.maximum_silent_run_frames,
             "large_sample_deltas": value.large_sample_delta_count,
+            "diagnostic_sample_deltas": value.diagnostic_sample_delta_count,
             "max_sample_delta": value.maximum_sample_delta,
             "timestamp_discontinuities": value.sample_time_discontinuity_count,
             "max_timestamp_error_frames": value.maximum_sample_time_error,
@@ -630,6 +912,23 @@ final class RouterViewModel: ObservableObject {
     // Menu tracking must not be interrupted by unchanged polling results.
     func applyVisibleRouteStatus(_ status: AudioRouteStatus) {
         if inputRouterState != status.state { inputRouterState = status.state }
+        if captureWarning != status.captureWarning { captureWarning = status.captureWarning }
+        if addingInput {
+            if deviceCount > pendingAddBaseline {
+                addingInput = false
+            } else if ProcessInfo.processInfo.systemUptime >= pendingAddDeadline {
+                addingInput = false
+                addInputError = "入力の追加を確認できません。接続状態と利用可能な資源を確認してください。"
+            }
+        }
+        if removingInput {
+            if deviceCount < pendingRemoveBaseline {
+                removingInput = false
+            } else if ProcessInfo.processInfo.systemUptime >= pendingRemoveDeadline {
+                removingInput = false
+                removeInputError = "入力を削除できません。最後の入力を使うアプリを終了し、接続状態を確認してください。"
+            }
+        }
         if systemAudioCaptureFailureFlags != status.failureFlags {
             systemAudioCaptureFailureFlags = status.failureFlags
         }

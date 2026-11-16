@@ -22,6 +22,27 @@ struct ContentView: View {
             }
         }
 
+        Button(model.addingInput ? "入力を追加中…" : "入力を追加") {
+            model.addInput()
+        }
+        .disabled(!model.driverInstalled || model.deviceCount == 0 ||
+                  model.deviceCount >= Int(SOUNDOCK_MAX_INPUTS) ||
+                  model.addingInput || model.removingInput)
+        Button(model.removingInput ? "入力を削除中…" : "最後の入力を削除") {
+            model.removeLastInput()
+        }
+        .disabled(!model.driverInstalled || model.deviceCount <= 2 ||
+                  model.addingInput || model.removingInput)
+        if model.deviceCount >= Int(SOUNDOCK_MAX_INPUTS) {
+            Text("入力は最大16台です。")
+        }
+        if let addInputError = model.addInputError {
+            Text("⚠︎ \(addInputError)")
+        }
+        if let removeInputError = model.removeInputError {
+            Text("⚠︎ \(removeInputError)")
+        }
+
         if !actionableStatusMessages.isEmpty || model.errorMessage != nil {
             Divider()
             ForEach(actionableStatusMessages, id: \.self) { message in
@@ -62,6 +83,9 @@ struct ContentView: View {
         }
         if let systemAudioCaptureFailureMessage = model.systemAudioCaptureFailureMessage {
             messages.append(systemAudioCaptureFailureMessage)
+        }
+        if let captureWarning = model.captureWarning {
+            messages.append(captureWarning)
         }
 
         switch model.inputRouterState {

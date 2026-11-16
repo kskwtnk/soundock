@@ -1,6 +1,7 @@
 #include "SoundockDriverControlClient.h"
 
 #include "SoundockControlProtocol.h"
+#include "SoundockControlHub.h"
 
 #include <dispatch/dispatch.h>
 #include <errno.h>
@@ -8,6 +9,7 @@
 #include <os/log.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/proc_info.h>
@@ -15,6 +17,9 @@
 static void SoundockDriverControlClientConnect(SoundockDriverControlClient *client);
 static void SoundockDriverControlClientSendConsumers(SoundockDriverControlClient *client);
 static uint32_t SoundockDriverControlClientDrainObserved(SoundockDriverControlClient *client);
+static SoundockControlHub gDriverControlHub;
+static uint64_t gDriverDevices[SOUNDOCK_MAX_INPUTS];
+static size_t gDriverDeviceCount;
 
 static void SoundockDriverControlClientScheduleRetry(SoundockDriverControlClient *client)
 {
@@ -36,15 +41,22 @@ static void SoundockDriverControlClientScheduleRetry(SoundockDriverControlClient
     }
 }
 
-static void SoundockDriverControlClientSendHello(xpc_connection_t connection)
+static void SoundockDriverControlClientSendHello(
+    xpc_connection_t connection, const SoundockDriverControlClient *client)
 {
-    xpc_object_t hello = xpc_dictionary_create(NULL, NULL, 0u);
-    xpc_dictionary_set_string(hello, SOUNDOCK_CONTROL_KEY_COMMAND, SOUNDOCK_CONTROL_COMMAND_HELLO);
-    xpc_dictionary_set_string(hello, SOUNDOCK_CONTROL_KEY_ROLE, SOUNDOCK_CONTROL_ROLE_DRIVER);
-    xpc_dictionary_set_uint64(hello, SOUNDOCK_CONTROL_KEY_VERSION,
-                              SOUNDOCK_CONTROL_PROTOCOL_VERSION);
-    xpc_connection_send_message(connection, hello);
-    xpc_release(hello);
+    dispatch_sync(gDriverControlHub.queue, ^{
+        xpc_object_t hello = xpc_dictionary_create(NULL, NULL, 0u);
+        xpc_dictionary_set_string(hello, SOUNDOCK_CONTROL_KEY_COMMAND, SOUNDOCK_CONTROL_COMMAND_HELLO);
+        xpc_dictionary_set_string(hello, SOUNDOCK_CONTROL_KEY_ROLE, SOUNDOCK_CONTROL_ROLE_DRIVER);
+        xpc_dictionary_set_uint64(hello, SOUNDOCK_CONTROL_KEY_VERSION,
+                                  SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+        xpc_dictionary_set_uint64(hello, SOUNDOCK_CONTROL_KEY_DEVICE, client->device);
+        if (client->device == SOUNDOCK_CONTROL_DEFAULT_DEVICE)
+            xpc_dictionary_set_data(hello, SOUNDOCK_CONTROL_KEY_DEVICES, gDriverDevices,
+                                    gDriverDeviceCount * sizeof(*gDriverDevices));
+        xpc_connection_send_message(connection, hello);
+        xpc_release(hello);
+    });
 }
 
 static void SoundockDriverControlClientRevoke(SoundockDriverControlClient *client)
@@ -100,9 +112,10 @@ static uint32_t SoundockDriverControlClientPruneDead(
 static void SoundockDriverControlClientPruneAndPublish(
     SoundockDriverControlClient *client)
 {
-    const uint32_t pruned = SoundockDriverControlClientPruneDead(client);
-    const uint32_t observed = SoundockDriverControlClientDrainObserved(client);
-    if (!pruned && !observed)
+    const uint64_t revision = client->registry.revision;
+    (void)SoundockDriverControlClientPruneDead(client);
+    (void)SoundockDriverControlClientDrainObserved(client);
+    if (revision == client->registry.revision)
         return;
     SoundockDriverControlClientRevoke(client);
     SoundockDriverControlClientSendConsumers(client);
@@ -156,16 +169,10 @@ static void SoundockDriverControlClientSendConsumers(SoundockDriverControlClient
                               SOUNDOCK_CONTROL_COMMAND_CONSUMERS);
     xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_VERSION,
                               SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+    xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_DEVICE, client->device);
     xpc_dictionary_set_data(message, SOUNDOCK_CONTROL_KEY_CONSUMERS, &snapshot, sizeof(snapshot));
     xpc_connection_send_message(client->connection, message);
     xpc_release(message);
-}
-
-static bool SoundockDriverControlClientActiveSnapshotEqual(
-    const SoundockConsumerSnapshot *a, const SoundockConsumerSnapshot *b)
-{
-    return a->count == b->count &&
-           memcmp(a->clients, b->clients, sizeof(a->clients)) == 0;
 }
 
 static void SoundockDriverControlClientConfigure(SoundockDriverControlClient *client,
@@ -174,7 +181,8 @@ static void SoundockDriverControlClientConfigure(SoundockDriverControlClient *cl
     uint64_t gen = xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_GENERATION);
     uint64_t rev = xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_REVISION);
     if (xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) !=
-        SOUNDOCK_CONTROL_PROTOCOL_VERSION)
+            SOUNDOCK_CONTROL_PROTOCOL_VERSION ||
+        xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_DEVICE) != client->device)
     {
         SoundockDriverControlClientRevoke(client);
         return;
@@ -202,7 +210,7 @@ static void SoundockDriverControlClientConfigure(SoundockDriverControlClient *cl
     client->last_generation = gen;
     client->routes.bank = bank;
     client->routes.size = size;
-    atomic_store_explicit(&client->routes.gate, 0, memory_order_release);
+    SoundockRouteOpen(&client->routes);
     client->retry_delay_seconds = 1;
 }
 
@@ -243,6 +251,32 @@ static void SoundockDriverControlClientHandleEvent(SoundockDriverControlClient *
     {
         SoundockDriverControlClientRevoke(client);
     }
+    else if (strcmp(command, SOUNDOCK_CONTROL_COMMAND_ADD_DEVICE) == 0 &&
+             client->device == SOUNDOCK_CONTROL_DEFAULT_DEVICE &&
+             xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) ==
+                 SOUNDOCK_CONTROL_PROTOCOL_VERSION &&
+             xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_DEVICE) == client->device &&
+             client->add_device_handler)
+    {
+        client->add_device_handler(client->add_device_context);
+    }
+    else if (strcmp(command, SOUNDOCK_CONTROL_COMMAND_REMOVE_LAST_DEVICE) == 0 &&
+             client->device == SOUNDOCK_CONTROL_DEFAULT_DEVICE &&
+             xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) ==
+                 SOUNDOCK_CONTROL_PROTOCOL_VERSION &&
+             xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_DEVICE) == client->device &&
+             client->remove_last_device_handler)
+    {
+        client->remove_last_device_handler(client->remove_last_device_context);
+    }
+}
+
+static void SoundockDriverControlClientHubEvent(
+    void *owner, xpc_connection_t connection, xpc_object_t event)
+{
+    SoundockDriverControlClient *client = owner;
+    if (!client->stopped && client->connection == connection)
+        SoundockDriverControlClientHandleEvent(client, event);
 }
 
 static void SoundockDriverControlClientConnect(SoundockDriverControlClient *client)
@@ -251,9 +285,9 @@ static void SoundockDriverControlClientConnect(SoundockDriverControlClient *clie
     {
         return;
     }
-    xpc_connection_t connection =
-        xpc_connection_create_mach_service(SOUNDOCK_CONTROL_SERVICE_NAME, client->control_queue,
-                                           XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
+    xpc_connection_t connection = SoundockControlHubAttach(
+        &gDriverControlHub, client, client->device, client->control_queue,
+        SoundockDriverControlClientHubEvent);
     if (connection == NULL)
     {
         SoundockDriverControlClientScheduleRetry(client);
@@ -261,22 +295,55 @@ static void SoundockDriverControlClientConnect(SoundockDriverControlClient *clie
     }
     client->connection = connection;
     client->last_generation = 0;
-    xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
-        // Cancellation of a replaced connection must not revoke a new mapping.
-        if (!client->stopped && client->connection == connection)
-        {
-            SoundockDriverControlClientHandleEvent(client, event);
-        }
-    });
-    xpc_connection_activate(connection);
-    SoundockDriverControlClientSendHello(connection);
+    SoundockDriverControlClientSendHello(connection, client);
     SoundockDriverControlClientSendConsumers(client);
 }
 
 bool SoundockDriverControlClientStart(SoundockDriverControlClient *client)
 {
-    if(client == NULL)return false;
+    return SoundockDriverControlClientStartForDevice(client, SOUNDOCK_CONTROL_DEFAULT_DEVICE);
+}
+
+bool SoundockDriverControlClientStartForDevice(SoundockDriverControlClient *client, uint64_t device)
+{
+    return SoundockDriverControlClientStartWithManifest(client, device, &device, 1u);
+}
+
+static bool SoundockDriverControlClientValidManifest(
+    uint64_t device, const uint64_t *devices, size_t count)
+{
+    if (!device || device > SOUNDOCK_MAX_INPUTS || !devices || !count ||
+        count > SOUNDOCK_MAX_INPUTS)
+        return false;
+    bool found = false;
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (!devices[i] || devices[i] > SOUNDOCK_MAX_INPUTS ||
+            (i && devices[i] <= devices[i - 1u]))
+            return false;
+        if (devices[i] == device)
+            found = true;
+    }
+    return found;
+}
+
+bool SoundockDriverControlClientStartWithManifest(
+    SoundockDriverControlClient *client, uint64_t device, const uint64_t *devices, size_t count)
+{
+    if (!client || !SoundockDriverControlClientValidManifest(device, devices, count))
+        return false;
     memset(client, 0, sizeof(*client));
+    client->device = device;
+    if (device == SOUNDOCK_CONTROL_DEFAULT_DEVICE)
+    {
+        SoundockControlHubInit(&gDriverControlHub);
+        if (!gDriverControlHub.queue)
+            return false;
+        dispatch_sync(gDriverControlHub.queue, ^{
+            memcpy(gDriverDevices, devices, count * sizeof(*devices));
+            gDriverDeviceCount = count;
+        });
+    }
     for (unsigned i = 0; i < SOUNDOCK_MAX_CLIENTS; i++)
         atomic_init(&client->observed_process_input[i], 0u);
     SoundockRouteViewInit(&client->routes);
@@ -284,6 +351,11 @@ bool SoundockDriverControlClientStart(SoundockDriverControlClient *client)
     client->retry_delay_seconds = 1u;
     client->control_queue =
         dispatch_queue_create("com.kskwtnk.soundock.driver-control-client", DISPATCH_QUEUE_SERIAL);
+    if (!client->control_queue)
+    {
+        client->control_queue = NULL;
+        return false;
+    }
     client->retry_timer =
         dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, client->control_queue);
     client->prune_timer =
@@ -318,6 +390,101 @@ bool SoundockDriverControlClientStart(SoundockDriverControlClient *client)
     return true;
 }
 
+bool SoundockDriverControlClientUpdateManifest(
+    SoundockDriverControlClient *client, const uint64_t *devices, size_t count)
+{
+    if (!client || !client->control_queue ||
+        client->device != SOUNDOCK_CONTROL_DEFAULT_DEVICE ||
+        !SoundockDriverControlClientValidManifest(client->device, devices, count))
+        return false;
+    __block bool accepted = false;
+    dispatch_sync(client->control_queue, ^{
+        if (client->stopped)
+            return;
+        dispatch_sync(gDriverControlHub.queue, ^{
+            if (gDriverDeviceCount == count &&
+                memcmp(gDriverDevices, devices, count * sizeof(*devices)) == 0)
+                return;
+            memcpy(gDriverDevices, devices, count * sizeof(*devices));
+            gDriverDeviceCount = count;
+            if (client->connection)
+            {
+                xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
+                xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
+                                          SOUNDOCK_CONTROL_COMMAND_TOPOLOGY);
+                xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_VERSION,
+                                          SOUNDOCK_CONTROL_PROTOCOL_VERSION);
+                xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_DEVICE, client->device);
+                xpc_dictionary_set_data(message, SOUNDOCK_CONTROL_KEY_DEVICES,
+                                        gDriverDevices, count * sizeof(*devices));
+                xpc_connection_send_message(client->connection, message);
+                xpc_release(message);
+            }
+        });
+        accepted = true;
+    });
+    return accepted;
+}
+
+void SoundockDriverControlClientSetAddDeviceHandler(
+    SoundockDriverControlClient *client, void (*handler)(void *), void *context)
+{
+    if (!client || !client->control_queue)
+        return;
+    dispatch_sync(client->control_queue, ^{
+        client->add_device_handler = handler;
+        client->add_device_context = context;
+    });
+}
+
+void SoundockDriverControlClientSetRemoveLastDeviceHandler(
+    SoundockDriverControlClient *client, void (*handler)(void *), void *context)
+{
+    if (!client || !client->control_queue)
+        return;
+    dispatch_sync(client->control_queue, ^{
+        client->remove_last_device_handler = handler;
+        client->remove_last_device_context = context;
+    });
+}
+
+void SoundockDriverControlClientSuspend(SoundockDriverControlClient *client)
+{
+    if (!client || !client->control_queue)
+        return;
+    dispatch_sync(client->control_queue, ^{
+        client->stopped = true;
+        if (client->connection)
+        {
+            xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
+            xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
+                                      SOUNDOCK_CONTROL_COMMAND_GOODBYE);
+            xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_DEVICE, client->device);
+            xpc_connection_send_message(client->connection, message);
+            xpc_release(message);
+        }
+        SoundockControlHubDetach(&gDriverControlHub, client, client->device);
+        if (client->connection)
+        {
+            xpc_release(client->connection);
+            client->connection = NULL;
+        }
+        SoundockDriverControlClientClearObserved(client);
+        SoundockDriverControlClientRevoke(client);
+    });
+    dispatch_sync(client->control_queue, ^{});
+}
+
+void SoundockDriverControlClientResume(SoundockDriverControlClient *client)
+{
+    if (!client || !client->control_queue)
+        return;
+    dispatch_sync(client->control_queue, ^{
+        client->stopped = false;
+        SoundockDriverControlClientConnect(client);
+    });
+}
+
 void SoundockDriverControlClientStop(SoundockDriverControlClient *client)
 {
     if (client == NULL || client->control_queue == NULL)
@@ -326,6 +493,16 @@ void SoundockDriverControlClientStop(SoundockDriverControlClient *client)
     }
     dispatch_sync(client->control_queue, ^{
         client->stopped = true;
+        if (client->connection)
+        {
+            xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0u);
+            xpc_dictionary_set_string(message, SOUNDOCK_CONTROL_KEY_COMMAND,
+                                      SOUNDOCK_CONTROL_COMMAND_GOODBYE);
+            xpc_dictionary_set_uint64(message, SOUNDOCK_CONTROL_KEY_DEVICE, client->device);
+            xpc_connection_send_message(client->connection, message);
+            xpc_release(message);
+        }
+        SoundockControlHubDetach(&gDriverControlHub, client, client->device);
         dispatch_source_cancel(client->retry_timer);
         dispatch_release(client->retry_timer);
         client->retry_timer = NULL;
@@ -334,13 +511,14 @@ void SoundockDriverControlClientStop(SoundockDriverControlClient *client)
         client->prune_timer = NULL;
         if (client->connection != NULL)
         {
-            xpc_connection_cancel(client->connection);
             xpc_release(client->connection);
             client->connection = NULL;
         }
         SoundockDriverControlClientClearObserved(client);
         SoundockDriverControlClientRevoke(client);
     });
+    // Drain any hub event queued before detachment.
+    dispatch_sync(client->control_queue, ^{});
     dispatch_release(client->control_queue);
     client->control_queue = NULL;
 }
@@ -350,6 +528,7 @@ void SoundockDriverControlClientDeviceStarted(SoundockDriverControlClient *clien
     if (!client->control_queue)
         return;
     dispatch_sync(client->control_queue, ^{
+        const uint64_t revision = client->registry.revision;
         const uint32_t pruned = SoundockDriverControlClientPruneDead(client);
         SoundockDriverControlClientClearObserved(client);
         // The HAL lifecycle, not the current roster, determines the run
@@ -361,7 +540,7 @@ void SoundockDriverControlClientDeviceStarted(SoundockDriverControlClient *clien
         os_log_info(OS_LOG_DEFAULT,
                     "Soundock device IO started active %u reset %d pruned %u revision %llu",
                     active.count, reset, pruned, active.revision);
-        if (reset || pruned)
+        if (revision != active.revision)
         {
             SoundockDriverControlClientRevoke(client);
             SoundockDriverControlClientSendConsumers(client);
@@ -374,8 +553,8 @@ void SoundockDriverControlClientAdd(SoundockDriverControlClient *client, uint32_
     if (!client->control_queue)
         return;
     dispatch_sync(client->control_queue, ^{
+        const uint64_t revision = client->registry.revision;
         const uint32_t pruned = SoundockDriverControlClientPruneDead(client);
-        const SoundockConsumerSnapshot before = SoundockRegistrySnapshot(&client->registry);
         if (SoundockRegistryAdd(&client->registry, id, pid))
         {
             int slot = SoundockRegistryFind(&client->registry, id);
@@ -385,13 +564,13 @@ void SoundockDriverControlClientAdd(SoundockDriverControlClient *client, uint32_
             os_log_info(OS_LOG_DEFAULT,
                         "Soundock registered client %u process %d active %u pruned %u revision %llu",
                         id, pid, active.count, pruned, active.revision);
-            if (pruned || !SoundockDriverControlClientActiveSnapshotEqual(&before, &active))
+            if (revision != active.revision)
             {
                 SoundockDriverControlClientRevoke(client);
                 SoundockDriverControlClientSendConsumers(client);
             }
         }
-        else if (pruned)
+        else if (revision != client->registry.revision)
         {
             SoundockDriverControlClientRevoke(client);
             SoundockDriverControlClientSendConsumers(client);
@@ -406,15 +585,14 @@ void SoundockDriverControlClientRemove(SoundockDriverControlClient *client, uint
     if (!client->control_queue)
         return;
     dispatch_sync(client->control_queue, ^{
+        const uint64_t revision = client->registry.revision;
         const uint32_t pruned = SoundockDriverControlClientPruneDead(client);
-        const SoundockConsumerSnapshot before = SoundockRegistrySnapshot(&client->registry);
         const bool removed = SoundockRegistryRemove(&client->registry, id);
         SoundockConsumerSnapshot active = SoundockRegistrySnapshot(&client->registry);
         os_log_info(OS_LOG_DEFAULT,
                     "Soundock removed client %u result %d active %u pruned %u revision %llu",
                     id, removed, active.count, pruned, active.revision);
-        if (pruned || (removed &&
-                       !SoundockDriverControlClientActiveSnapshotEqual(&before, &active)))
+        if (revision != active.revision)
         {
             SoundockDriverControlClientRevoke(client);
             SoundockDriverControlClientSendConsumers(client);
@@ -432,10 +610,9 @@ void SoundockDriverControlClientIO(SoundockDriverControlClient *client, uint32_t
         return;
     }
     dispatch_sync(client->control_queue, ^{
+        const uint64_t revision = client->registry.revision;
         const uint32_t pruned = SoundockDriverControlClientPruneDead(client);
-        const uint64_t before_revision = client->registry.revision;
         const bool accepted = SoundockRegistryIO(&client->registry, id, start);
-        const bool changed = accepted && client->registry.revision != before_revision;
         SoundockConsumerSnapshot active = SoundockRegistrySnapshot(&client->registry);
         os_log_info(OS_LOG_DEFAULT,
                     "Soundock IO action %u client %u result %d active %u pruned %u revision %llu",
@@ -446,7 +623,7 @@ void SoundockDriverControlClientIO(SoundockDriverControlClient *client, uint32_t
                          "Soundock IO action %u client %u rejected: unknown or unbalanced",
                          action, id);
         }
-        if (changed || pruned)
+        if (revision != active.revision)
         {
             SoundockDriverControlClientRevoke(client);
             SoundockDriverControlClientSendConsumers(client);
