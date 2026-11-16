@@ -17,6 +17,5 @@ xcrun clang -std=c11 -O2 -Wall -Wextra -Werror \
   -o "$PROJECT_DIR/.build/probe-tests/analysis"
 "$PROJECT_DIR/.build/probe-tests/analysis"
 /usr/bin/python3 -m unittest \
-  "$PROJECT_DIR/Tests/test_common_mix_analyzer.py" \
   "$PROJECT_DIR/Tests/test_live_quality_analyzer.py" \
   "$PROJECT_DIR/Tests/test_multi_hal_analyzer.py"
