@@ -487,7 +487,7 @@ bool SoundockSystemTapStart(
     return true;
 }
 
-void SoundockSystemTapSetSystemOnlyWriter(
+static void SoundockSystemTapSetSystemOnlyWriter(
     SoundockSystemTap *tap,
     SoundockSystemTapFrameWriter writer,
     void *writer_context,
@@ -504,11 +504,6 @@ void SoundockSystemTapSetSystemOnlyWriter(
     tap->system_only_mixer_control = mixer_control;
 }
 
-OSStatus SoundockSystemTapGetLastError(const SoundockSystemTap *tap)
-{
-    return tap == NULL ? kAudioHardwareUnspecifiedError : tap->last_error;
-}
-
 // Immutable while callbacks run. One inclusive tap produces one common mix;
 // the driver copies its canonical ring block to every client in the cycle.
 typedef struct SoundockCommonCaptureRoute
@@ -523,6 +518,7 @@ typedef struct SoundockCommonCaptureRoute
     float mixed[4096 * 2];
     bool running;
 } SoundockCommonCaptureRoute;
+typedef struct SoundockCaptureRoutes SoundockCaptureRoutes;
 struct SoundockCaptureRoutes
 {
     SoundockRouteView microphone_gate;
@@ -552,7 +548,7 @@ static uint32_t SoundockCaptureForwardCommonMix(
     return SoundockAppRingClientWriteCommon(
         route->client, route->generation, source, frames);
 }
-SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *client)
+static SoundockCaptureRoutes * SoundockCaptureRoutesCreate(SoundockAppRingClient *client)
 {
     SoundockCaptureRoutes *r = calloc(1, sizeof(*r));
     if (r)
@@ -562,7 +558,7 @@ SoundockCaptureRoutes *SoundockCaptureRoutesCreate(SoundockAppRingClient *client
     }
     return r;
 }
-void SoundockCaptureRoutesStop(SoundockCaptureRoutes *r)
+static void SoundockCaptureRoutesStop(SoundockCaptureRoutes *r)
 {
     if (!r)
         return;
@@ -577,7 +573,7 @@ void SoundockCaptureRoutesStop(SoundockCaptureRoutes *r)
     if (had_routes)
         os_log_info(OS_LOG_DEFAULT, "Soundock routes: clients 0, processes 0 (stopped)");
 }
-void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *r)
+static void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *r)
 {
     if (r)
     {
@@ -585,7 +581,7 @@ void SoundockCaptureRoutesDestroy(SoundockCaptureRoutes *r)
         free(r);
     }
 }
-bool SoundockCaptureRoutesGetDiagnostics(
+static bool SoundockCaptureRoutesGetDiagnostics(
     SoundockCaptureRoutes *r,
     SoundockCaptureDiagnosticsSnapshot *snapshot)
 {
@@ -611,7 +607,7 @@ bool SoundockCaptureRoutesGetDiagnostics(
     return tap_ready && mix_ready;
 }
 
-uint32_t SoundockCaptureRoutesWriteMicrophone(void *context, const float *source, uint32_t frames)
+static uint32_t SoundockCaptureRoutesWriteMicrophone(void *context, const float *source, uint32_t frames)
 {
     SoundockCaptureRoutes *r = context;
     if (!r || !source || frames > 4096 || !SoundockRouteEnter(&r->microphone_gate))

@@ -124,7 +124,8 @@ int main(void)
     const uint64_t missing[] = {1u, 3u};
     assert(!SoundockDriverControlClientStartWithManifest(&invalid_client, 1u, unsorted, 2u));
     assert(!SoundockDriverControlClientStartWithManifest(&invalid_client, 2u, missing, 2u));
-    assert(SoundockDriverControlClientStart(&client));
+    const uint64_t default_device = SOUNDOCK_CONTROL_DEFAULT_DEVICE;
+    assert(SoundockDriverControlClientStartWithManifest(&client, default_device, &default_device, 1u));
     SoundockDriverControlClientAdd(&client,100,test_pid);
     SoundockDriverControlClientIO(&client,100,true);
     wait_for(ready);
@@ -183,7 +184,7 @@ int main(void)
     for (unsigned i = 0u; i < 100u; ++i)
     {
         SoundockDriverControlClient *temporary = calloc(1u, sizeof(*temporary));
-        assert(temporary && SoundockDriverControlClientStart(temporary));
+        assert(temporary && SoundockDriverControlClientStartWithManifest(temporary, default_device, &default_device, 1u));
         const uint64_t expanded[] = {1u, 2u};
         assert(SoundockDriverControlClientUpdateManifest(temporary, expanded, 2u));
         SoundockDriverControlClientStop(temporary);

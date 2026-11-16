@@ -41,8 +41,6 @@ _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "observed client IDs must be lock-free
 // Start/Stop are non-realtime operations and must not run on the control queue.
 // Stop drains queued events before returning so the owner may free the
 // client only after all other callbacks using it have also stopped.
-bool SoundockDriverControlClientStart(SoundockDriverControlClient *client);
-bool SoundockDriverControlClientStartForDevice(SoundockDriverControlClient *client, uint64_t device);
 // Logical device clients share one connection. The primary client announces
 // the sorted, complete device list before shared banks are published.
 bool SoundockDriverControlClientStartWithManifest(

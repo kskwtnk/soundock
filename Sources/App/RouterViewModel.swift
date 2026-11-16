@@ -965,9 +965,6 @@ final class RouterViewModel: ObservableObject {
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION != 0 {
             return "システム音声用のrouteを作成できません。Soundockアプリを再起動してください。"
         }
-        if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING != 0 {
-            return "音声routeの共有メモリを準備できません。Soundockアプリを再起動してください。"
-        }
         return nil
     }
 
