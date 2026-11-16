@@ -194,6 +194,22 @@ static void TestIndependentDeviceBanks(void)
     assert(descriptions == previousDescriptions + 2u);
     assert(!tap_exclusive && included_process_count == 1u &&
            included_processes[0] == graphProcesses[0]);
+    assert(SoundockInputCaptureGraphGetDestinationCount(inputGraph) == 2u);
+    assert(SoundockInputCaptureGraphGetDestinationCount(NULL) == 0u);
+    SoundockCaptureDiagnosticsSnapshot diagnostics;
+    uint64_t diagnosticKey = 0u;
+    for (uint32_t i = 0u; i < 2u; ++i)
+    {
+        // A snapshot is populated even before tap/mix statistics are ready.
+        (void)SoundockInputCaptureGraphGetDestinationDiagnostics(
+            inputGraph, i, &diagnosticKey, &diagnostics);
+        assert(diagnosticKey == i + 1u);
+        assert(diagnostics.consumers.generation == 100u);
+        assert(diagnostics.process_count == 1u);
+        assert(diagnostics.process_object_ids[0] == graphProcesses[1u - i]);
+    }
+    assert(!SoundockInputCaptureGraphGetDestinationDiagnostics(
+        inputGraph, 2u, &diagnosticKey, &diagnostics));
     const float graphMic[] = {0.25f, -0.25f, 0.25f, -0.25f};
     assert(SoundockInputCaptureGraphWriteMicrophone(inputGraph, graphMic, 2u) == 0u);
     SoundockInputCaptureGraphActivate(inputGraph);

@@ -798,6 +798,22 @@ bool SoundockInputCaptureGraphGetDiagnostics(
         SoundockCaptureRoutesGetDiagnostics(graph->routes[0], snapshot);
 }
 
+uint32_t SoundockInputCaptureGraphGetDestinationCount(const SoundockInputCaptureGraph *graph)
+{
+    return graph ? graph->destination_count : 0u;
+}
+
+bool SoundockInputCaptureGraphGetDestinationDiagnostics(
+    SoundockInputCaptureGraph *graph, uint32_t index, uint64_t *key,
+    SoundockCaptureDiagnosticsSnapshot *snapshot)
+{
+    if (!graph || index >= graph->destination_count || !key || !snapshot)
+        return false;
+    SoundockCaptureRoutes *routes = graph->routes[index];
+    *key = SoundockAppRingClientGetDeviceKey(routes->client);
+    return SoundockCaptureRoutesGetDiagnostics(routes, snapshot);
+}
+
 void SoundockInputCaptureGraphDestroy(SoundockInputCaptureGraph *graph)
 {
     if (!graph)

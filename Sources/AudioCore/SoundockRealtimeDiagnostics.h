@@ -30,6 +30,7 @@ typedef struct SoundockRealtimeSnapshot {
     uint64_t silent_frame_count;
     uint64_t maximum_silent_run_frames;
     uint64_t large_sample_delta_count;
+    uint64_t diagnostic_sample_delta_count;
     uint64_t sample_time_discontinuity_count;
     double maximum_sample_time_error;
     uint64_t host_time_regression_count;

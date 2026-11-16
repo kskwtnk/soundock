@@ -455,14 +455,14 @@ static void SoundockHandleMessage(xpc_connection_t peer, xpc_object_t event)
         SoundockRebuildAll();
         return;
     }
-    if (!strcmp(command, SOUNDOCK_CONTROL_COMMAND_ADD_DEVICE) &&
+    if ((!strcmp(command, SOUNDOCK_CONTROL_COMMAND_ADD_DEVICE) ||
+         !strcmp(command, SOUNDOCK_CONTROL_COMMAND_REMOVE_LAST_DEVICE)) &&
         peer == gApp && gDriver && key == SOUNDOCK_CONTROL_DEFAULT_DEVICE &&
         xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) ==
             SOUNDOCK_CONTROL_PROTOCOL_VERSION)
     {
         xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0u);
-        xpc_dictionary_set_string(request, SOUNDOCK_CONTROL_KEY_COMMAND,
-                                  SOUNDOCK_CONTROL_COMMAND_ADD_DEVICE);
+        xpc_dictionary_set_string(request, SOUNDOCK_CONTROL_KEY_COMMAND, command);
         xpc_dictionary_set_uint64(request, SOUNDOCK_CONTROL_KEY_VERSION,
                                   SOUNDOCK_CONTROL_PROTOCOL_VERSION);
         xpc_dictionary_set_uint64(request, SOUNDOCK_CONTROL_KEY_DEVICE, key);

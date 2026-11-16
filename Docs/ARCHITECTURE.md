@@ -43,6 +43,10 @@ bundleで対応付けられないprocessは推測せず、同一ブラウザ音�
 - 初期状態で2台の入力専用deviceを公開し、利用者が入力を追加できる
   - 各deviceは1本のstreamを持ち、入力は最大16台
   - 48 kHz、2 ch、interleaved Float32 PCM、1 frame/packet
+- 追加した入力は番号の大きい順に削除できる
+  - 初期の2入力と音声入出力が動作中の入力は削除しない
+  - 未使用のclient登録は削除を妨げず、削除後の登録解除も受け付ける
+  - 削除した入力の状態はcallbackの安全のためdriver終了まで保持し、再追加時は同じUIDを使う
 - `AddDeviceClient`でclient ID・PID・incarnationを登録し、`StartIO`または実際の`ProcessInput`でactiveと判断する
   - 終了processの残留登録は非RT control queueでPIDとprocess start時刻から掃除する
 - `ReadInput`は無音化し、out-of-place `ProcessInput`のsecondary bufferへそのdeviceのPCMを返す
@@ -108,5 +112,6 @@ HALへの導入には管理者権限が必要で、app/driver/helperは同時に
 
 Debug版は`SOUNDOCK_DEBUG_DIAGNOSTICS_PATH`指定時だけ非RT timerが統計をJSONLへ保存します。
 PCM sampleは保存しません。
-複数入力の経路では、最初の稼働中入力のtap・mix統計を記録します。
+複数入力の経路では、稼働中の入力ごとに内部device keyとtap・mix統計を記録します。
+従来の解析との互換性のため、先頭の稼働中入力の統計もトップレベルに記録します。
 再生音tapがない入力や統計が未収集の場合は`capture_available`がfalseです。

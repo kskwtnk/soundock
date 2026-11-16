@@ -78,6 +78,9 @@ bool SoundockAppRingClientRequestGenerationReset(SoundockAppRingClient *client) 
 bool SoundockAppRingClientRequestAddDevice(SoundockAppRingClient *client) {
     return client && client->key == 1u;
 }
+bool SoundockAppRingClientRequestRemoveLastDevice(SoundockAppRingClient *client) {
+    return client && client->key == 1u;
+}
 struct SoundockInputCaptureGraph { uint32_t frames; };
 SoundockInputCaptureGraph *SoundockInputCaptureGraphCreate(
     SoundockAppRingClient *const *clients, uint32_t destination_count, uint64_t requested_generation,

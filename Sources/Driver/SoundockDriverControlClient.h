@@ -30,6 +30,8 @@ typedef struct SoundockDriverControlClient {
     _Alignas(64) _Atomic(uint32_t) observed_process_input[SOUNDOCK_MAX_CLIENTS];
     void (*add_device_handler)(void *);
     void *add_device_context;
+    void (*remove_last_device_handler)(void *);
+    void *remove_last_device_context;
     bool stopped;
 } SoundockDriverControlClient;
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "observed client IDs must be lock-free");
@@ -52,6 +54,12 @@ bool SoundockDriverControlClientUpdateManifest(
 // The handler runs on the control queue and must hand off to the device owner.
 void SoundockDriverControlClientSetAddDeviceHandler(
     SoundockDriverControlClient *, void (*handler)(void *), void *context);
+void SoundockDriverControlClientSetRemoveLastDeviceHandler(
+    SoundockDriverControlClient *, void (*handler)(void *), void *context);
+// Non-RT. Includes inactive registrations; callers must serialize new registrations.
+// Suspend keeps the client and queue alive for callbacks holding its address.
+void SoundockDriverControlClientSuspend(SoundockDriverControlClient *);
+void SoundockDriverControlClientResume(SoundockDriverControlClient *);
 
 // Called when the driver's device-level IO counter transitions 0 -> 1.
 // The state is supplied by the HAL lifecycle, never inferred from the roster.

@@ -147,6 +147,7 @@ static Boolean								gBox_Acquired					= true;
 typedef struct SoundockDriverDeviceIO
 {
     uint64_t key;
+    _Atomic(bool) published;
     pthread_mutex_t clock_mutex;
     UInt64 io_is_running;
     Float64 host_ticks_per_frame;
@@ -159,7 +160,7 @@ typedef struct SoundockDriverDeviceIO
     SoundockRouteCycleCache cycle_cache;
 } SoundockDriverDeviceIO;
 static SoundockDriverDeviceIO gDeviceIO = {
-    .key = 1u, .clock_mutex = PTHREAD_MUTEX_INITIALIZER, .stream_active = true};
+    .key = 1u, .published = true, .clock_mutex = PTHREAD_MUTEX_INITIALIZER, .stream_active = true};
 static UInt32 gDeviceListCount = 1u;
 static bool gDeviceInitialization;
 static bool gDeviceStorageUnavailable;
@@ -178,6 +179,7 @@ static bool SoundockDriverPrepareDeviceIO(
         !isfinite(ticksPerFrame) || ticksPerFrame <= 0.0)
         return false;
     device->key = key;
+    atomic_init(&device->published, false);
     device->io_is_running = 0u;
     device->host_ticks_per_frame = ticksPerFrame;
     device->number_timestamps = 0u;
@@ -194,18 +196,14 @@ static bool SoundockDriverReserveDeviceKey(uint64_t key)
     if (key < 2u || key > SOUNDOCK_MAX_INPUTS)
         return false;
     pthread_mutex_lock(&gPlugIn_StateMutex);
-    const bool available =
-        !atomic_load_explicit(&gDeviceCatalog[key - 1u], memory_order_acquire) &&
-        key == (uint64_t)gDeviceListCount + 1u;
+    const bool available = key == (uint64_t)gDeviceListCount + 1u;
     pthread_mutex_unlock(&gPlugIn_StateMutex);
     return available;
 }
 
 // Non-RT. Device states remain valid for the driver process lifetime.
 // Keys are contiguous; property enumeration reads the count under the mutex.
-// The owner must initialize the device and coordinate the complete control
-// manifest before calling this. Removing device states requires a separate
-// lifetime protocol.
+// The owner coordinates the complete control manifest before publication.
 static bool SoundockDriverPublishDeviceIO(SoundockDriverDeviceIO *device)
 {
     SoundockDriverDeviceIdentity identity;
@@ -218,10 +216,15 @@ static bool SoundockDriverPublishDeviceIO(SoundockDriverDeviceIO *device)
     const size_t index = (size_t)device->key - 1u;
     SoundockDriverDeviceIO *existing =
         atomic_load_explicit(&gDeviceCatalog[index], memory_order_acquire);
-    if (existing)
+    if (existing && existing != device)
     {
         pthread_mutex_unlock(&gPlugIn_StateMutex);
-        return existing == device;
+        return false;
+    }
+    if (existing && atomic_load_explicit(&existing->published, memory_order_acquire))
+    {
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
+        return true;
     }
     if (device->key != (uint64_t)gDeviceListCount + 1u)
     {
@@ -229,6 +232,7 @@ static bool SoundockDriverPublishDeviceIO(SoundockDriverDeviceIO *device)
         return false;
     }
     atomic_store_explicit(&gDeviceCatalog[index], device, memory_order_release);
+    atomic_store_explicit(&device->published, true, memory_order_release);
     ++gDeviceListCount;
     const bool numberPrimary = gDeviceListCount == 2u;
     const bool notifyHost = !gDeviceInitialization;
@@ -257,7 +261,7 @@ static bool SoundockDriverPublishDeviceIO(SoundockDriverDeviceIO *device)
     return true;
 }
 
-static SoundockDriverDeviceIO *SoundockDriverFindDeviceIO(AudioObjectID deviceID)
+static SoundockDriverDeviceIO *SoundockDriverFindRetainedDeviceIO(AudioObjectID deviceID)
 {
     uint64_t key;
     if (!SoundockDriverKeyForDeviceObject(deviceID, &key))
@@ -267,6 +271,13 @@ static SoundockDriverDeviceIO *SoundockDriverFindDeviceIO(AudioObjectID deviceID
     if (key > SOUNDOCK_MAX_INPUTS)
         return NULL;
     return atomic_load_explicit(&gDeviceCatalog[key - 1u], memory_order_acquire);
+}
+
+static SoundockDriverDeviceIO *SoundockDriverFindDeviceIO(AudioObjectID deviceID)
+{
+    SoundockDriverDeviceIO *device = SoundockDriverFindRetainedDeviceIO(deviceID);
+    return device && (device == &gDeviceIO ||
+        atomic_load_explicit(&device->published, memory_order_acquire)) ? device : NULL;
 }
 static SoundockDriverDeviceIO *SoundockDriverFindStreamIO(AudioObjectID streamID)
 {
@@ -348,8 +359,8 @@ static UInt32								gDataSource_Input_Master_Value	= 0;
 static UInt32								gDataSource_Output_Master_Value	= 0;
 static UInt32								gDataDestination_PlayThru_Master_Value = 0;
 
-// Device keys are contiguous and never reused. The primary key keeps its
-// original UID; the count is stored by the HAL host across reboots.
+// Published device keys are contiguous. Re-adding a removed last device
+// restores its UID; the count is stored by the HAL host across reboots.
 static CFStringRef SoundockDriverDeviceCountStorageKey(void)
 {
     return CFSTR("soundock input count v1");
@@ -457,16 +468,22 @@ static bool SoundockDriverAddDevice(void)
     bool started = false;
     bool announced = false;
     bool success = false;
+    bool reused = false;
     uint64_t manifest[SOUNDOCK_MAX_INPUTS];
     if (!SoundockDriverHasDeviceCapacity(key) ||
         !SoundockDriverReserveDeviceKey(key))
         goto done;
     for (size_t i = 0u; i <= count; ++i)
         manifest[i] = i + 1u;
-    pthread_mutex_lock(&gDeviceIO.clock_mutex);
-    const Float64 ticksPerFrame = gDeviceIO.host_ticks_per_frame;
-    pthread_mutex_unlock(&gDeviceIO.clock_mutex);
-    added = SoundockDriverAllocateDevice(key, ticksPerFrame);
+    added = atomic_load_explicit(&gDeviceCatalog[key - 1u], memory_order_acquire);
+    reused = added != NULL;
+    if (!added)
+    {
+        pthread_mutex_lock(&gDeviceIO.clock_mutex);
+        const Float64 ticksPerFrame = gDeviceIO.host_ticks_per_frame;
+        pthread_mutex_unlock(&gDeviceIO.clock_mutex);
+        added = SoundockDriverAllocateDevice(key, ticksPerFrame);
+    }
     if (!added)
         goto done;
     if (!SoundockDriverWriteDeviceCount(key))
@@ -475,29 +492,105 @@ static bool SoundockDriverAddDevice(void)
     if (!SoundockDriverControlClientUpdateManifest(&gDeviceIO.control, manifest, count + 1u))
         goto rollback;
     announced = true;
-    if (!SoundockDriverControlClientStartWithManifest(
-            &added->control, key, manifest, count + 1u))
-        goto rollback;
-    started = true;
+    if (reused)
+        SoundockDriverControlClientResume(&added->control);
+    else
+    {
+        if (!SoundockDriverControlClientStartWithManifest(
+                &added->control, key, manifest, count + 1u))
+            goto rollback;
+        started = true;
+    }
     if (!SoundockDriverPublishDeviceIO(added))
         goto rollback;
     success = true;
     goto done;
 
 rollback:
+    if (reused && announced)
+        SoundockDriverControlClientSuspend(&added->control);
     if (announced &&
         !SoundockDriverControlClientUpdateManifest(&gDeviceIO.control, manifest, count))
         os_log_error(OS_LOG_DEFAULT, "Soundock failed to restore device topology");
     if (stored && !SoundockDriverWriteDeviceCount((uint64_t)count))
         os_log_error(OS_LOG_DEFAULT, "Soundock failed to restore persisted device count");
 done:
-    if (!success && added)
+    if (!success && added && !reused)
     {
         if (!started)
             memset(&added->control, 0, sizeof(added->control));
         SoundockDriverDiscardUnpublishedDevice(added);
     }
     return success;
+}
+
+// Device state and its control endpoint stay alive until driver exit. This
+// avoids invalidating pointers already held by HAL callbacks and permits the
+// same UID to be published again. Idle HAL registrations do not prevent
+// removal; StartIO and registration serialize with this transaction.
+static bool SoundockDriverRemoveLastDevice(void)
+{
+    if (gDeviceStorageUnavailable)
+        return false;
+    pthread_mutex_lock(&gPlugIn_StateMutex);
+    const UInt32 count = gDeviceListCount;
+    if (count <= 2u)
+    {
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
+        return false;
+    }
+    SoundockDriverDeviceIO *device =
+        atomic_load_explicit(&gDeviceCatalog[count - 1u], memory_order_acquire);
+    if (!device || device->io_is_running)
+    {
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
+        return false;
+    }
+    uint64_t manifest[SOUNDOCK_MAX_INPUTS];
+    for (UInt32 i = 0u; i < count - 1u; ++i)
+        manifest[i] = i + 1u;
+    if (!SoundockDriverWriteDeviceCount(count - 1u))
+    {
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
+        return false;
+    }
+    SoundockDriverControlClientSuspend(&device->control);
+    if (!SoundockDriverControlClientUpdateManifest(&gDeviceIO.control, manifest, count - 1u))
+    {
+        SoundockDriverControlClientResume(&device->control);
+        if (!SoundockDriverWriteDeviceCount(count))
+            os_log_error(OS_LOG_DEFAULT, "Soundock failed to restore persisted device count");
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
+        return false;
+    }
+    atomic_store_explicit(&device->published, false, memory_order_release);
+    --gDeviceListCount;
+    pthread_mutex_unlock(&gPlugIn_StateMutex);
+    if (gPlugIn_Host)
+    {
+        const AudioObjectPropertyAddress pluginChanges[] = {
+            {kAudioObjectPropertyOwnedObjects, kAudioObjectPropertyScopeGlobal,
+             kAudioObjectPropertyElementMain},
+            {kAudioPlugInPropertyDeviceList, kAudioObjectPropertyScopeGlobal,
+             kAudioObjectPropertyElementMain}
+        };
+        const AudioObjectPropertyAddress boxChange = {
+            kAudioBoxPropertyDeviceList, kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain};
+        gPlugIn_Host->PropertiesChanged(gPlugIn_Host, kObjectID_PlugIn, 2u, pluginChanges);
+        gPlugIn_Host->PropertiesChanged(gPlugIn_Host, kObjectID_Box, 1u, &boxChange);
+    }
+    return true;
+}
+
+static void SoundockDriverRequestRemoveLastDevice(void *context)
+{
+    dispatch_queue_t queue = context;
+    if (queue)
+        dispatch_async(queue, ^{
+            if (!SoundockDriverRemoveLastDevice())
+                os_log_error(OS_LOG_DEFAULT, "Soundock could not remove the last input device");
+        });
 }
 
 static void SoundockDriverRequestAddDevice(void *context)
@@ -572,8 +665,12 @@ static bool SoundockDriverStartStoredDevices(Float64 ticksPerFrame)
             }
     }
     if (success)
+    {
         SoundockDriverControlClientSetAddDeviceHandler(
             &gDeviceIO.control, SoundockDriverRequestAddDevice, gDeviceOwnerQueue);
+        SoundockDriverControlClientSetRemoveLastDeviceHandler(
+            &gDeviceIO.control, SoundockDriverRequestRemoveLastDevice, gDeviceOwnerQueue);
+    }
     else
         for (size_t i = 0u; i < started; ++i)
             SoundockDriverControlClientStop(&devices[i]->control);
@@ -918,8 +1015,13 @@ static OSStatus	SoundockDriver_AddDeviceClient(AudioServerPlugInDriverRef inDriv
 	FailWithAction(device == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_AddDeviceClient: bad device ID");
 
 	if(inClientInfo) {
-        SoundockDriverControlClientAdd(&device->control,
-            inClientInfo->mClientID, inClientInfo->mProcessID);
+        pthread_mutex_lock(&gPlugIn_StateMutex);
+        if (device->key != 1u && !atomic_load_explicit(&device->published, memory_order_acquire))
+            theAnswer = kAudioHardwareBadObjectError;
+        else
+            SoundockDriverControlClientAdd(&device->control,
+                inClientInfo->mClientID, inClientInfo->mProcessID);
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
     }
 
 Done:
@@ -931,13 +1033,18 @@ static OSStatus	SoundockDriver_RemoveDeviceClient(AudioServerPlugInDriverRef inD
     // Removing identity revokes delivery before this call returns.
 	//	declare the local variables
 	OSStatus theAnswer = 0;
-    SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inDeviceObjectID);
+    // HAL can release an idle registration after the device is unpublished.
+    SoundockDriverDeviceIO *device = SoundockDriverFindRetainedDeviceIO(inDeviceObjectID);
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_RemoveDeviceClient: bad driver reference");
 	FailWithAction(device == NULL, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_RemoveDeviceClient: bad device ID");
 
-	if(inClientInfo) SoundockDriverControlClientRemove(&device->control, inClientInfo->mClientID);
+	if(inClientInfo) {
+        pthread_mutex_lock(&gPlugIn_StateMutex);
+        SoundockDriverControlClientRemove(&device->control, inClientInfo->mClientID);
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
+    }
 
 Done:
 	return theAnswer;
@@ -4298,7 +4405,11 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	pthread_mutex_lock(&gPlugIn_StateMutex);
 	
 	//	figure out what we need to do
-	if(device->io_is_running == UINT64_MAX)
+	if(device->key != 1u && !atomic_load_explicit(&device->published, memory_order_acquire))
+	{
+		theAnswer = kAudioHardwareBadObjectError;
+	}
+	else if(device->io_is_running == UINT64_MAX)
 	{
 		//	overflowing is an error
 		theAnswer = kAudioHardwareIllegalOperationError;
@@ -4319,9 +4430,6 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 		++device->io_is_running;
 	}
 	
-	//	unlock the state lock
-	pthread_mutex_unlock(&gPlugIn_StateMutex);
-	
 	if(theAnswer == 0)
 	{
 		if(deviceStarted)
@@ -4331,6 +4439,9 @@ static OSStatus	SoundockDriver_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 		}
 		SoundockDriverControlClientIO(&device->control, inClientID, true);
 	}
+
+	// Complete the control transition before StopIO or device removal can run.
+	pthread_mutex_unlock(&gPlugIn_StateMutex);
 
 Done:
 	return theAnswer;
@@ -4355,7 +4466,11 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 	pthread_mutex_lock(&gPlugIn_StateMutex);
 	
 	//	figure out what we need to do
-	if(device->io_is_running == 0)
+	if(device->key != 1u && !atomic_load_explicit(&device->published, memory_order_acquire))
+	{
+		theAnswer = kAudioHardwareBadObjectError;
+	}
+	else if(device->io_is_running == 0)
 	{
 		// Some HAL versions issue one StopIO per IOProc even when they issued
 		// only one StartIO for the device. The device is already stopped, so
@@ -4375,9 +4490,6 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 		--device->io_is_running;
 	}
 	
-	//	unlock the state lock
-	pthread_mutex_unlock(&gPlugIn_StateMutex);
-	
 	if(theAnswer == 0)
 	{
 		if(deviceStopped)
@@ -4388,6 +4500,10 @@ static OSStatus	SoundockDriver_StopIO(AudioServerPlugInDriverRef inDriver, Audio
 		else
 			SoundockDriverControlClientIO(&device->control, inClientID, false);
 	}
+
+	// Keep the stop transition serialized with removal until its control work
+	// has completed; otherwise a retired device could be republished too early.
+	pthread_mutex_unlock(&gPlugIn_StateMutex);
 
 Done:
 	return theAnswer;
@@ -4554,6 +4670,14 @@ static OSStatus	SoundockDriver_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	OSStatus theAnswer = 0;
 	SoundockDriverDeviceIO *device = SoundockDriverFindDeviceIO(inDeviceObjectID);
 	SoundockDriverDeviceIdentity identity;
+	if(device == NULL)
+	{
+		const size_t bytes = (size_t)inIOBufferFrameSize * 2u * sizeof(Float32);
+		if(inOperationID == kAudioServerPlugInIOOperationReadInput && ioMainBuffer)
+			memset(ioMainBuffer, 0, bytes);
+		if(inOperationID == kAudioServerPlugInIOOperationProcessInput && ioSecondaryBuffer)
+			memset(ioSecondaryBuffer, 0, bytes);
+	}
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "SoundockDriver_DoIOOperation: bad driver reference");

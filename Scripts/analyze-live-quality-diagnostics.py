@@ -151,6 +151,20 @@ def main(arguments: list[str]) -> int:
                     nested = dict(client["ring"])
                     nested["unix_time"] = item["unix_time"]
                     ring_records[label].append(nested)
+                for input_record in item.get("inputs", []):
+                    if not isinstance(input_record, dict) or "device_key" not in input_record:
+                        continue
+                    prefix = f"input:{input_record['device_key']}:"
+                    for stage in ("process_tap", "common_mix"):
+                        if isinstance(input_record.get(stage), dict):
+                            nested = dict(input_record[stage])
+                            nested["unix_time"] = item["unix_time"]
+                            stage_records[prefix + stage].append(nested)
+                    for stage in ("tap_to_microphone_ring", "app_to_driver_rings"):
+                        if isinstance(input_record.get(stage), dict):
+                            nested = dict(input_record[stage])
+                            nested["unix_time"] = item["unix_time"]
+                            ring_records[prefix + stage].append(nested)
         for stage, values in stage_records.items():
             if len(values) < 2:
                 continue

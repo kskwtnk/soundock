@@ -8,6 +8,11 @@ static _Atomic(uint64_t) stored_count;
 static _Atomic(bool) fail_storage;
 static _Atomic(unsigned) plugin_changes, box_changes, name_changes;
 
+static void TestRemoveRequest(void *context)
+{
+    dispatch_semaphore_signal((dispatch_semaphore_t)context);
+}
+
 static OSStatus TestHostRead(AudioServerPlugInHostRef host, CFStringRef key,
                              CFPropertyListRef *out)
 {
@@ -90,8 +95,10 @@ static void StartHelper(void)
 
 int main(int argc, char **argv)
 {
-    const bool restore = argc > 1 && strcmp(argv[1], "--restore") == 0;
-    atomic_init(&stored_count, restore ? 3u : 0u);
+    const uint64_t restoreCount = argc > 1 && strcmp(argv[1], "--restore-two") == 0 ? 2u :
+        (argc > 1 && strcmp(argv[1], "--restore") == 0 ? 3u : 0u);
+    const bool restore = restoreCount != 0u;
+    atomic_init(&stored_count, restoreCount);
     atomic_init(&fail_storage, false);
     StartHelper();
     static const AudioServerPlugInHostInterface host = {
@@ -101,22 +108,36 @@ int main(int argc, char **argv)
     };
     AudioServerPlugInDriverRef driver = SoundockDriver_Create(NULL, kAudioServerPlugInTypeUUID);
     assert(driver && (*driver)->Initialize(driver, &host) == noErr);
-    assert(gDeviceListCount == (restore ? 3u : 2u));
+    assert(gDeviceListCount == (restore ? restoreCount : 2u));
     uint64_t restoredCount = 0u;
     atomic_store(&stored_count, 17u);
     assert(SoundockDriverReadDeviceCount(&restoredCount));
     assert(restoredCount == SOUNDOCK_MAX_INPUTS && atomic_load(&stored_count) == 17u);
-    atomic_store(&stored_count, restore ? 3u : 0u);
+    atomic_store(&stored_count, restoreCount);
 
     SoundockAppRingClient *apps[4] = {
         SoundockAppRingClientCreateForDevice(1u), NULL, NULL, NULL};
     assert(apps[0] && SoundockAppRingClientStart(apps[0]));
     if (!restore)
     {
+        __block bool removedAtMinimum = true;
+        dispatch_sync(gDeviceOwnerQueue, ^{ removedAtMinimum = SoundockDriverRemoveLastDevice(); });
+        assert(!removedAtMinimum && gDeviceListCount == 2u);
         WaitManifest(apps[0], 2u);
         apps[1] = SoundockAppRingClientCreateForDevice(2u);
         assert(apps[1] && SoundockAppRingClientStart(apps[1]));
         (void)WaitTopology(apps, 2u, 0u, (uint32_t[]){0u, 0u});
+        dispatch_semaphore_t removed = dispatch_semaphore_create(0);
+        assert(removed);
+        SoundockDriverControlClientSetRemoveLastDeviceHandler(
+            &gDeviceIO.control, TestRemoveRequest, removed);
+        assert(!SoundockAppRingClientRequestRemoveLastDevice(apps[1]));
+        assert(SoundockAppRingClientRequestRemoveLastDevice(apps[0]));
+        assert(dispatch_semaphore_wait(
+            removed, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+        SoundockDriverControlClientSetRemoveLastDeviceHandler(
+            &gDeviceIO.control, SoundockDriverRequestRemoveLastDevice, gDeviceOwnerQueue);
+        dispatch_release(removed);
         (void)WaitSingle(apps[0]);
         atomic_store(&fail_storage, true);
         __block bool added = true;
@@ -145,11 +166,14 @@ int main(int argc, char **argv)
     }
     else
     {
-        WaitManifest(apps[0], 3u);
+        WaitManifest(apps[0], restoreCount);
         apps[1] = SoundockAppRingClientCreateForDevice(2u);
         assert(apps[1] && SoundockAppRingClientStart(apps[1]));
-        apps[2] = SoundockAppRingClientCreateForDevice(3u);
-        assert(apps[2] && SoundockAppRingClientStart(apps[2]));
+        if (restoreCount == 3u)
+        {
+            apps[2] = SoundockAppRingClientCreateForDevice(3u);
+            assert(apps[2] && SoundockAppRingClientStart(apps[2]));
+        }
         assert(atomic_load(&plugin_changes) == 0u); // Initial HAL scan owns discovery.
     }
     if (!restore)
@@ -157,8 +181,53 @@ int main(int argc, char **argv)
         apps[3] = SoundockAppRingClientCreateForDevice(4u);
         assert(apps[3] && SoundockAppRingClientStart(apps[3]));
     }
-    const size_t expectedCount = restore ? 3u : 4u;
+    const size_t expectedCount = restore ? (size_t)restoreCount : 4u;
     (void)WaitTopology(apps, expectedCount, 0u, (uint32_t[]){0u, 0u, 0u, 0u});
+
+    if (!restore)
+    {
+        SoundockDriverDeviceIdentity lastIdentity;
+        assert(SoundockDriverIdentityForKey(4u, &lastIdentity));
+        SoundockDriverDeviceIO *last = SoundockDriverFindDeviceIO(lastIdentity.device);
+        assert(last);
+        AudioServerPlugInClientInfo info = {.mClientID = 123u, .mProcessID = getpid()};
+        assert((*driver)->AddDeviceClient(driver, lastIdentity.device, &info) == noErr);
+        assert((*driver)->StartIO(driver, lastIdentity.device, info.mClientID) == noErr);
+        __block bool removedDevice = true;
+        dispatch_sync(gDeviceOwnerQueue, ^{ removedDevice = SoundockDriverRemoveLastDevice(); });
+        assert(!removedDevice && gDeviceListCount == 4u);
+        assert((*driver)->StopIO(driver, lastIdentity.device, info.mClientID) == noErr);
+        atomic_store(&fail_storage, true);
+        dispatch_sync(gDeviceOwnerQueue, ^{ removedDevice = SoundockDriverRemoveLastDevice(); });
+        assert(!removedDevice && gDeviceListCount == 4u && atomic_load(&stored_count) == 4u);
+        atomic_store(&fail_storage, false);
+        assert(SoundockAppRingClientRequestRemoveLastDevice(apps[0]));
+        WaitManifest(apps[0], 3u);
+        dispatch_sync(gDeviceOwnerQueue, ^{});
+        assert(gDeviceListCount == 3u && atomic_load(&stored_count) == 3u);
+        assert(!SoundockDriverFindDeviceIO(lastIdentity.device));
+        assert((*driver)->AddDeviceClient(driver, lastIdentity.device, &info) ==
+               kAudioHardwareBadObjectError);
+        assert((*driver)->RemoveDeviceClient(driver, lastIdentity.device, &info) == noErr);
+        float retiredOutput[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        AudioServerPlugInIOCycleInfo retiredCycle = {0};
+        assert((*driver)->DoIOOperation(
+            driver, lastIdentity.device, lastIdentity.stream, info.mClientID,
+            kAudioServerPlugInIOOperationProcessInput, 2u, &retiredCycle, NULL, retiredOutput) ==
+            kAudioHardwareBadObjectError);
+        assert(retiredOutput[0] == 0.0f && retiredOutput[1] == 0.0f &&
+               retiredOutput[2] == 0.0f && retiredOutput[3] == 0.0f);
+        SoundockAppRingClientDestroy(apps[3]);
+        apps[3] = NULL;
+        (void)WaitTopology(apps, 3u, 0u, (uint32_t[]){0u, 0u, 0u});
+        __block bool addedAgain = false;
+        dispatch_sync(gDeviceOwnerQueue, ^{ addedAgain = SoundockDriverAddDevice(); });
+        assert(addedAgain && SoundockDriverFindDeviceIO(lastIdentity.device) == last);
+        WaitManifest(apps[0], 4u);
+        apps[3] = SoundockAppRingClientCreateForDevice(4u);
+        assert(apps[3] && SoundockAppRingClientStart(apps[3]));
+        (void)WaitTopology(apps, 4u, 0u, (uint32_t[]){0u, 0u, 0u, 0u});
+    }
 
     AudioObjectPropertyAddress listAddress = {
         kAudioPlugInPropertyDeviceList, kAudioObjectPropertyScopeGlobal,
@@ -174,6 +243,71 @@ int main(int argc, char **argv)
         SoundockDriverDeviceIdentity identity;
         assert(SoundockDriverIdentityForKey(i + 1u, &identity));
         assert(objects[i] == identity.device);
+    }
+    if (!restore)
+    {
+        SoundockDriverDeviceIdentity lastIdentity;
+        assert(SoundockDriverIdentityForKey(4u, &lastIdentity));
+        AudioServerPlugInClientInfo info = {.mClientID = 456u, .mProcessID = getpid()};
+        const uint64_t previousGeneration =
+            WaitTopology(apps, 4u, 0u, (uint32_t[]){0u, 0u, 0u, 0u});
+        dispatch_group_t race = dispatch_group_create();
+        __block OSStatus addStatus = kAudioHardwareUnspecifiedError;
+        __block bool removed = false;
+        dispatch_group_async(race, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            addStatus = (*driver)->AddDeviceClient(driver, lastIdentity.device, &info);
+        });
+        dispatch_group_async(race, gDeviceOwnerQueue, ^{
+            removed = SoundockDriverRemoveLastDevice();
+        });
+        assert(dispatch_group_wait(race, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+        dispatch_release(race);
+        if (removed)
+        {
+            assert(addStatus == noErr || addStatus == kAudioHardwareBadObjectError);
+            if (addStatus == noErr)
+                assert((*driver)->RemoveDeviceClient(driver, lastIdentity.device, &info) == noErr);
+            __block bool added = false;
+            dispatch_sync(gDeviceOwnerQueue, ^{ added = SoundockDriverAddDevice(); });
+            assert(added);
+        }
+        else
+        {
+            assert(addStatus == noErr);
+            assert((*driver)->RemoveDeviceClient(driver, lastIdentity.device, &info) == noErr);
+        }
+        WaitManifest(apps[0], 4u);
+        (void)WaitTopology(apps, 4u, removed ? previousGeneration : 0u,
+                           (uint32_t[]){0u, 0u, 0u, 0u});
+
+        info.mClientID = 457u;
+        assert((*driver)->AddDeviceClient(driver, lastIdentity.device, &info) == noErr);
+        race = dispatch_group_create();
+        __block OSStatus startStatus = kAudioHardwareUnspecifiedError;
+        removed = false;
+        dispatch_group_async(race, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            startStatus = (*driver)->StartIO(driver, lastIdentity.device, info.mClientID);
+        });
+        dispatch_group_async(race, gDeviceOwnerQueue, ^{
+            removed = SoundockDriverRemoveLastDevice();
+        });
+        assert(dispatch_group_wait(race, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+        dispatch_release(race);
+        if (removed)
+        {
+            assert(startStatus == kAudioHardwareBadObjectError);
+            assert((*driver)->RemoveDeviceClient(driver, lastIdentity.device, &info) == noErr);
+            __block bool added = false;
+            dispatch_sync(gDeviceOwnerQueue, ^{ added = SoundockDriverAddDevice(); });
+            assert(added);
+            WaitManifest(apps[0], 4u);
+        }
+        else
+        {
+            assert(startStatus == noErr);
+            assert((*driver)->StopIO(driver, lastIdentity.device, info.mClientID) == noErr);
+            assert((*driver)->RemoveDeviceClient(driver, lastIdentity.device, &info) == noErr);
+        }
     }
     for (unsigned i = 0u; i < expectedCount; ++i)
         SoundockAppRingClientDestroy(apps[i]);

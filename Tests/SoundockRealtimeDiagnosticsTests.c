@@ -82,6 +82,7 @@ int main(void)
     CHECK(snapshot.silent_frame_count == 3u);
     CHECK(snapshot.maximum_silent_run_frames == 2u);
     CHECK(snapshot.large_sample_delta_count == 2u);
+    CHECK(snapshot.diagnostic_sample_delta_count == 5u);
     CHECK(snapshot.maximum_sample_delta == 2.0f);
     CHECK(snapshot.sample_time_discontinuity_count == 1u);
     CHECK(snapshot.maximum_sample_time_error == 6.0);

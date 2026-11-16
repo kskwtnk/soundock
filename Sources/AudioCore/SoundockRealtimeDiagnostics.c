@@ -9,6 +9,7 @@
 #define SOUNDOCK_SAMPLE_TIME_VALID (1u << 0u)
 #define SOUNDOCK_HOST_TIME_VALID (1u << 1u)
 #define SOUNDOCK_LARGE_SAMPLE_DELTA 0.5f
+#define SOUNDOCK_DIAGNOSTIC_SAMPLE_DELTA 0.012f
 
 struct SoundockRealtimeObserver {
     _Atomic(uint64_t) sequence;
@@ -31,6 +32,7 @@ struct SoundockRealtimeObserver {
     _Atomic(uint64_t) silent_frame_count;
     _Atomic(uint64_t) maximum_silent_run_frames;
     _Atomic(uint64_t) large_sample_delta_count;
+    _Atomic(uint64_t) diagnostic_sample_delta_count;
     _Atomic(uint64_t) sample_time_discontinuity_count;
     _Atomic(uint64_t) maximum_sample_time_error_bits;
     _Atomic(uint64_t) host_time_regression_count;
@@ -149,6 +151,7 @@ void SoundockRealtimeObserverReset(SoundockRealtimeObserver *observer)
     atomic_store_explicit(&observer->silent_frame_count, 0u, memory_order_relaxed);
     atomic_store_explicit(&observer->maximum_silent_run_frames, 0u, memory_order_relaxed);
     atomic_store_explicit(&observer->large_sample_delta_count, 0u, memory_order_relaxed);
+    atomic_store_explicit(&observer->diagnostic_sample_delta_count, 0u, memory_order_relaxed);
     atomic_store_explicit(
         &observer->sample_time_discontinuity_count, 0u, memory_order_relaxed);
     atomic_store_explicit(
@@ -195,6 +198,7 @@ void SoundockRealtimeObserverRecordPCM(
     uint64_t nonfinite_samples = 0u;
     uint64_t silent_frames = 0u;
     uint64_t large_deltas = 0u;
+    uint64_t diagnostic_deltas = 0u;
     long double square_sum = 0.0;
     float callback_peak = 0.0f;
     float maximum_delta = 0.0f;
@@ -235,6 +239,8 @@ void SoundockRealtimeObserverRecordPCM(
                             maximum_delta = delta;
                         if(delta > SOUNDOCK_LARGE_SAMPLE_DELTA)
                             large_deltas++;
+                        if(delta > SOUNDOCK_DIAGNOSTIC_SAMPLE_DELTA)
+                            diagnostic_deltas++;
                     }
                 }
             }
@@ -298,6 +304,8 @@ void SoundockRealtimeObserverRecordPCM(
     SoundockAtomicMaximum64(&observer->maximum_silent_run_frames, maximum_silent_run);
     atomic_fetch_add_explicit(
         &observer->large_sample_delta_count, large_deltas, memory_order_relaxed);
+    atomic_fetch_add_explicit(
+        &observer->diagnostic_sample_delta_count, diagnostic_deltas, memory_order_relaxed);
     if((timestamp_flags & SOUNDOCK_SAMPLE_TIME_VALID) != 0u &&
        (observer->previous_timestamp_flags & SOUNDOCK_SAMPLE_TIME_VALID) != 0u)
     {
@@ -387,6 +395,8 @@ bool SoundockRealtimeObserverGetSnapshot(
                 &observer->maximum_silent_run_frames, memory_order_relaxed),
             .large_sample_delta_count = atomic_load_explicit(
                 &observer->large_sample_delta_count, memory_order_relaxed),
+            .diagnostic_sample_delta_count = atomic_load_explicit(
+                &observer->diagnostic_sample_delta_count, memory_order_relaxed),
             .sample_time_discontinuity_count = atomic_load_explicit(
                 &observer->sample_time_discontinuity_count, memory_order_relaxed),
             .maximum_sample_time_error = SoundockBitsDouble(atomic_load_explicit(

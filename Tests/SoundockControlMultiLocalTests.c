@@ -81,6 +81,10 @@ static void TestClientHandler(xpc_connection_t connection, xpc_handler_t handler
     assert(queue);
     xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
         xpc_object_t retained = xpc_retain(event);
+        // XPC sends happen on the helper queue. Model that send/receive
+        // ordering for TSan, which does not instrument the XPC transport.
+        // Later helper operations still run concurrently with the client.
+        dispatch_sync(helper_queue, ^{});
         dispatch_async(queue, ^{
             handler(retained);
             xpc_release(retained);

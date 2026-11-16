@@ -60,6 +60,7 @@ bool SoundockAppRingClientStart(SoundockAppRingClient *client);
 bool SoundockAppRingClientRequestGenerationReset(SoundockAppRingClient *client);
 // Non-RT. Returns whether the request was sent, not whether creation succeeded.
 bool SoundockAppRingClientRequestAddDevice(SoundockAppRingClient *client);
+bool SoundockAppRingClientRequestRemoveLastDevice(SoundockAppRingClient *client);
 void SoundockAppRingClientStop(SoundockAppRingClient *client);
 void SoundockAppRingClientDestroy(SoundockAppRingClient *client);
 

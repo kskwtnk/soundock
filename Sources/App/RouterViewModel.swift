@@ -52,6 +52,7 @@ struct AudioRouteStatus {
 #if DEBUG
     var capture = SoundockCaptureDiagnosticsSnapshot()
     var captureAvailable = false
+    var captures: [(key: UInt64, available: Bool, snapshot: SoundockCaptureDiagnosticsSnapshot)] = []
     var microphone: SoundockRealtimeSnapshot?
 #endif
 }
@@ -114,6 +115,11 @@ final class AudioRouteController: @unchecked Sendable {
     func requestAdditionalInput() -> Bool {
         dispatchPrecondition(condition: .onQueue(queue))
         return SoundockAppRingClientRequestAddDevice(ringClient)
+    }
+
+    func requestRemoveLastInput() -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        return SoundockAppRingClientRequestRemoveLastDevice(ringClient)
     }
 
     private func stop(revoke: Bool) {
@@ -183,6 +189,13 @@ final class AudioRouteController: @unchecked Sendable {
         updateRoutes(selection)
 #if DEBUG
         status.captureAvailable = SoundockInputCaptureGraphGetDiagnostics(inputGraph, &status.capture)
+        status.captures = (0..<SoundockInputCaptureGraphGetDestinationCount(inputGraph)).map { index in
+            var key: UInt64 = 0
+            var snapshot = SoundockCaptureDiagnosticsSnapshot()
+            let available = SoundockInputCaptureGraphGetDestinationDiagnostics(
+                inputGraph, index, &key, &snapshot)
+            return (key: key, available: available, snapshot: snapshot)
+        }
         status.microphone = inputRouter.diagnosticsSnapshot()
 #endif
         return status
@@ -476,7 +489,9 @@ final class RouterViewModel: ObservableObject {
     @Published private(set) var captureWarning: String?
     @Published private(set) var deviceCount = 0
     @Published private(set) var addingInput = false
+    @Published private(set) var removingInput = false
     @Published private(set) var addInputError: String?
+    @Published private(set) var removeInputError: String?
     @Published private(set) var errorMessage: String?
 
     @Published var selectedInputUID: String {
@@ -513,6 +528,8 @@ final class RouterViewModel: ObservableObject {
     private var isRefreshingDevices = false
     private var pendingAddBaseline = 0
     private var pendingAddDeadline = 0.0
+    private var pendingRemoveBaseline = 0
+    private var pendingRemoveDeadline = 0.0
 #if DEBUG
     private let diagnosticsRecorder = DebugDiagnosticsRecorder()
 #endif
@@ -696,7 +713,7 @@ final class RouterViewModel: ObservableObject {
 
     func addInput() {
         guard driverInstalled, deviceCount > 0, deviceCount < Int(SOUNDOCK_MAX_INPUTS),
-              !addingInput else { return }
+              !addingInput, !removingInput else { return }
         addingInput = true
         addInputError = nil
         pendingAddBaseline = deviceCount
@@ -716,10 +733,49 @@ final class RouterViewModel: ObservableObject {
         }
     }
 
+    func removeLastInput() {
+        guard driverInstalled, deviceCount > 2, !addingInput, !removingInput else { return }
+        removingInput = true
+        removeInputError = nil
+        pendingRemoveBaseline = deviceCount
+        pendingRemoveDeadline = ProcessInfo.processInfo.systemUptime + 30
+        let controller = routeController
+        routeQueue.async { [weak self] in
+            let sent = controller.requestRemoveLastInput()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !sent {
+                    self.removingInput = false
+                    self.removeInputError = "入力の削除を要求できません。接続状態を確認してください。"
+                } else if self.deviceCount < self.pendingRemoveBaseline {
+                    self.removingInput = false
+                }
+            }
+        }
+    }
+
 #if DEBUG
     private func recordDiagnostics(_ status: AudioRouteStatus) {
-        let capture = status.capture
-        let captureAvailable = status.captureAvailable
+        var record = Self.captureMetrics(status.capture, available: status.captureAvailable)
+        record["source"] = "soundock-app"
+        record["unix_time"] = Date().timeIntervalSince1970
+        record["router_state"] = String(describing: inputRouterState)
+        record["input_uid"] = selectedInputUID
+        record["input_sample_rate"] = status.inputSampleRate
+        record["inputs"] = status.captures.map { capture in
+            var metrics = Self.captureMetrics(capture.snapshot, available: capture.available)
+            metrics["device_key"] = capture.key
+            return metrics
+        }
+        if !selectedInputUID.isEmpty, let microphone = status.microphone {
+            record["physical_microphone"] = Self.metrics(microphone)
+        }
+        diagnosticsRecorder.append(record)
+    }
+
+    private static func captureMetrics(
+        _ capture: SoundockCaptureDiagnosticsSnapshot, available: Bool
+    ) -> [String: Any] {
         let clients: [[String: Any]] = withUnsafeBytes(of: capture.consumers.clients) { raw in
             Array(raw.bindMemory(to: SoundockConsumer.self).prefix(Int(capture.consumers.count))).map {
                 ["client_id": $0.client_id, "pid": $0.pid, "incarnation": $0.incarnation]
@@ -747,13 +803,8 @@ final class RouterViewModel: ObservableObject {
                 ]
             }
         }
-        var record: [String: Any] = [
-            "source": "soundock-app",
-            "unix_time": Date().timeIntervalSince1970,
-            "capture_available": captureAvailable,
-            "router_state": String(describing: inputRouterState),
-            "input_uid": selectedInputUID,
-            "input_sample_rate": status.inputSampleRate,
+        return [
+            "capture_available": available,
             "generation": capture.consumers.generation,
             "revision": capture.consumers.revision,
             "clients": clients,
@@ -765,10 +816,6 @@ final class RouterViewModel: ObservableObject {
             "app_to_driver_rings": Self.ringMetrics(capture.app_to_driver_rings),
             "app_to_driver_client_rings": clientRings
         ]
-        if !selectedInputUID.isEmpty, let microphone = status.microphone {
-            record["physical_microphone"] = Self.metrics(microphone)
-        }
-        diagnosticsRecorder.append(record)
     }
 
     private static func metrics(_ value: SoundockRealtimeSnapshot) -> [String: Any] {
@@ -794,6 +841,7 @@ final class RouterViewModel: ObservableObject {
             "silent_frames": value.silent_frame_count,
             "max_silent_run_frames": value.maximum_silent_run_frames,
             "large_sample_deltas": value.large_sample_delta_count,
+            "diagnostic_sample_deltas": value.diagnostic_sample_delta_count,
             "max_sample_delta": value.maximum_sample_delta,
             "timestamp_discontinuities": value.sample_time_discontinuity_count,
             "max_timestamp_error_frames": value.maximum_sample_time_error,
@@ -871,6 +919,14 @@ final class RouterViewModel: ObservableObject {
             } else if ProcessInfo.processInfo.systemUptime >= pendingAddDeadline {
                 addingInput = false
                 addInputError = "入力の追加を確認できません。接続状態と利用可能な資源を確認してください。"
+            }
+        }
+        if removingInput {
+            if deviceCount < pendingRemoveBaseline {
+                removingInput = false
+            } else if ProcessInfo.processInfo.systemUptime >= pendingRemoveDeadline {
+                removingInput = false
+                removeInputError = "入力を削除できません。最後の入力を使うアプリを終了し、接続状態を確認してください。"
             }
         }
         if systemAudioCaptureFailureFlags != status.failureFlags {

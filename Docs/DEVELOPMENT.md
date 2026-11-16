@@ -90,6 +90,6 @@ sudo ./Scripts/uninstall-soundock.sh --apply
 
 - [STATUS](STATUS.md) — 現在の機能、確認結果、配布状態
 - [ARCHITECTURE](ARCHITECTURE.md) — 音声経路、識別子、変更時の注意
-- [COMMON_MIX_VALIDATION](COMMON_MIX_VALIDATION.md) — 音声到達の確認と音質診断
+- [COMMON_MIX_VALIDATION](COMMON_MIX_VALIDATION.md) — 音が届くかの確認と音質診断
 - [RELEASING](RELEASING.md) — 配布する場合の署名・pkg・公証手順
 - [CHANGELOG](../CHANGELOG.md) — リリースごとの変更

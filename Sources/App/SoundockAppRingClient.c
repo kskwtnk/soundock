@@ -274,7 +274,7 @@ bool SoundockAppRingClientRequestGenerationReset(SoundockAppRingClient *c)
     });
     return sent;
 }
-bool SoundockAppRingClientRequestAddDevice(SoundockAppRingClient *c)
+static bool SoundockAppRingClientRequestDeviceChange(SoundockAppRingClient *c, const char *command)
 {
     if (!c || c->device != SOUNDOCK_CONTROL_DEFAULT_DEVICE)
         return false;
@@ -283,8 +283,7 @@ bool SoundockAppRingClientRequestAddDevice(SoundockAppRingClient *c)
         if (c->connection && atomic_load(&c->state) == kSoundockAppRingClientConnected)
         {
             xpc_object_t m = xpc_dictionary_create(NULL, NULL, 0);
-            xpc_dictionary_set_string(m, SOUNDOCK_CONTROL_KEY_COMMAND,
-                                      SOUNDOCK_CONTROL_COMMAND_ADD_DEVICE);
+            xpc_dictionary_set_string(m, SOUNDOCK_CONTROL_KEY_COMMAND, command);
             xpc_dictionary_set_uint64(m, SOUNDOCK_CONTROL_KEY_VERSION,
                                       SOUNDOCK_CONTROL_PROTOCOL_VERSION);
             xpc_dictionary_set_uint64(m, SOUNDOCK_CONTROL_KEY_DEVICE, c->device);
@@ -294,6 +293,14 @@ bool SoundockAppRingClientRequestAddDevice(SoundockAppRingClient *c)
         }
     });
     return sent;
+}
+bool SoundockAppRingClientRequestAddDevice(SoundockAppRingClient *c)
+{
+    return SoundockAppRingClientRequestDeviceChange(c, SOUNDOCK_CONTROL_COMMAND_ADD_DEVICE);
+}
+bool SoundockAppRingClientRequestRemoveLastDevice(SoundockAppRingClient *c)
+{
+    return SoundockAppRingClientRequestDeviceChange(c, SOUNDOCK_CONTROL_COMMAND_REMOVE_LAST_DEVICE);
 }
 void SoundockAppRingClientStop(SoundockAppRingClient *c)
 {

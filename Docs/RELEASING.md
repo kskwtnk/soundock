@@ -72,7 +72,7 @@ spctl --assess --type install --verbose=4 .build/releases/Soundock-0.4.1.pkg
 ## 配布するpkgの確認
 
 Apple Silicon搭載Mac、macOS 14.2以降、48 kHz出力、1chまたは2chの物理マイク、ヘッドホン、ビデオ会議アプリとGPT-Liveを用意します。
-音声到達には会議相手役の別端末を使います。
+音が届くかの確認には会議相手役の別端末を使います。
 配布するものと同じpkg・sha256で確認します。
 
 | 操作 | 確認内容 |
@@ -97,7 +97,7 @@ shasum -a 256 \
   /Library/PrivilegedHelperTools/com.kskwtnk.soundock.driver-control
 ```
 
-このscriptだけではロードされたdriverや音声到達を確認できないため、再起動と音声確認を省略しません。
+このscriptだけではロードされたdriverや音が届くかを確認できないため、再起動と音声確認を省略しません。
 確認結果は対象pkg・実施日とともにSTATUSへ反映します。
 v0.4.1では、[低いサンプルレートのマイクと切り替え](COMMON_MIX_VALIDATION.md#低いサンプルレートのマイクと切り替え)も確認します。
 

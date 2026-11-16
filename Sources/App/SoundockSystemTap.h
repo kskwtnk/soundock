@@ -88,6 +88,9 @@ void SoundockInputCaptureGraphActivate(SoundockInputCaptureGraph *);
 uint32_t SoundockInputCaptureGraphWriteMicrophone(void *, const float *, uint32_t);
 bool SoundockInputCaptureGraphGetDiagnostics(
     SoundockInputCaptureGraph *, SoundockCaptureDiagnosticsSnapshot *);
+uint32_t SoundockInputCaptureGraphGetDestinationCount(const SoundockInputCaptureGraph *);
+bool SoundockInputCaptureGraphGetDestinationDiagnostics(
+    SoundockInputCaptureGraph *, uint32_t, uint64_t *, SoundockCaptureDiagnosticsSnapshot *);
 void SoundockInputCaptureGraphDestroy(SoundockInputCaptureGraph *);
 
 #ifdef __cplusplus
