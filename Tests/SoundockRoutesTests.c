@@ -132,7 +132,7 @@ static void routing(void)
     {
         float output[6];
         memset(output, 0x7f, sizeof(output));
-        assert(SoundockRouteReadCommonCycle(&v, &cache, s.clients[i].client_id, 1u, output, 3) == 2);
+        assert(SoundockRouteReadCommonCycle(&v, &cache, s.clients[i].client_id, 1u, output, 3) == 3);
         assert(memcmp(output, mixed, sizeof(mixed)) == 0);
         assert(output[4] == 0.0f && output[5] == 0.0f);
     }
@@ -150,7 +150,7 @@ static void routing(void)
     s.generation = 9;
     v.bank = make_bank(s);
     SoundockRouteOpen(&v);
-    assert(SoundockRouteReadCommonCycle(&v, &cache, 100, 4u, out, 1) == 0 && out[0] == 0);
+    assert(SoundockRouteReadCommonCycle(&v, &cache, 100, 4u, out, 1) == 1 && out[0] == 0);
     float *full=calloc(SOUNDOCK_ROUTE_FRAMES*2,sizeof(float));assert(full);
     assert(SoundockRouteWriteCommon(&v,9,full,SOUNDOCK_ROUTE_FRAMES)==SOUNDOCK_ROUTE_FRAMES);
     assert(SoundockRouteWriteCommon(&v,9,tone,1)==0);
@@ -215,6 +215,65 @@ static void routing(void)
     SoundockRouteClose(&common);
     free(common.bank);
     }
+}
+
+static void split_cycle(void)
+{
+    enum { block = 512, head = 460, tail = 52 };
+    const SoundockConsumerSnapshot snapshot = {
+        .revision = 1, .generation = 30, .count = 2,
+        .clients = {{200, 10, 1}, {201, 20, 2}}};
+    SoundockRouteView view;
+    SoundockRouteCycleCache cache;
+    SoundockRouteViewInit(&view);
+    SoundockRouteCycleCacheInit(&cache);
+    view.bank = make_bank(snapshot);
+    view.size = SoundockRouteBankSize(snapshot.count);
+    SoundockRouteOpen(&view);
+    SoundockRingHeader *ring = SoundockRouteRing(view.bank, 0u);
+    float input[block * 4], first[block * 2], second[block * 2];
+    for (unsigned i = 0; i < block * 4u; ++i)
+        input[i] = (float)(i + 1u);
+    assert(SoundockRouteWriteCommon(&view, 30, input, block * 2) == block * 2);
+
+    // Reentrant attempts fail closed without consuming PCM or client offsets.
+    atomic_store(&cache.busy, true);
+    assert(SoundockRouteReadCommonCycle(&view, &cache, 200, 1, first, head) == 0);
+    assert(first[0] == 0 && atomic_load(&ring->consumer.read_frame_index) == 0);
+    atomic_store(&cache.busy, false);
+    atomic_store(&view.readers[0], true);
+    assert(SoundockRouteReadCommonCycle(&view, &cache, 200, 1, first, head) == 0);
+    assert(first[0] == 0 && atomic_load(&ring->consumer.read_frame_index) == 0);
+    atomic_store(&view.readers[0], false);
+
+    for (unsigned client = 0; client < 2; ++client)
+    {
+        float *out = client ? second : first;
+        assert(SoundockRouteReadCommonCycle(&view, &cache, 200 + client, 1, out, head) == head);
+        assert(atomic_load(&ring->consumer.read_frame_index) == head);
+    }
+    for (unsigned client = 0; client < 2; ++client)
+    {
+        float *out = client ? second : first;
+        assert(SoundockRouteReadCommonCycle(
+            &view, &cache, 200 + client, 1, out + head * 2, tail) == tail);
+        assert(atomic_load(&ring->consumer.read_frame_index) == block);
+        assert(memcmp(out, input, sizeof(first)) == 0);
+    }
+    assert(memcmp(first, second, sizeof(first)) == 0);
+
+    // Next cycle continues at frame 512, even with different client splits
+    // and with one client completing its calls before the other starts.
+    assert(SoundockRouteReadCommonCycle(&view, &cache, 201, 2, second, block) == block);
+    assert(SoundockRouteReadCommonCycle(&view, &cache, 200, 2, first, head) == head);
+    assert(SoundockRouteReadCommonCycle(&view, &cache, 200, 2, first + head * 2, tail) == tail);
+    assert(memcmp(first, input + block * 2, sizeof(first)) == 0);
+    assert(memcmp(first, second, sizeof(first)) == 0);
+    assert(atomic_load(&ring->consumer.read_frame_index) == block * 2);
+
+    assert(atomic_load(&ring->consumer.discarded_frames) == 0);
+    SoundockRouteClose(&view);
+    free(view.bank);
 }
 
 static void late_rejected_entry(void)
@@ -338,6 +397,7 @@ int main(void)
 {
     registry();
     routing();
+    split_cycle();
     late_rejected_entry();
     concurrent_entries();
     race();

@@ -50,7 +50,8 @@ bundleで対応付けられないprocessは推測せず、同一ブラウザ音�
 - `AddDeviceClient`でclient ID・PID・incarnationを登録し、`StartIO`または実際の`ProcessInput`でactiveと判断する
   - 終了processの残留登録は非RT control queueでPIDとprocess start時刻から掃除する
 - `ReadInput`は無音化し、out-of-place `ProcessInput`のsecondary bufferへそのdeviceのPCMを返す
-- `mIOCycleCounter`ごとにbank先頭ringを1回読み、事前確保cacheから全clientへ同じblockを複製する
+- `mIOCycleCounter`ごとにbank先頭ringから必要な範囲を一度だけ読み、事前確保cacheから全clientへ同じ位置のPCMを複製する
+  - 同じcycle内の分割呼出しではclientごとの位置を進め、cacheの不足分だけを追加で読む
   - client IDは利用者の追跡に使い、PCMの選択に使わない
 - clock・client registry・cycle cacheはdevice単位の状態にまとめる
 - 未接続、未知client、準備中、ABI/generation不一致、underrunでは無音化する
