@@ -64,18 +64,6 @@ int main(void) {
     SoundockRouteCycleCache cache;SoundockRouteCycleCacheInit(&cache);
     assert(SoundockAppRingClientWriteCommon(app,snapshot.generation,tone,1)==1);
     assert(SoundockRouteReadCommonCycle(&app->routes,&cache,100,1,out,1)==1&&out[0]==tone[0]&&out[1]==tone[1]);
-    SoundockAppClientRingStats client_stats[2];
-    assert(SoundockAppRingClientCopyClientStats(app,client_stats,2)==2);
-    for(unsigned i=0;i<2;i++) {
-        assert(client_stats[i].pid==200);
-        if(client_stats[i].client_id==100) {
-            assert(client_stats[i].incarnation==1&&client_stats[i].ring.fill_frames==0);
-        } else {
-            assert(client_stats[i].client_id==101&&client_stats[i].incarnation==2);
-            assert(client_stats[i].ring.fill_frames==0);
-        }
-    }
-    assert(client_stats[0].client_id!=client_stats[1].client_id);
     uint64_t old=snapshot.generation;
     SoundockAppRingClientStop(app);assert(SoundockAppRingClientWriteCommon(app,old,tone,1)==0);
     assert(SoundockAppRingClientStart(app));wait_state(app,kSoundockAppRingClientConnected);

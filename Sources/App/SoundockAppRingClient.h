@@ -29,13 +29,6 @@ typedef struct SoundockAppRingStats {
     uint64_t discarded_frames;
 } SoundockAppRingStats;
 
-typedef struct SoundockAppClientRingStats {
-    uint32_t client_id;
-    int32_t pid;
-    uint64_t incarnation;
-    SoundockAppRingStats ring;
-} SoundockAppClientRingStats;
-
 // Non-RT coherent metadata copy; false while disconnected or revoked.
 bool SoundockAppRingClientCopyConsumers(SoundockAppRingClient *, SoundockConsumerSnapshot *);
 // Non-RT. Copies one roster per distinct control-plane device only if all
@@ -71,14 +64,6 @@ SoundockAppRingClientState SoundockAppRingClientGetState(
 // are ready. Sets *count to the required capacity and copies only when it fits.
 bool SoundockAppRingClientCopyDeviceManifest(
     SoundockAppRingClient *, uint64_t *devices, size_t capacity, size_t *count);
-SoundockAppRingStats SoundockAppRingClientGetMixedStats(SoundockAppRingClient *client);
-// Non-RT snapshot of each independent client ring. Returns the number copied.
-uint32_t SoundockAppRingClientCopyClientStats(
-    SoundockAppRingClient *client,
-    SoundockAppClientRingStats *stats,
-    uint32_t capacity
-);
-
 #ifdef __cplusplus
 }
 #endif

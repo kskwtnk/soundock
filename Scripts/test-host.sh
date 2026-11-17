@@ -18,7 +18,6 @@ compile_c -O2 \
 compile_c -fblocks -fobjc-arc -O2 \
   "$PROJECT_DIR/Tests/SoundockCaptureRoutesTests.m" "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
   "$PROJECT_DIR/Sources/AudioCore/SoundockTapRing.c" "$PROJECT_DIR/Sources/AudioCore/SoundockMixer.c" \
-  "$PROJECT_DIR/Sources/AudioCore/SoundockRealtimeDiagnostics.c" \
   -framework Foundation -framework CoreAudio -o "$PROJECT_DIR/.build/routes-tests/capture"
 "$PROJECT_DIR/.build/routes-tests/capture"
 }
@@ -154,19 +153,6 @@ compile_c -O2 -pedantic \
 "$TEST_BINARY"
 }
 
-suite_realtime_diagnostics() {
-TEST_BUILD_DIR="$PROJECT_DIR/.build/tests"
-TEST_BINARY="$TEST_BUILD_DIR/SoundockRealtimeDiagnosticsTests"
-
-mkdir -p "$TEST_BUILD_DIR"
-compile_c -O2 -pedantic -pthread \
-  "$PROJECT_DIR/Sources/AudioCore/SoundockRealtimeDiagnostics.c" \
-  "$PROJECT_DIR/Tests/SoundockRealtimeDiagnosticsTests.c" \
-  -o "$TEST_BINARY"
-
-"$TEST_BINARY"
-}
-
 suite_app_state() {
 BUILD_DIR="$PROJECT_DIR/.build/app-state-tests"
 mkdir -p "$BUILD_DIR"
@@ -180,7 +166,7 @@ xcrun swiftc -module-cache-path "$BUILD_DIR/ModuleCache" \
 suite_input_router() {
 BUILD_DIR="$PROJECT_DIR/.build/input-router-tests"
 mkdir -p "$BUILD_DIR"
-for source in SoundockRingBuffer SoundockTapRing SoundockMixer SoundockRealtimeDiagnostics; do
+for source in SoundockRingBuffer SoundockTapRing SoundockMixer; do
   compile_c -O2 \
     -c "$PROJECT_DIR/Sources/AudioCore/$source.c" -o "$BUILD_DIR/$source.o"
 done
@@ -212,7 +198,7 @@ xcrun swiftc -Xcc -I"$PROJECT_DIR/Sources/AudioCore" -Xcc -I"$PROJECT_DIR/Source
   "$PROJECT_DIR/Sources/App/SoundockProcessRouting.swift" \
   "$PROJECT_DIR/Tests/SoundockInputRouterTests.swift" \
   "$BUILD_DIR/stubs.o" "$BUILD_DIR/SoundockRingBuffer.o" "$BUILD_DIR/SoundockTapRing.o" \
-  "$BUILD_DIR/SoundockMixer.o" "$BUILD_DIR/SoundockRealtimeDiagnostics.o" \
+  "$BUILD_DIR/SoundockMixer.o" \
   -o "$BUILD_DIR/SoundockInputRouterTests"
 "$BUILD_DIR/SoundockInputRouterTests"
 }
@@ -227,11 +213,10 @@ compile_c -O2 \
   -o "$PROJECT_DIR/.build/probe-tests/analysis"
 "$PROJECT_DIR/.build/probe-tests/analysis"
 /usr/bin/python3 -m unittest \
-  "$PROJECT_DIR/Tests/test_live_quality_analyzer.py" \
   "$PROJECT_DIR/Tests/test_multi_hal_analyzer.py"
 }
 
-suites="routes driver-control-client driver-properties ring-buffer process-routing mixer realtime-diagnostics app-state input-router probe"
+suites="routes driver-control-client driver-properties ring-buffer process-routing mixer app-state input-router probe"
 if [ "$#" -gt 1 ]; then
   echo "Usage: $0 [suite]" >&2
   exit 2
@@ -250,7 +235,6 @@ for suite in $suites; do
     ring-buffer) suite_ring_buffer ;;
     process-routing) suite_process_routing ;;
     mixer) suite_mixer ;;
-    realtime-diagnostics) suite_realtime_diagnostics ;;
     app-state) suite_app_state ;;
     input-router) suite_input_router ;;
     probe) suite_probe ;;

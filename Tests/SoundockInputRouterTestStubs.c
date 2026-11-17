@@ -100,10 +100,6 @@ bool SoundockInputCaptureGraphStart(SoundockInputCaptureGraph *graph) {
     ++configure_count; route_generation = generation; return graph && !fail_tap;
 }
 void SoundockInputCaptureGraphActivate(SoundockInputCaptureGraph *graph) { (void)graph; }
-bool SoundockInputCaptureGraphGetDiagnostics(
-    SoundockInputCaptureGraph *graph, SoundockCaptureDiagnosticsSnapshot *snapshot) {
-    (void)graph; (void)snapshot; return false;
-}
 void SoundockInputCaptureGraphDestroy(SoundockInputCaptureGraph *graph) { free(graph); }
 uint32_t SoundockInputCaptureGraphWriteMicrophone(void *context, const float *samples, uint32_t frames) {
     (void)context; (void)samples; return frames;

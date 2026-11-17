@@ -18,8 +18,6 @@ def result(*tones):
     }
     for window in range(24):
         for tone in (440, 660, 880):
-            values[f"w{window}_{tone}"] = 0.01 if tone in tones else 0.0
-            values[f"w{window}_{tone}_short"] = 0.01 if tone in tones else 0.0
             for sub in range(5):
                 values[f"w{window}_s{sub}_{tone}"] = 0.01 if tone in tones else 0.0
     return values
@@ -77,13 +75,6 @@ class MultiHALAnalyzerTests(unittest.TestCase):
         self.assertFalse(ANALYZER.evaluate("cross", [a, b])[0])
         a, b = result(660), result(440)
         del a["w23_s4_440"]
-        self.assertFalse(ANALYZER.evaluate("cross", [a, b])[0])
-
-    def test_phase_cancellation_does_not_hide_a_present_tone(self):
-        a, b = result(660), result(440)
-        a["w2_660"] = 0.0  # Coherent 250 ms sum cancels across phase changes.
-        self.assertTrue(ANALYZER.evaluate("cross", [a, b])[0])
-        a["w2_s0_440"] = 0.001  # The excluded source must still be rejected.
         self.assertFalse(ANALYZER.evaluate("cross", [a, b])[0])
 
     def test_scope_requires_correct_extra_source_and_successful_output(self):

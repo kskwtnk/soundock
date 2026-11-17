@@ -271,26 +271,15 @@ done:
     }
     double rms = frames > start ? sqrt(squareSum / ((frames - start) * 2.0)) : 0.0;
     NSString *text = [NSString stringWithFormat:
-        @"status=%d\nframes=%u\nrendered_frames=%llu\ninput_timestamp_gaps=%u\ninput_timestamps_missing=%u\noutput_timestamp_gaps=%u\noutput_timestamps_missing=%u\noutput_max_delta=%.9f\nstarted=%.3f\nstopped=%.3f\nrms=%.9f\nnonfinite=%llu\n440=%.8f\n660=%.8f\n880=%.8f\n",
+        @"status=%d\nframes=%u\nrendered_frames=%llu\ninput_timestamp_gaps=%u\ninput_timestamps_missing=%u\noutput_timestamp_gaps=%u\noutput_timestamps_missing=%u\noutput_max_delta=%.9f\nstarted=%.3f\nstopped=%.3f\nrms=%.9f\nnonfinite=%llu\n",
         (int)status, frames, (unsigned long long)atomic_load_explicit(&renderedFrames, memory_order_relaxed),
         recording.timestampGaps, recording.missingTimestamps, outputTimestampGaps, missingOutputTimestamps,
         maximumOutputDelta,
-        startedAt, stoppedAt, rms, (unsigned long long)nonfinite,
-        samples ? SoundockProbeAmplitude(samples, frames - start, 440, rate) : 0,
-        samples ? SoundockProbeAmplitude(samples, frames - start, 660, rate) : 0,
-        samples ? SoundockProbeAmplitude(samples, frames - start, 880, rate) : 0];
+        startedAt, stoppedAt, rms, (unsigned long long)nonfinite];
     NSMutableString *metrics = [text mutableCopy];
     const uint32_t analysisFrames = rate / 4;
     for (unsigned i = 0; samples && i < (frames - start) / analysisFrames; ++i) {
         const float *window = samples + 2 * i * analysisFrames;
-        [metrics appendFormat:@"w%u_440=%.8f\nw%u_660=%.8f\nw%u_880=%.8f\n",
-            i, SoundockProbeAmplitude(window, analysisFrames, 440, rate),
-            i, SoundockProbeAmplitude(window, analysisFrames, 660, rate),
-            i, SoundockProbeAmplitude(window, analysisFrames, 880, rate)];
-        [metrics appendFormat:@"w%u_440_short=%.8f\nw%u_660_short=%.8f\nw%u_880_short=%.8f\n",
-            i, SoundockProbeShortWindowAmplitude(window, analysisFrames, 440, rate),
-            i, SoundockProbeShortWindowAmplitude(window, analysisFrames, 660, rate),
-            i, SoundockProbeShortWindowAmplitude(window, analysisFrames, 880, rate)];
         const uint32_t subwindowFrames = rate / 20u;
         for (unsigned sub = 0; sub < 5; ++sub) {
             const float *part = window + 2u * sub * subwindowFrames;
@@ -298,14 +287,6 @@ done:
                 i, sub, SoundockProbeAmplitude(part, subwindowFrames, 440, rate),
                 i, sub, SoundockProbeAmplitude(part, subwindowFrames, 660, rate),
                 i, sub, SoundockProbeAmplitude(part, subwindowFrames, 880, rate)];
-        }
-        const unsigned tones[] = {440, 660, 880};
-        for (unsigned t = 0; t < 3; ++t) {
-            double minimum, maximum;
-            if (SoundockProbeFrequencyOffsets(window, analysisFrames, tones[t], rate, &minimum, &maximum)) {
-                [metrics appendFormat:@"w%u_%u_offset_min=%.6f\nw%u_%u_offset_max=%.6f\n",
-                    i, tones[t], minimum, i, tones[t], maximum];
-            }
         }
     }
     [metrics writeToFile:[NSString stringWithUTF8String:resultPath]

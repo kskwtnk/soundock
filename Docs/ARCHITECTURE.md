@@ -102,16 +102,10 @@ Apple定義のAudioServerPlugIn Type UUIDは共通です。
 先頭deviceのUIDは従来どおりで、追加deviceはそれぞれ`.2`、`.3`のような接尾辞を持ちます。
 入力数はdriverの保存領域に記録し、再起動時に復元します。
 
-## 権限・配布・診断
+## 権限・配布
 
 appのdeployment targetはmacOS 13.0、driverは12.0ですが、現行のprocess tap経路はmacOS 14.2以降を使います。
 System Audio Recording許可と`NSAudioCaptureUsageDescription`、物理micにはMicrophone許可、`NSMicrophoneUsageDescription`とaudio-input entitlementが必要です。
 
 配布はDeveloper ID署名済みapp・driver・helperを含むpkg、公証、stapleを使います。
 HALへの導入には管理者権限が必要で、app/driver/helperは同時に更新します。
-
-Debug版は`SOUNDOCK_DEBUG_DIAGNOSTICS_PATH`指定時だけ非RT timerが統計をJSONLへ保存します。
-PCM sampleは保存しません。
-複数入力の経路では、稼働中の入力ごとに内部device keyとtap・mix統計を記録します。
-従来の解析との互換性のため、先頭の稼働中入力の統計もトップレベルに記録します。
-再生音tapがない入力や統計が未収集の場合は`capture_available`がfalseです。

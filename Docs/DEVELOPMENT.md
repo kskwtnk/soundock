@@ -8,7 +8,7 @@
 - `Sources/App/` — UI、物理マイク入力、process tap、ルーティング
 - `Sources/Driver/` — 仮想デバイスとその設定・リソース
 - `Sources/ControlService/` — appとdriverへ共有メモリを渡すsystem helper
-- `Sources/AudioCore/` — リング、mixer、音声経路と診断
+- `Sources/AudioCore/` — リング、mixer、音声経路
 - `Sources/ControlProtocol/` — 制御protocol
 - `Tests/` — テスト本体、fixture、probe、解析ツールのテスト
 - `Scripts/` — テストのビルド・実行、解析、ビルド・導入・配布の入口
@@ -77,7 +77,7 @@ sudo ./Scripts/uninstall-soundock.sh --apply
 
 ## 変更時の確認
 
-共通mixの実機確認と音質診断は[検証手順](COMMON_MIX_VALIDATION.md)を使います。
+共通mixの実機確認は[検証手順](COMMON_MIX_VALIDATION.md)を使います。
 複数入力の開発版では、アプリに対応付けられない再生音は安全のため除外します。
 「Soundockを入力にしているものだけ」は、Soundockを入力として使用中のアプリに対応付けられた再生音に限定します。
 
@@ -91,6 +91,6 @@ sudo ./Scripts/uninstall-soundock.sh --apply
 
 - [STATUS](STATUS.md) — 現在の機能、確認結果、配布状態
 - [ARCHITECTURE](ARCHITECTURE.md) — 音声経路、識別子、変更時の注意
-- [COMMON_MIX_VALIDATION](COMMON_MIX_VALIDATION.md) — 音が届くかの確認と音質診断
+- [COMMON_MIX_VALIDATION](COMMON_MIX_VALIDATION.md) — 音が届くかの確認
 - [RELEASING](RELEASING.md) — 配布する場合の署名・pkg・公証手順
 - [CHANGELOG](../CHANGELOG.md) — リリースごとの変更

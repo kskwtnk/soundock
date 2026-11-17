@@ -4,7 +4,6 @@
 #include "../AudioCore/SoundockTapRing.h"
 #include "SoundockAppRingClient.h"
 #include "../AudioCore/SoundockMixer.h"
-#include "../AudioCore/SoundockRealtimeDiagnostics.h"
 
 #include <CoreAudio/CoreAudio.h>
 #include <stdbool.h>
@@ -40,19 +39,6 @@ bool SoundockSystemTapStart(
 
 void SoundockSystemTapStop(SoundockSystemTap *tap);
 
-typedef struct SoundockCaptureDiagnosticsSnapshot {
-    SoundockRealtimeSnapshot process_tap;
-    SoundockRealtimeSnapshot common_mix;
-    SoundockAppRingStats tap_to_microphone_ring;
-    SoundockAppRingStats app_to_driver_rings;
-    uint32_t app_to_driver_client_ring_count;
-    SoundockAppClientRingStats app_to_driver_client_rings[SOUNDOCK_MAX_CLIENTS];
-    SoundockConsumerSnapshot consumers;
-    uint32_t process_count;
-    int32_t process_pids[SOUNDOCK_MAX_CLIENTS];
-    uint32_t process_object_ids[SOUNDOCK_MAX_CLIENTS];
-} SoundockCaptureDiagnosticsSnapshot;
-
 // One inclusive tap per active input. Selection is row-major by input and
 // process; microphone writes are fanned out by the single conversion worker.
 typedef struct SoundockInputCaptureGraph SoundockInputCaptureGraph;
@@ -62,11 +48,6 @@ SoundockInputCaptureGraph *SoundockInputCaptureGraphCreate(
 bool SoundockInputCaptureGraphStart(SoundockInputCaptureGraph *);
 void SoundockInputCaptureGraphActivate(SoundockInputCaptureGraph *);
 uint32_t SoundockInputCaptureGraphWriteMicrophone(void *, const float *, uint32_t);
-bool SoundockInputCaptureGraphGetDiagnostics(
-    SoundockInputCaptureGraph *, SoundockCaptureDiagnosticsSnapshot *);
-uint32_t SoundockInputCaptureGraphGetDestinationCount(const SoundockInputCaptureGraph *);
-bool SoundockInputCaptureGraphGetDestinationDiagnostics(
-    SoundockInputCaptureGraph *, uint32_t, uint64_t *, SoundockCaptureDiagnosticsSnapshot *);
 void SoundockInputCaptureGraphDestroy(SoundockInputCaptureGraph *);
 
 #ifdef __cplusplus
