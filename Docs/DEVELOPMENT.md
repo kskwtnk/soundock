@@ -27,6 +27,16 @@ host testだけなら`/bin/sh ./Scripts/test-host.sh`を使います。
 Release pkg buildも同じテスト入口を使います。
 個別のスイートは`/bin/sh ./Scripts/test-host.sh routes`のように名前を指定して実行します。
 
+host testの責任は次のように分けます。
+
+- `SoundockRingBufferTests` — ringの境界・並行性
+- `SoundockRoutesTests` — 同一cycleの共有、連続配送、世代拒否、lifetime gate
+- `SoundockControlMultiLocalTests`・`SoundockDriverLifecycleLocalTests` — 実XPC、全bank失効、再接続、停止時の参照drain、入力の追加・削除、不正なroster・manifestの拒否
+- `SoundockProcessRoutingTests` — 自己音除外の組合せ
+- `SoundockDriverPropertyTests` — 識別子、公開プロパティ、control通知
+- `SoundockCaptureRoutesTests`・`SoundockDriverDeviceIOTests` — 下位層への呼出し契約
+- `SoundockInputRouterTests`・`SoundockAppStateTests` — 制御状態の受渡し、再試行の抑制、マイクのサンプルレート変換
+
 System Audio Recording権限をbuild間で安定させる場合は、KeychainにあるApple Development証明書名を指定できます。
 未指定時は証明書不要のad-hoc署名です。
 

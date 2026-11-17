@@ -13,6 +13,7 @@ static unsigned descriptions;
 static AudioObjectID included_processes[64];
 static unsigned included_process_count;
 static bool tap_exclusive;
+static AudioObjectID tap_processes[8];
 
 static OSStatus FakeProperty(
     AudioObjectID object,
@@ -64,6 +65,8 @@ static OSStatus FakeTap(CATapDescription *description, AudioObjectID *identifier
     included_process_count = (unsigned)description.processes.count;
     for(unsigned index = 0u; index < included_process_count; ++index)
         included_processes[index] = description.processes[index].unsignedIntValue;
+    assert(descriptions < 8u);
+    tap_processes[descriptions] = included_processes[0];
     *identifier = ++descriptions + 2000u;
     return noErr;
 }
@@ -111,172 +114,85 @@ static OSStatus FakeIO(AudioObjectID device, AudioDeviceIOProcID identifier)
 #define AudioDeviceStop FakeIO
 #include "../Sources/App/SoundockSystemTap.m"
 #undef AudioObjectGetPropertyData
-#include "../Sources/App/SoundockAppRingClient.c"
 
-static void InstallSnapshot(
-    SoundockAppRingClient *client,
-    SoundockConsumerSnapshot snapshot)
+// Only the app writer boundary is substituted. The production graph, tap
+// description, activation gates and mixer remain under test; XPC/bank/cycle
+// semantics belong to ControlMultiLocalTests and RoutesTests.
+struct SoundockAppRingClient
 {
-    SoundockRouteClose(&client->routes);
-    if(client->routes.bank != NULL)
-    {
-        assert(munmap(client->routes.bank, client->routes.size) == 0);
-    }
-    size_t size = SoundockRouteBankSize(snapshot.count);
-    size = (size + 16383u) & ~(size_t)16383u;
-    void *memory = mmap(
-        NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
-    assert(memory != MAP_FAILED);
-    assert(SoundockRouteBankInitialize(memory, size, snapshot));
-    client->routes.bank = memory;
-    client->routes.size = size;
-    SoundockRouteOpen(&client->routes);
+    unsigned writes;
+    float last[4];
+};
+
+bool SoundockAppRingClientHasGeneration(SoundockAppRingClient *client, uint64_t generation)
+{
+    return client && generation == 100u;
 }
 
-// Model separate device banks with real app writers and the driver's common
-// cycle reader. Source lists are supplied by the test, not a process resolver.
-// This does not create HAL devices or test clock alignment between tap IOProcs.
-static void TestIndependentDeviceBanks(void)
+bool SoundockAppRingClientCopyConsumers(SoundockAppRingClient *client, SoundockConsumerSnapshot *out)
 {
-    enum { device_count = 3, frame_count = 2, samples = frame_count * 2 };
-    SoundockAppRingClient *devices[device_count] = {0};
-    SoundockRouteCycleCache caches[device_count];
-    for(unsigned i = 0; i < device_count; ++i)
-    {
-        devices[i] = SoundockAppRingClientCreateForDevice(i + 1u);
-        assert(devices[i] != NULL);
-        SoundockRouteCycleCacheInit(&caches[i]);
-        SoundockConsumerSnapshot snapshot = {
-            .revision = 1u,
-            .generation = 100u,
-            .count = i == 0u ? 2u : 1u,
-            .clients = {{100u, 10, 1u}, {101u, 11, 2u}}
-        };
-        // Client IDs can be the same on different devices. Device 0 has two
-        // consumers, which must receive the same cached block.
-        InstallSnapshot(devices[i], snapshot);
-    }
-    const uint64_t manifest[] = {1u, 2u, 3u};
-    memcpy(gAppDevices, manifest, sizeof(manifest));
-    gAppDeviceCount = device_count;
-    SoundockConsumerSnapshot topology[device_count];
-    uint64_t topology_generation = 0u;
-    assert(SoundockAppRingClientCopyTopology(
-        devices, device_count, topology, &topology_generation));
-    assert(topology_generation == 100u && topology[0].count == 2u);
-    assert(!SoundockAppRingClientCopyTopology(NULL, 1u, topology, &topology_generation));
-    assert(topology_generation == 0u && topology[0].generation == 0u);
-    assert(!SoundockAppRingClientCopyTopology(devices, 2u, topology, &topology_generation));
-    SoundockAppRingClient *duplicate[] = {devices[0], devices[0]};
-    assert(!SoundockAppRingClientCopyTopology(duplicate, 2u, topology, &topology_generation));
-    assert(topology_generation == 0u && topology[0].generation == 0u);
-    SoundockConsumerSnapshot changed = {
-        .revision = 2u, .generation = 101u, .count = 1u, .clients = {{100u, 10, 1u}}};
-    InstallSnapshot(devices[2], changed);
-    assert(!SoundockAppRingClientCopyTopology(
-        devices, device_count, topology, &topology_generation));
-    for(unsigned i = 0; i < device_count; ++i)
-        assert(topology[i].generation == 0u);
-    changed.generation = 100u;
-    InstallSnapshot(devices[2], changed);
-    assert(SoundockAppRingClientCopyTopology(
-        devices, device_count, topology, &topology_generation));
+    *out = (SoundockConsumerSnapshot){.generation = 100u, .count = 1u};
+    return client != NULL;
+}
 
-    // Each destination gets its own inclusive tap. Microphone-only frames
-    // reach both banks, while no graph output is admitted before activation.
-    const AudioObjectID graphProcesses[] = {1010u, 1011u};
-    const bool graphSelection[] = {false, true, true, false};
-    SoundockInputCaptureGraph *inputGraph = SoundockInputCaptureGraphCreate(
-        devices, 2u, 100u, graphProcesses, 2u, graphSelection, true);
-    assert(inputGraph);
-    const unsigned previousDescriptions = descriptions;
-    assert(SoundockInputCaptureGraphStart(inputGraph));
-    assert(descriptions == previousDescriptions + 2u);
-    assert(!tap_exclusive && included_process_count == 1u &&
-           included_processes[0] == graphProcesses[0]);
-    const float graphMic[] = {0.25f, -0.25f, 0.25f, -0.25f};
-    assert(SoundockInputCaptureGraphWriteMicrophone(inputGraph, graphMic, 2u) == 0u);
-    SoundockInputCaptureGraphActivate(inputGraph);
-    assert(SoundockInputCaptureGraphWriteMicrophone(inputGraph, graphMic, 2u) == 2u);
-    for (unsigned i = 0u; i < 2u; ++i)
-    {
-        float actual[4];
-        SoundockRouteCycleCache graphCache;
-        SoundockRouteCycleCacheInit(&graphCache);
-        assert(SoundockRouteReadCommonCycle(&devices[i]->routes, &graphCache, 100u, 1u,
-                                             actual, 2u) == 2u);
-        assert(actual[0] == 0.125f && actual[1] == -0.125f);
-    }
-    SoundockInputCaptureGraphDestroy(inputGraph);
+uint32_t SoundockAppRingClientWriteCommon(SoundockAppRingClient *client, uint64_t generation,
+    const float *samples, uint32_t frames)
+{
+    assert(client && generation == 100u && frames == 2u);
+    ++client->writes;
+    memcpy(client->last, samples, sizeof(client->last));
+    return frames;
+}
 
-    inputGraph = SoundockInputCaptureGraphCreate(
-        devices, 1u, 100u, graphProcesses, 2u, graphSelection, false);
-    assert(inputGraph && SoundockInputCaptureGraphStart(inputGraph));
-    SoundockSystemTapWriteFrames(inputGraph->routes[0]->common.tap, graphMic, 2u);
-    assert(SoundockRingFillFrames(SoundockRouteRing(devices[0]->routes.bank, 0u)) == 0u);
-    SoundockInputCaptureGraphActivate(inputGraph);
-    SoundockSystemTapWriteFrames(inputGraph->routes[0]->common.tap, graphMic, 2u);
-    SoundockRouteCycleCache graphCache;
-    SoundockRouteCycleCacheInit(&graphCache);
-    float graphOutput[4];
-    assert(SoundockRouteReadCommonCycle(&devices[0]->routes, &graphCache, 100u, 2u,
-                                         graphOutput, 2u) == 2u);
-    assert(graphOutput[0] == 0.125f && graphOutput[1] == -0.125f);
-    SoundockInputCaptureGraphDestroy(inputGraph);
+static void TestCaptureWiring(void)
+{
+    SoundockAppRingClient first = {0}, second = {0};
+    SoundockAppRingClient *clients[] = {&first, &second};
+    const AudioObjectID processes[] = {1010u, 1011u};
+    const bool selection[] = {false, true, true, false};
+    const float microphone[] = {0.25f, -0.25f, 0.25f, -0.25f};
+    SoundockInputCaptureGraph *graph = SoundockInputCaptureGraphCreate(
+        clients, 2u, 100u, processes, 2u, selection, true);
+    assert(graph && SoundockInputCaptureGraphStart(graph));
+    assert(descriptions == 2u && !tap_exclusive);
+    assert(tap_processes[0] == processes[1] && tap_processes[1] == processes[0]);
+    assert(SoundockInputCaptureGraphWriteMicrophone(graph, microphone, 2u) == 0u);
+    assert(first.writes == 0u && second.writes == 0u);
+    SoundockInputCaptureGraphActivate(graph);
+    assert(SoundockInputCaptureGraphWriteMicrophone(graph, microphone, 2u) == 2u);
+    assert(first.writes == 1u && second.writes == 1u);
+    assert(first.last[0] == 0.125f && second.last[1] == -0.125f);
+    SoundockInputCaptureGraphDestroy(graph);
 
-    const float sample[samples] = {0.25f, -0.125f, 0.25f, -0.125f};
-    assert(SoundockAppRingClientWriteCommon(devices[2], 99u, sample, frame_count) == 0u);
-    changed.generation = 101u;
-    InstallSnapshot(devices[2], changed);
-    assert(SoundockAppRingClientWriteCommon(devices[2], 100u, sample, frame_count) == 0u);
-    changed.generation = 100u;
-    InstallSnapshot(devices[2], changed);
-
-    // The driver consumes only ring zero. More than one ring capacity of
-    // continuous writes must still report success for a shared device, rather
-    // than fail because its other per-client ABI rings are never consumed.
-    enum { long_frames = 512, long_samples = long_frames * 2 };
-    for(uint64_t cycle = 6u; cycle < 42u; ++cycle)
-    {
-        float input[long_samples] = {0};
-        float block[long_samples];
-        assert(SoundockAppRingClientWriteCommon(devices[0], 100u, input, long_frames)
-               == long_frames);
-        assert(SoundockRouteReadCommonCycle(
-            &devices[0]->routes, &caches[0], 100u, cycle, block, long_frames)
-            == long_frames);
-    }
-    assert(SoundockRingFillFrames(SoundockRouteRing(devices[0]->routes.bank, 1u)) == 0u);
-    atomic_store(&devices[0]->routes.bank->valid, 0u);
-    assert(!SoundockAppRingClientCopyTopology(
-        devices, device_count, topology, &topology_generation));
-
-    for(unsigned i = 0; i < device_count; ++i)
-        SoundockAppRingClientDestroy(devices[i]);
+    graph = SoundockInputCaptureGraphCreate(clients, 1u, 100u, processes, 2u, selection, false);
+    assert(graph && SoundockInputCaptureGraphStart(graph));
+    SoundockSystemTapWriteFrames(graph->routes[0]->common.tap, microphone, 2u);
+    assert(first.writes == 1u);
+    SoundockInputCaptureGraphActivate(graph);
+    SoundockSystemTapWriteFrames(graph->routes[0]->common.tap, microphone, 2u);
+    assert(first.writes == 2u && first.last[0] == 0.125f);
+    SoundockInputCaptureGraphDestroy(graph);
 }
 
 int main(void)
 {
     @autoreleasepool
     {
-        TestIndependentDeviceBanks();
-        SoundockTapRing *tap_ring = SoundockTapRingCreate(SOUNDOCK_ROUTE_FRAMES);
-        SoundockSystemTap *tap = SoundockSystemTapCreate(tap_ring, 4096u);
-        assert(tap_ring != NULL && tap != NULL);
+        TestCaptureWiring();
+        SoundockTapRing *ring = SoundockTapRingCreate(SOUNDOCK_ROUTE_FRAMES);
+        SoundockSystemTap *tap = SoundockSystemTapCreate(ring, 4096u);
         const AudioObjectID included[] = {1010u, 1011u};
-        assert(SoundockSystemTapStart(tap, included, 2u));
+        assert(tap && SoundockSystemTapStart(tap, included, 2u));
         assert(!tap_exclusive && included_process_count == 2u);
         assert(included_processes[0] == included[0] && included_processes[1] == included[1]);
-        unsigned before_invalid = descriptions;
+        const unsigned before = descriptions;
         assert(!SoundockSystemTapStart(tap, NULL, 1u));
         assert(tap->tap_id == kAudioObjectUnknown && tap->io_proc_id == NULL);
         assert(!SoundockSystemTapStart(tap, NULL, 0u));
         const AudioObjectID invalid[] = {1010u, kAudioObjectUnknown};
-        assert(!SoundockSystemTapStart(tap, invalid, 2u));
-        assert(descriptions == before_invalid);
+        assert(!SoundockSystemTapStart(tap, invalid, 2u) && descriptions == before);
         SoundockSystemTapDestroy(tap);
-        SoundockTapRingDestroy(tap_ring);
-
-        puts("Per-input tap selection, microphone fan-out and shared cycle passed");
+        SoundockTapRingDestroy(ring);
+        puts("Tap selection, activation and mix writer wiring passed");
     }
 }

@@ -22,44 +22,24 @@ compile_c -fblocks -fobjc-arc -O2 \
 "$PROJECT_DIR/.build/routes-tests/capture"
 }
 
+build_control_test() {
+  test_source=$1
+  test_binary=$2
+  shift 2
+  compile_c -fblocks "$@" \
+    "$PROJECT_DIR/Tests/$test_source.c" \
+    "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
+    -framework CoreFoundation -framework Security -o "$BUILD_DIR/$test_binary"
+  /usr/bin/codesign --force --sign - --timestamp=none --identifier com.kskwtnk.soundock \
+    "$BUILD_DIR/$test_binary"
+}
+
 suite_driver_control_client() {
 BUILD_DIR="$PROJECT_DIR/.build/driver-control-tests"
 mkdir -p "$BUILD_DIR"
-compile_c -fblocks -O2 \
-  "$PROJECT_DIR/Tests/SoundockDriverControlClientTests.c" \
-  "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
-  -o "$BUILD_DIR/SoundockDriverControlClientTests"
-"$BUILD_DIR/SoundockDriverControlClientTests"
-
-compile_c -fblocks -O2 \
-  "$PROJECT_DIR/Tests/SoundockControlServiceTests.c" \
-  "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
-  -framework CoreFoundation -framework Security \
-  -o "$BUILD_DIR/SoundockControlServiceTests"
-"$BUILD_DIR/SoundockControlServiceTests"
-
-compile_c -fblocks -O2 \
-  "$PROJECT_DIR/Tests/SoundockAppControlClientTests.c" \
-  "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
-  -o "$BUILD_DIR/SoundockAppControlClientTests"
-"$BUILD_DIR/SoundockAppControlClientTests"
-
-compile_c -fblocks -O2 \
-  "$PROJECT_DIR/Tests/SoundockControlMultiLocalTests.c" \
-  "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
-  -framework CoreFoundation -framework Security \
-  -o "$BUILD_DIR/SoundockControlMultiLocalTests"
-/usr/bin/codesign --force --sign - --timestamp=none --identifier com.kskwtnk.soundock \
-  "$BUILD_DIR/SoundockControlMultiLocalTests"
+build_control_test SoundockControlMultiLocalTests SoundockControlMultiLocalTests -O2
 "$BUILD_DIR/SoundockControlMultiLocalTests"
-
-compile_c -fblocks -O2 \
-  "$PROJECT_DIR/Tests/SoundockDriverLifecycleLocalTests.c" \
-  "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
-  -framework CoreAudio -framework CoreFoundation -framework Security \
-  -o "$BUILD_DIR/SoundockDriverLifecycleLocalTests"
-/usr/bin/codesign --force --sign - --timestamp=none --identifier com.kskwtnk.soundock \
-  "$BUILD_DIR/SoundockDriverLifecycleLocalTests"
+build_control_test SoundockDriverLifecycleLocalTests SoundockDriverLifecycleLocalTests -O2 -framework CoreAudio
 "$BUILD_DIR/SoundockDriverLifecycleLocalTests"
 "$BUILD_DIR/SoundockDriverLifecycleLocalTests" --restore
 "$BUILD_DIR/SoundockDriverLifecycleLocalTests" --restore-two
@@ -68,23 +48,11 @@ compile_c -fblocks -O2 \
 # variant re-dispatches XPC events to that same queue so TSan observes the
 # queue synchronization; the unmodified-XPC test above always runs first.
 if [ "${SOUNDOCK_TEST_TSAN:-0}" = 1 ]; then
-  compile_c -fblocks -O1 -g -fsanitize=thread \
-    -DSOUNDOCK_TEST_TSAN_DISPATCH_XPC=1 \
-    "$PROJECT_DIR/Tests/SoundockControlMultiLocalTests.c" \
-    "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
-    -framework CoreFoundation -framework Security \
-    -o "$BUILD_DIR/SoundockControlMultiLocalTSan"
-  /usr/bin/codesign --force --sign - --timestamp=none --identifier com.kskwtnk.soundock \
-    "$BUILD_DIR/SoundockControlMultiLocalTSan"
+  build_control_test SoundockControlMultiLocalTests SoundockControlMultiLocalTSan \
+    -O1 -g -fsanitize=thread -DSOUNDOCK_TEST_TSAN_DISPATCH_XPC=1
   TSAN_OPTIONS=halt_on_error=1 "$BUILD_DIR/SoundockControlMultiLocalTSan"
-  compile_c -fblocks -O1 -g -fsanitize=thread \
-    -DSOUNDOCK_TEST_TSAN_DISPATCH_XPC=1 \
-    "$PROJECT_DIR/Tests/SoundockDriverLifecycleLocalTests.c" \
-    "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
-    -framework CoreAudio -framework CoreFoundation -framework Security \
-    -o "$BUILD_DIR/SoundockDriverLifecycleLocalTSan"
-  /usr/bin/codesign --force --sign - --timestamp=none --identifier com.kskwtnk.soundock \
-    "$BUILD_DIR/SoundockDriverLifecycleLocalTSan"
+  build_control_test SoundockDriverLifecycleLocalTests SoundockDriverLifecycleLocalTSan \
+    -O1 -g -fsanitize=thread -DSOUNDOCK_TEST_TSAN_DISPATCH_XPC=1 -framework CoreAudio
   TSAN_OPTIONS=halt_on_error=1 "$BUILD_DIR/SoundockDriverLifecycleLocalTSan"
   TSAN_OPTIONS=halt_on_error=1 "$BUILD_DIR/SoundockDriverLifecycleLocalTSan" --restore
   TSAN_OPTIONS=halt_on_error=1 "$BUILD_DIR/SoundockDriverLifecycleLocalTSan" --restore-two
@@ -97,7 +65,6 @@ BUILD_DIR="$PROJECT_DIR/.build/driver-property-tests"
 /bin/mkdir -p "$BUILD_DIR"
 compile_c -fblocks \
   "$PROJECT_DIR/Tests/SoundockDriverPropertyTests.c" \
-  "$PROJECT_DIR/Sources/Driver/SoundockDriver.c" \
   "$PROJECT_DIR/Sources/Driver/SoundockDriverControlClient.c" \
   "$PROJECT_DIR/Sources/AudioCore/SoundockRingBuffer.c" \
   -framework CoreAudio -framework CoreFoundation \
@@ -180,14 +147,10 @@ uint32_t SoundockTestResetCount(void);
 void SoundockTestChangeGeneration(void);
 void SoundockTestFailTap(bool);
 void SoundockTestSetDeviceCount(size_t);
-uint32_t SoundockTestExtraCreated(void);
-uint32_t SoundockTestExtraDestroyed(void);
-uint32_t SoundockTestExtraStarted(void);
 void SoundockTestFailDeviceCreate(uint64_t);
 void SoundockTestFailDevice(uint64_t);
 uint32_t SoundockTestLastDestinations(void);
 uint32_t SoundockTestLastSources(void);
-bool SoundockTestLastSelection(uint32_t);
 EOF
 xcrun swiftc -Xcc -I"$PROJECT_DIR/Sources/AudioCore" -Xcc -I"$PROJECT_DIR/Sources/App" -Xcc -I"$PROJECT_DIR/Sources/ControlProtocol" -module-cache-path "$BUILD_DIR/ModuleCache" \
   -import-objc-header "$BUILD_DIR/test-bridge.h" \
