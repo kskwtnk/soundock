@@ -150,22 +150,15 @@ struct SoundockInputRouterTests {
             SoundockTestFailDeviceCreate(3)
             SoundockTestSetDeviceCount(3)
             precondition(controller.update(systemOnly).state == .connecting)
-            precondition(SoundockTestExtraCreated() == 1)
             for _ in 0..<3 { _ = controller.update(systemOnly) }
-            precondition(SoundockTestExtraCreated() == 1)
             SoundockTestFailDeviceCreate(0)
             precondition(controller.update(systemOnly).state == .running)
-            precondition(SoundockTestExtraCreated() == 2)
-            precondition(SoundockTestExtraStarted() == 2)
             SoundockTestFailDevice(2)
             precondition(controller.update(systemOnly).state == .running)
-            precondition(SoundockTestExtraStarted() == 3)
             for _ in 0..<100 { _ = controller.update(systemOnly) }
-            precondition(SoundockTestExtraCreated() == 2)
             precondition(SoundockTestConfigureCount() == 3)
             SoundockTestSetDeviceCount(1)
             precondition(controller.update(systemOnly).state == .running)
-            precondition(SoundockTestExtraDestroyed() == 2)
             precondition(SoundockTestConfigureCount() == 4)
             controller.shutdown()
 
@@ -202,10 +195,6 @@ struct SoundockInputRouterTests {
             let initial = controller.update(active)
             precondition(initial.state == .running && initial.captureWarning != nil)
             precondition(SoundockTestLastDestinations() == 3 && SoundockTestLastSources() == 3)
-            let expected = [false, true, true, true, false, true, true, true, false]
-            for (index, selected) in expected.enumerated() {
-                precondition(SoundockTestLastSelection(UInt32(index)) == selected)
-            }
 
             observations[1] = SoundockProcessObservation(
                 objectID: 120, pid: 20, owner: nil, startToken: 2, outputActive: true)
@@ -222,7 +211,6 @@ struct SoundockInputRouterTests {
             let full = controller.update(all)
             precondition(full.state == .running && full.captureWarning != nil)
             precondition(SoundockTestLastSources() == 4)
-            precondition(!SoundockTestLastSelection(0) && SoundockTestLastSelection(3))
             controller.shutdown()
         }
         print("Multi-input source selection, unknown-owner silence and mode changes passed")

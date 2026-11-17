@@ -299,16 +299,6 @@ static void SoundockDriverControlClientConnect(SoundockDriverControlClient *clie
     SoundockDriverControlClientSendConsumers(client);
 }
 
-bool SoundockDriverControlClientStart(SoundockDriverControlClient *client)
-{
-    return SoundockDriverControlClientStartForDevice(client, SOUNDOCK_CONTROL_DEFAULT_DEVICE);
-}
-
-bool SoundockDriverControlClientStartForDevice(SoundockDriverControlClient *client, uint64_t device)
-{
-    return SoundockDriverControlClientStartWithManifest(client, device, &device, 1u);
-}
-
 static bool SoundockDriverControlClientValidManifest(
     uint64_t device, const uint64_t *devices, size_t count)
 {

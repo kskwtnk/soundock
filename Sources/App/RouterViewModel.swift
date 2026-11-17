@@ -4,35 +4,6 @@ import CoreAudio
 import Darwin
 import Foundation
 
-#if DEBUG
-private final class DebugDiagnosticsRecorder {
-    private let handle: FileHandle?
-
-    init(environment: [String: String] = ProcessInfo.processInfo.environment) {
-        guard let path = environment["SOUNDOCK_DEBUG_DIAGNOSTICS_PATH"], !path.isEmpty else {
-            handle = nil
-            return
-        }
-        let url = URL(fileURLWithPath: path)
-        if !FileManager.default.fileExists(atPath: path) {
-            _ = FileManager.default.createFile(atPath: path, contents: nil)
-        }
-        handle = try? FileHandle(forWritingTo: url)
-        _ = try? handle?.seekToEnd()
-    }
-
-    deinit {
-        try? handle?.close()
-    }
-
-    func append(_ object: [String: Any]) {
-        guard let handle,
-              var data = try? JSONSerialization.data(withJSONObject: object) else { return }
-        data.append(0x0a)
-        try? handle.write(contentsOf: data)
-    }
-}
-#endif
 
 struct AudioRouteSelection {
     let inputUID: String
@@ -49,12 +20,6 @@ struct AudioRouteStatus {
     var inputDeviceID: AudioDeviceID = kAudioObjectUnknown
     var inputSampleRate = 0.0
     var captureWarning: String?
-#if DEBUG
-    var capture = SoundockCaptureDiagnosticsSnapshot()
-    var captureAvailable = false
-    var captures: [(key: UInt64, available: Bool, snapshot: SoundockCaptureDiagnosticsSnapshot)] = []
-    var microphone: SoundockRealtimeSnapshot?
-#endif
 }
 
 // All lifecycle calls run on RouterViewModel's serial route queue. The UI never
@@ -187,17 +152,6 @@ final class AudioRouteController: @unchecked Sendable {
             failureGate.clear()
         }
         updateRoutes(selection)
-#if DEBUG
-        status.captureAvailable = SoundockInputCaptureGraphGetDiagnostics(inputGraph, &status.capture)
-        status.captures = (0..<SoundockInputCaptureGraphGetDestinationCount(inputGraph)).map { index in
-            var key: UInt64 = 0
-            var snapshot = SoundockCaptureDiagnosticsSnapshot()
-            let available = SoundockInputCaptureGraphGetDestinationDiagnostics(
-                inputGraph, index, &key, &snapshot)
-            return (key: key, available: available, snapshot: snapshot)
-        }
-        status.microphone = inputRouter.diagnosticsSnapshot()
-#endif
         return status
     }
 
@@ -530,9 +484,6 @@ final class RouterViewModel: ObservableObject {
     private var pendingAddDeadline = 0.0
     private var pendingRemoveBaseline = 0
     private var pendingRemoveDeadline = 0.0
-#if DEBUG
-    private let diagnosticsRecorder = DebugDiagnosticsRecorder()
-#endif
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -754,113 +705,6 @@ final class RouterViewModel: ObservableObject {
         }
     }
 
-#if DEBUG
-    private func recordDiagnostics(_ status: AudioRouteStatus) {
-        var record = Self.captureMetrics(status.capture, available: status.captureAvailable)
-        record["source"] = "soundock-app"
-        record["unix_time"] = Date().timeIntervalSince1970
-        record["router_state"] = String(describing: inputRouterState)
-        record["input_uid"] = selectedInputUID
-        record["input_sample_rate"] = status.inputSampleRate
-        record["inputs"] = status.captures.map { capture in
-            var metrics = Self.captureMetrics(capture.snapshot, available: capture.available)
-            metrics["device_key"] = capture.key
-            return metrics
-        }
-        if !selectedInputUID.isEmpty, let microphone = status.microphone {
-            record["physical_microphone"] = Self.metrics(microphone)
-        }
-        diagnosticsRecorder.append(record)
-    }
-
-    private static func captureMetrics(
-        _ capture: SoundockCaptureDiagnosticsSnapshot, available: Bool
-    ) -> [String: Any] {
-        let clients: [[String: Any]] = withUnsafeBytes(of: capture.consumers.clients) { raw in
-            Array(raw.bindMemory(to: SoundockConsumer.self).prefix(Int(capture.consumers.count))).map {
-                ["client_id": $0.client_id, "pid": $0.pid, "incarnation": $0.incarnation]
-            }
-        }
-        let processPIDs: [Int32] = withUnsafeBytes(of: capture.process_pids) { raw in
-            Array(raw.bindMemory(to: Int32.self).prefix(Int(capture.process_count)))
-        }
-        let processObjects: [UInt32] = withUnsafeBytes(of: capture.process_object_ids) { raw in
-            Array(raw.bindMemory(to: UInt32.self).prefix(Int(capture.process_count)))
-        }
-        let clientRings: [[String: Any]] = withUnsafeBytes(
-            of: capture.app_to_driver_client_rings
-        ) { raw in
-            Array(
-                raw.bindMemory(to: SoundockAppClientRingStats.self).prefix(
-                    Int(capture.app_to_driver_client_ring_count)
-                )
-            ).map {
-                [
-                    "client_id": $0.client_id,
-                    "pid": $0.pid,
-                    "incarnation": $0.incarnation,
-                    "ring": Self.ringMetrics($0.ring)
-                ]
-            }
-        }
-        return [
-            "capture_available": available,
-            "generation": capture.consumers.generation,
-            "revision": capture.consumers.revision,
-            "clients": clients,
-            "process_pids": processPIDs,
-            "process_object_ids": processObjects,
-            "process_tap": Self.metrics(capture.process_tap),
-            "common_mix": Self.metrics(capture.common_mix),
-            "tap_to_microphone_ring": Self.ringMetrics(capture.tap_to_microphone_ring),
-            "app_to_driver_rings": Self.ringMetrics(capture.app_to_driver_rings),
-            "app_to_driver_client_rings": clientRings
-        ]
-    }
-
-    private static func metrics(_ value: SoundockRealtimeSnapshot) -> [String: Any] {
-        let rms = value.analyzed_sample_count > 0
-            ? sqrt(value.square_sum / Double(value.analyzed_sample_count)) : 0
-        return [
-            "callbacks": value.callback_count,
-            "frames": value.frame_count,
-            "host_time": value.host_time,
-            "sample_time": value.sample_time,
-            "callback_frames": value.callback_frames,
-            "min_callback_frames": value.minimum_callback_frames,
-            "max_callback_frames": value.maximum_callback_frames,
-            "timestamp_flags": value.timestamp_flags,
-            "peak": value.peak,
-            "rms": rms,
-            "analyzed_samples": value.analyzed_sample_count,
-            "square_sum": value.square_sum,
-            "last_callback_peak": value.callback_peak,
-            "last_callback_rms": value.callback_rms,
-            "clipped_samples": value.clipped_sample_count,
-            "nonfinite_samples": value.nonfinite_sample_count,
-            "silent_frames": value.silent_frame_count,
-            "max_silent_run_frames": value.maximum_silent_run_frames,
-            "large_sample_deltas": value.large_sample_delta_count,
-            "diagnostic_sample_deltas": value.diagnostic_sample_delta_count,
-            "max_sample_delta": value.maximum_sample_delta,
-            "timestamp_discontinuities": value.sample_time_discontinuity_count,
-            "max_timestamp_error_frames": value.maximum_sample_time_error,
-            "host_time_regressions": value.host_time_regression_count
-        ]
-    }
-
-    private static func ringMetrics(_ value: SoundockAppRingStats) -> [String: Any] {
-        [
-            "generation": value.generation,
-            "fill_frames": value.fill_frames,
-            "underrun_frames": value.underrun_frames,
-            "overrun_frames": value.overrun_frames,
-            "discarded_frames": value.discarded_frames,
-            "write_frame_index": value.write_frame_index,
-            "read_frame_index": value.read_frame_index
-        ]
-    }
-#endif
 
     private func configureInputRouter() {
         let permission = selectedInputUID.isEmpty ? MicrophonePermissionState.notRequired : Self.microphonePermission()
@@ -902,9 +746,6 @@ final class RouterViewModel: ObservableObject {
                         self.installInputPropertyListener(deviceID: status.inputDeviceID)
                     }
                 }
-#if DEBUG
-                self.recordDiagnostics(status)
-#endif
             }
         }
     }
@@ -964,9 +805,6 @@ final class RouterViewModel: ObservableObject {
         }
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION != 0 {
             return "システム音声用のrouteを作成できません。Soundockアプリを再起動してください。"
-        }
-        if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_MAPPING != 0 {
-            return "音声routeの共有メモリを準備できません。Soundockアプリを再起動してください。"
         }
         return nil
     }

@@ -43,37 +43,18 @@ private struct AudioInputCaptureState {
     var stereoScratch: UnsafeMutablePointer<Float>?
     var inputChannels: UInt32
     var scratchFrameCapacity: UInt32
-    var observer: OpaquePointer?
 }
 
 final class AudioInputRouter {
     private static let maxCallbackFrames: UInt32 = 4096
-    private let realtimeObserver: OpaquePointer?
     private var audioUnit: AudioUnit?
     private var captureState: UnsafeMutablePointer<AudioInputCaptureState>?
     private var isInitialized = false
     private var sampleConverter: MicrophoneSampleConverter?
 
-    init() {
-#if DEBUG
-        realtimeObserver = SoundockRealtimeObserverCreate()
-#else
-        realtimeObserver = nil
-#endif
-    }
-
     deinit {
         stop()
-        SoundockRealtimeObserverDestroy(realtimeObserver)
     }
-
-#if DEBUG
-    func diagnosticsSnapshot() -> SoundockRealtimeSnapshot? {
-        var snapshot = SoundockRealtimeSnapshot()
-        return SoundockRealtimeObserverGetSnapshot(realtimeObserver, &snapshot)
-            ? snapshot : nil
-    }
-#endif
 
     // Preparation validates AUHAL and conversion before creating a process tap.
     func prepare(
@@ -84,9 +65,6 @@ final class AudioInputRouter {
         writerContext: UnsafeMutableRawPointer? = nil
     ) throws {
         stop()
-#if DEBUG
-        SoundockRealtimeObserverReset(realtimeObserver)
-#endif
         let converter = try MicrophoneSampleConverter(
             sampleRate: sampleRate, writer: writer, writerContext: writerContext)
         sampleConverter = converter
@@ -228,8 +206,7 @@ final class AudioInputRouter {
             inputScratch: inputScratch,
             stereoScratch: stereoScratch,
             inputChannels: inputChannels,
-            scratchFrameCapacity: Self.maxCallbackFrames,
-            observer: realtimeObserver
+            scratchFrameCapacity: Self.maxCallbackFrames
         ))
         captureState = state
 
@@ -268,22 +245,10 @@ private func soundockInputCaptureCallback(
     _ = inBusNumber
     _ = ioData
     let state = inRefCon.assumingMemoryBound(to: AudioInputCaptureState.self).pointee
-#if DEBUG
-    let timestamp = inTimeStamp.pointee
-    let hostTime = timestamp.mFlags.contains(.hostTimeValid)
-        ? timestamp.mHostTime : 0
-    let sampleTime = timestamp.mFlags.contains(.sampleTimeValid)
-        ? timestamp.mSampleTime : 0
-#endif
     guard inNumberFrames <= state.scratchFrameCapacity,
           let unit = state.audioUnit,
           let input = state.inputScratch,
           let stereo = state.stereoScratch else {
-#if DEBUG
-        SoundockRealtimeObserverRecord(
-            state.observer, hostTime, sampleTime, inNumberFrames, timestamp.mFlags.rawValue
-        )
-#endif
         return noErr
     }
 
@@ -301,26 +266,10 @@ private func soundockInputCaptureCallback(
         unit, ioActionFlags, inTimeStamp, 1, inNumberFrames, &bufferList
     )
     guard status == noErr else {
-#if DEBUG
-        SoundockRealtimeObserverRecord(
-            state.observer, hostTime, sampleTime, inNumberFrames, timestamp.mFlags.rawValue
-        )
-#endif
         return noErr
     }
 
     SoundockMixerNormalizeMicrophone(input, state.inputChannels, stereo, inNumberFrames)
-#if DEBUG
-    SoundockRealtimeObserverRecordPCM(
-        state.observer,
-        hostTime,
-        sampleTime,
-        inNumberFrames,
-        timestamp.mFlags.rawValue,
-        stereo,
-        2
-    )
-#endif
     _ = state.writer?(state.writerContext, stereo, inNumberFrames)
     return noErr
 }

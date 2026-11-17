@@ -4,7 +4,6 @@
 #include "SoundockAppRingClient.h"
 #include "../ControlProtocol/SoundockControlProtocol.h"
 #include "../AudioCore/SoundockMixer.h"
-#include "../AudioCore/SoundockRealtimeDiagnostics.h"
 #include "../AudioCore/SoundockTapRing.h"
 #include "SoundockSystemTap.h"
 
