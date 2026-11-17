@@ -225,6 +225,47 @@ static void TestDeviceCatalog(void)
     assert(!SoundockDriverReserveDeviceKey(17u));
 }
 
+static AudioObjectID control_notification_object;
+static UInt32 control_notification_count;
+static AudioObjectPropertyAddress control_notification_addresses[2];
+
+static OSStatus TestControlChanged(AudioServerPlugInHostRef host, AudioObjectID object,
+    UInt32 count, const AudioObjectPropertyAddress *addresses)
+{
+    (void)host;
+    control_notification_object = object;
+    control_notification_count = count;
+    assert(count <= 2u);
+    memcpy(control_notification_addresses, addresses, count * sizeof(*addresses));
+    return noErr;
+}
+
+static void TestControlProperties(AudioServerPlugInDriverRef driver,
+    SoundockDriverDeviceIdentity identity)
+{
+    const AudioServerPlugInHostInterface host = {.PropertiesChanged = TestControlChanged};
+    gPlugIn_Host = &host;
+    AudioObjectPropertyAddress address = {
+        kAudioLevelControlPropertyScalarValue, kAudioObjectPropertyScopeGlobal, 0};
+    Float32 value = 0.5f;
+    assert((*driver)->SetPropertyData(driver, identity.volume, 0, &address, 0, NULL,
+        sizeof(value), &value) == noErr);
+    assert(control_notification_object == identity.volume && control_notification_count == 2u);
+    assert(control_notification_addresses[0].mSelector == kAudioLevelControlPropertyScalarValue);
+    assert(control_notification_addresses[1].mSelector == kAudioLevelControlPropertyDecibelValue);
+    control_notification_count = 0;
+    assert((*driver)->SetPropertyData(driver, identity.volume, 0, &address, 0, NULL,
+        sizeof(value), &value) == noErr);
+    assert(control_notification_count == 0u);
+    assert((*driver)->SetPropertyData(driver, identity.volume, 0, &address, 0, NULL,
+        sizeof(value) - 1u, &value) == kAudioHardwareBadPropertySizeError);
+    UInt32 written = 0;
+    assert((*driver)->GetPropertyData(driver, identity.volume, 0, &address, 0, NULL,
+        sizeof(value), &written, &value) == noErr && value == 0.5f);
+    assert(gDeviceIO.input_volume == 0.0f);
+    gPlugIn_Host = NULL;
+}
+
 int main(void)
 {
     TestDeviceIdentity();
@@ -368,6 +409,7 @@ int main(void)
         driver, secondIdentity.device, secondIdentity.stream, 101u,
         kAudioServerPlugInIOOperationProcessInput, 2u, &cycle, NULL, output) == noErr);
     AssertSamples(output, -0.5f, 0.5f);
+    TestControlProperties(driver, secondIdentity);
     DestroyDevice(&gDeviceIO);
     DestroyDevice(&publishedSecond);
     TestDeviceCatalog();

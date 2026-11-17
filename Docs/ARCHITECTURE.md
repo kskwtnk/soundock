@@ -55,6 +55,9 @@ bundleで対応付けられないprocessは推測せず、同一ブラウザ音�
 - clock・client registry・cycle cacheはdevice単位の状態にまとめる
 - 未接続、未知client、準備中、ABI/generation不一致、underrunでは無音化する
 
+HALプロパティはobject種別とselectorの定義を共有し、存在確認・書込み可否・サイズ・値の取得を行います。
+公開するBox・device・stream・入力音量・入力ミュートと、その識別子・通知・設定の挙動を維持します。
+
 ## 共有メモリとcallbackの寿命
 
 制御protocolはv6、bank ABIはv3、最大64 client、各ringは16384 stereo framesです。

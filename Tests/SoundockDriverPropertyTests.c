@@ -1,13 +1,61 @@
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 extern void *SoundockDriver_Create(CFAllocatorRef allocator, CFUUIDRef requested_type_uuid);
+
+static void TestPropertyContract(AudioServerPlugInDriverRef driver)
+{
+    AudioObjectPropertyAddress address = {
+        kAudioDevicePropertyLatency, kAudioObjectPropertyScopeGlobal, 0};
+    Boolean settable = true;
+    UInt32 size = 0;
+    // Preserve the existing difference between Has and the Get/Settable APIs.
+    assert(!(*driver)->HasProperty(driver, 3u, 0, &address));
+    assert((*driver)->IsPropertySettable(driver, 3u, 0, &address, &settable) == noErr);
+    assert(!settable);
+    assert((*driver)->GetPropertyDataSize(driver, 3u, 0, &address, 0, NULL, &size) == noErr);
+    assert(size == sizeof(UInt32));
+
+    address.mSelector = kAudioPlugInPropertyTranslateUIDToDevice;
+    CFStringRef uid = CFSTR("com.kskwtnk.soundock.device");
+    AudioObjectID object = 0;
+    assert((*driver)->GetPropertyData(driver, 1u, 0, &address, sizeof(uid), &uid,
+        sizeof(object), &size, &object) == noErr && object == 3u);
+    assert((*driver)->GetPropertyData(driver, 1u, 0, &address, 0, NULL,
+        sizeof(object), &size, &object) == kAudioHardwareBadPropertySizeError);
+
+    address.mSelector = kAudioPlugInPropertyDeviceList;
+    UInt32 guarded[2] = {0u, 0xabcdefu};
+    assert((*driver)->GetPropertyData(driver, 1u, 0, &address, 0, NULL,
+        sizeof(UInt32), &size, guarded) == noErr);
+    assert(size == sizeof(UInt32) && guarded[0] == 3u && guarded[1] == 0xabcdefu);
+
+    address.mSelector = kAudioLevelControlPropertyConvertScalarToDecibels;
+    Float32 scalar = 2.0f;
+    assert((*driver)->GetPropertyData(driver, 5u, 0, &address, 0, NULL,
+        sizeof(scalar), &size, &scalar) == noErr && scalar == 6.0f);
+
+    address.mSelector = kAudioStreamPropertyPhysicalFormat;
+    AudioStreamBasicDescription format;
+    memset(&format, 0, sizeof(format));
+    format.mReserved = 0xabcdefu;
+    assert((*driver)->GetPropertyData(driver, 4u, 0, &address, 0, NULL,
+        sizeof(format), &size, &format) == noErr);
+    assert(size == sizeof(format) && format.mSampleRate == 48000.0 && format.mReserved == 0xabcdefu);
+    assert((*driver)->SetPropertyData(driver, 4u, 0, &address, 0, NULL,
+        sizeof(format), &format) == noErr);
+    format.mSampleRate = 44100.0;
+    assert((*driver)->SetPropertyData(driver, 4u, 0, &address, 0, NULL,
+        sizeof(format), &format) == kAudioHardwareIllegalOperationError);
+}
 
 int main(void)
 {
     AudioServerPlugInDriverRef driver = SoundockDriver_Create(NULL, kAudioServerPlugInTypeUUID);
     assert(driver != NULL);
+    TestPropertyContract(driver);
 
     AudioObjectPropertyAddress owned_objects = {
         kAudioObjectPropertyOwnedObjects,
