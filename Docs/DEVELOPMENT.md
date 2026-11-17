@@ -25,6 +25,7 @@ host testとapp/driver/helperのDebug build・署名検証を行い、生成物�
 署名は標準でad-hoc署名を使用します。
 host testだけなら`/bin/sh ./Scripts/test-host.sh`を使います。
 Release pkg buildも同じテスト入口を使います。
+個別のスイートは`/bin/sh ./Scripts/test-host.sh routes`のように名前を指定して実行します。
 
 System Audio Recording権限をbuild間で安定させる場合は、KeychainにあるApple Development証明書名を指定できます。
 未指定時は証明書不要のad-hoc署名です。
@@ -83,7 +84,7 @@ sudo ./Scripts/uninstall-soundock.sh --apply
 管理者権限なしでhelperの接続・共有メモリを確認する場合は`./Scripts/test-control-service.sh`を使います。
 この試験はGUIのlaunchd領域に一時serviceを登録・削除します。
 
-制御接続の並行性を追加で確認する場合は`SOUNDOCK_TEST_TSAN=1 /bin/sh ./Scripts/test-driver-control-client.sh`を使います。
+制御接続の並行性を追加で確認する場合は`SOUNDOCK_TEST_TSAN=1 /bin/sh ./Scripts/test-host.sh driver-control-client`を使います。
 通常のXPC試験に加え、ThreadSanitizerがserial queueの同期を認識できるよう、イベントを同じqueueへ再投入した試験も実行します。
 
 ## 関連文書
