@@ -250,9 +250,9 @@ typedef struct SoundockRouteView
     _Atomic(bool) writers[SOUNDOCK_MAX_CLIENTS];
 } SoundockRouteView;
 
-// HAL can invoke ProcessInput once per client for the same device IO cycle even
-// though the stream PCM is common. Cache one preallocated block by cycle so each
-// known client receives identical samples without consuming the SPSC ring twice.
+// HAL can split ProcessInput into multiple calls per client in one IO cycle.
+// Grow one preallocated common prefix; client offsets only select positions in
+// that prefix, never independent PCM or independent SPSC consumer timelines.
 typedef struct SoundockRouteCycleCache
 {
     _Atomic(bool) busy;
@@ -261,8 +261,8 @@ typedef struct SoundockRouteCycleCache
     uint64_t cache_epoch;
     uint64_t cycle;
     uint64_t generation;
-    uint32_t callback_frames;
-    uint32_t delivered_frames;
+    uint32_t filled_frames;
+    uint32_t client_offsets[SOUNDOCK_MAX_CLIENTS];
     float samples[SOUNDOCK_ROUTE_FRAMES * SOUNDOCK_RING_CHANNELS];
 } SoundockRouteCycleCache;
 
@@ -323,9 +323,11 @@ static inline void SoundockRouteOpen(SoundockRouteView *v)
 {
     atomic_fetch_and_explicit(&v->gate, ~SOUNDOCK_GATE_CLOSED, memory_order_release);
 }
-// Read the canonical ring at most once for one HAL device IO cycle, then copy
-// that exact block to every known client callback in the cycle. Both gates are
-// one-shot atomics: a reentrant call fails closed instead of waiting in RT.
+// Read each position of the cycle's canonical block at most once, then copy
+// that exact range to every known client callback in the cycle. Underrun is
+// zero-filled inside the block; the result is the number of frames delivered
+// from it, or 0 when the callback is silenced. Both gates are one-shot atomics:
+// a reentrant call fails closed instead of waiting in RT.
 static inline uint32_t SoundockRouteReadCommonCycle(
     SoundockRouteView *v, SoundockRouteCycleCache *cache, uint32_t id,
     uint64_t cycle, float *out, uint32_t n)
@@ -344,51 +346,53 @@ static inline uint32_t SoundockRouteReadCommonCycle(
     uint32_t frames = 0;
     const uint64_t epoch = atomic_load_explicit(&cache->epoch, memory_order_acquire);
     SoundockRouteBank *b = v->bank;
-    bool known = false;
+    unsigned client = SOUNDOCK_MAX_CLIENTS;
     if (b && atomic_load_explicit(&b->valid, memory_order_acquire))
         for (unsigned i = 0; i < b->snapshot.count; ++i)
             if (b->snapshot.clients[i].client_id == id)
             {
-                known = true;
+                client = i;
                 break;
             }
-    if (known)
+    if (client < SOUNDOCK_MAX_CLIENTS)
     {
         const uint64_t generation = b->snapshot.generation;
-        if (cache->valid && cache->cache_epoch == epoch &&
-            cache->cycle == cycle && cache->generation == generation)
+        if (!cache->valid || cache->cache_epoch != epoch ||
+            cache->cycle != cycle || cache->generation != generation)
         {
-            if (cache->callback_frames == n)
-            {
-                memcpy(out, cache->samples, (size_t)n * 2u * sizeof(float));
-                frames = cache->delivered_frames;
-            }
+            cache->cache_epoch = epoch;
+            cache->cycle = cycle;
+            cache->generation = generation;
+            cache->filled_frames = 0;
+            memset(cache->client_offsets, 0, sizeof(cache->client_offsets));
+            cache->valid = true;
         }
-        else if (!atomic_exchange_explicit(&v->readers[0], true, memory_order_acquire))
+        const uint32_t off = cache->client_offsets[client];
+        if (n <= SOUNDOCK_ROUTE_FRAMES - off)
         {
-            memset(cache->samples, 0, (size_t)n * 2u * sizeof(float));
-            void *ring = SoundockRouteRing(b, 0u);
-            uint32_t target = n > 4096 ? n : 4096;
-            if (target > SOUNDOCK_ROUTE_FRAMES)
-                target = SOUNDOCK_ROUTE_FRAMES;
-            SoundockRingTrimToFill(ring, SoundockRouteStride(), generation, target);
-            frames = SoundockRingRead(
-                ring, SoundockRouteStride(), generation, cache->samples, n).frames;
-            atomic_store_explicit(&v->readers[0], false, memory_order_release);
-            if (atomic_load_explicit(&cache->epoch, memory_order_acquire) == epoch)
+            const uint32_t end = off + n;
+            if (end > cache->filled_frames &&
+                !atomic_exchange_explicit(&v->readers[0], true, memory_order_acquire))
             {
-                cache->cache_epoch = epoch;
-                cache->cycle = cycle;
-                cache->generation = generation;
-                cache->callback_frames = n;
-                cache->delivered_frames = frames;
-                cache->valid = true;
-                memcpy(out, cache->samples, (size_t)n * 2u * sizeof(float));
+                const uint32_t filled = cache->filled_frames;
+                const uint32_t missing = end - filled;
+                float *tail = cache->samples + (size_t)filled * 2u;
+                memset(tail, 0, (size_t)missing * 2u * sizeof(float));
+                void *ring = SoundockRouteRing(b, 0u);
+                if (filled == 0)
+                {
+                    const uint32_t target = n > 4096 ? n : 4096;
+                    SoundockRingTrimToFill(ring, SoundockRouteStride(), generation, target);
+                }
+                (void)SoundockRingRead(ring, SoundockRouteStride(), generation, tail, missing);
+                atomic_store_explicit(&v->readers[0], false, memory_order_release);
+                cache->filled_frames = end;
             }
-            else
+            if (end <= cache->filled_frames)
             {
-                cache->valid = false;
-                frames = 0;
+                memcpy(out, cache->samples + (size_t)off * 2u, (size_t)n * 2u * sizeof(float));
+                frames = n;
+                cache->client_offsets[client] = end;
             }
         }
     }
@@ -409,7 +413,7 @@ static inline uint32_t SoundockRouteReadCommonCycle(
     return frames;
 }
 // Publish one block to the canonical ring for a device. The driver's cycle
-// cache reads this ring once and shares the block with every client. The other
+// cache reads each frame once and shares the block with every client. The other
 // ABI-v3 rings are not consumed by that path and must not determine success.
 // There is one producer per bank; the gate fails closed on reentrancy.
 static inline uint32_t SoundockRouteWriteCommon(SoundockRouteView *v, uint64_t gen,
