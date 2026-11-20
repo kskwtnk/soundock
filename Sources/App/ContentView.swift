@@ -23,13 +23,13 @@ struct ContentView: View {
         }
 
         Button(model.addingInput ? "入力を追加中…" : "入力を追加") {
-            model.addInput()
+            model.changeInputs(adding: true)
         }
         .disabled(!model.driverInstalled || model.deviceCount == 0 ||
                   model.deviceCount >= Int(SOUNDOCK_MAX_INPUTS) ||
                   model.addingInput || model.removingInput)
         Button(model.removingInput ? "入力を削除中…" : "最後の入力を削除") {
-            model.removeLastInput()
+            model.changeInputs(adding: false)
         }
         .disabled(!model.driverInstalled || model.deviceCount <= 2 ||
                   model.addingInput || model.removingInput)
@@ -84,11 +84,11 @@ struct ContentView: View {
         if let systemAudioCaptureFailureMessage = model.systemAudioCaptureFailureMessage {
             messages.append(systemAudioCaptureFailureMessage)
         }
-        if let captureWarning = model.captureWarning {
+        if let captureWarning = model.routeStatus.captureWarning {
             messages.append(captureWarning)
         }
 
-        switch model.inputRouterState {
+        switch model.routeStatus.state {
         case .permissionDenied:
             if microphonePermissionMessage == nil {
                 messages.append("マイクのアクセス許可をシステム設定で許可してください。")

@@ -35,28 +35,25 @@ enum AudioInputRouterState: Equatable {
     case failed(String)
 }
 
+private let maxMicrophoneCallbackFrames: UInt32 = 4096
+
+// Plain storage only: the AUHAL callback never loads a Swift/ObjC reference.
 private struct AudioInputCaptureState {
-    var audioUnit: AudioUnit?
-    var writer: AudioInputFrameWriter?
-    var writerContext: UnsafeMutableRawPointer?
-    var inputScratch: UnsafeMutablePointer<Float>?
-    var stereoScratch: UnsafeMutablePointer<Float>?
-    var inputChannels: UInt32
-    var scratchFrameCapacity: UInt32
+    let audioUnit: AudioUnit
+    let ring: OpaquePointer
+    let inputScratch: UnsafeMutablePointer<Float>
+    let stereoScratch: UnsafeMutablePointer<Float>
+    let inputChannels: UInt32
 }
 
 final class AudioInputRouter {
-    private static let maxCallbackFrames: UInt32 = 4096
-    private var audioUnit: AudioUnit?
     private var captureState: UnsafeMutablePointer<AudioInputCaptureState>?
     private var isInitialized = false
     private var sampleConverter: MicrophoneSampleConverter?
 
-    deinit {
-        stop()
-    }
+    deinit { stop() }
 
-    // Preparation validates AUHAL and conversion before creating a process tap.
+    // Validate AUHAL and conversion before creating any process tap.
     func prepare(
         deviceID: AudioDeviceID,
         inputChannels: UInt32,
@@ -65,20 +62,47 @@ final class AudioInputRouter {
         writerContext: UnsafeMutableRawPointer? = nil
     ) throws {
         stop()
-        let converter = try MicrophoneSampleConverter(
-            sampleRate: sampleRate, writer: writer, writerContext: writerContext)
-        sampleConverter = converter
-        try startPrepared(
-            deviceID: deviceID,
-            inputChannels: inputChannels,
-            sampleRate: sampleRate,
-            writer: SoundockTapRingWriteFrames,
-            writerContext: UnsafeMutableRawPointer(converter.ring)
-        )
+        do {
+            let converter = try MicrophoneSampleConverter(
+                sampleRate: sampleRate, writer: writer, writerContext: writerContext)
+            sampleConverter = converter
+            var description = AudioComponentDescription(
+                componentType: kAudioUnitType_Output,
+                componentSubType: kAudioUnitSubType_HALOutput,
+                componentManufacturer: kAudioUnitManufacturer_Apple,
+                componentFlags: 0, componentFlagsMask: 0)
+            guard let component = AudioComponentFindNext(nil, &description) else {
+                throw AudioInputRouterError.componentUnavailable
+            }
+            var createdUnit: AudioUnit?
+            try check(AudioComponentInstanceNew(component, &createdUnit), "Creating the AUHAL input unit")
+            guard let unit = createdUnit else { throw AudioInputRouterError.componentUnavailable }
+            let state = UnsafeMutablePointer<AudioInputCaptureState>.allocate(capacity: 1)
+            state.initialize(to: AudioInputCaptureState(
+                audioUnit: unit, ring: converter.ring,
+                inputScratch: .allocate(capacity: Int(maxMicrophoneCallbackFrames * inputChannels)),
+                stereoScratch: .allocate(capacity: Int(maxMicrophoneCallbackFrames * 2)),
+                inputChannels: inputChannels))
+            captureState = state
+            try configure(unit: unit, deviceID: deviceID, inputChannels: inputChannels, sampleRate: sampleRate)
+            var callback = AURenderCallbackStruct(
+                inputProc: soundockInputCaptureCallback, inputProcRefCon: UnsafeMutableRawPointer(state))
+            try check(AudioUnitSetProperty(
+                unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0,
+                &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)
+            ), "Installing the AUHAL input callback")
+            try check(AudioUnitInitialize(unit), "Initializing the AUHAL input unit")
+            isInitialized = true
+        } catch {
+            stop()
+            throw error
+        }
     }
 
     func start() throws {
-        guard let unit = audioUnit else { throw AudioInputRouterError.componentUnavailable }
+        guard let unit = captureState?.pointee.audioUnit else {
+            throw AudioInputRouterError.componentUnavailable
+        }
         sampleConverter?.start()
         do {
             try check(AudioOutputUnitStart(unit), "Starting the AUHAL input unit")
@@ -91,63 +115,21 @@ final class AudioInputRouter {
     var conversionError: String? { sampleConverter?.errorMessage }
 
     func stop() {
-        if let unit = audioUnit {
-            _ = AudioOutputUnitStop(unit)
-            if isInitialized {
-                _ = AudioUnitUninitialize(unit)
-            }
-            _ = AudioComponentInstanceDispose(unit)
+        if let state = captureState {
+            _ = AudioOutputUnitStop(state.pointee.audioUnit)
+            if isInitialized { _ = AudioUnitUninitialize(state.pointee.audioUnit) }
+            _ = AudioComponentInstanceDispose(state.pointee.audioUnit)
         }
         sampleConverter?.stop()
         sampleConverter = nil
         isInitialized = false
-        audioUnit = nil
-
-        if let captureState {
-            captureState.pointee.inputScratch?.deallocate()
-            captureState.pointee.stereoScratch?.deallocate()
-            captureState.deinitialize(count: 1)
-            captureState.deallocate()
+        if let state = captureState {
+            state.pointee.inputScratch.deallocate()
+            state.pointee.stereoScratch.deallocate()
+            state.deinitialize(count: 1)
+            state.deallocate()
         }
         captureState = nil
-    }
-
-    private func startPrepared(
-        deviceID: AudioDeviceID,
-        inputChannels: UInt32,
-        sampleRate: Double,
-        writer: AudioInputFrameWriter,
-        writerContext: UnsafeMutableRawPointer?
-    ) throws {
-        var description = AudioComponentDescription(
-            componentType: kAudioUnitType_Output,
-            componentSubType: kAudioUnitSubType_HALOutput,
-            componentManufacturer: kAudioUnitManufacturer_Apple,
-            componentFlags: 0,
-            componentFlagsMask: 0
-        )
-        guard let component = AudioComponentFindNext(nil, &description) else {
-            throw AudioInputRouterError.componentUnavailable
-        }
-        var createdUnit: AudioUnit?
-        try check(AudioComponentInstanceNew(component, &createdUnit), "Creating the AUHAL input unit")
-        guard let unit = createdUnit else { throw AudioInputRouterError.componentUnavailable }
-
-        do {
-            audioUnit = unit
-            try configure(unit: unit, deviceID: deviceID, inputChannels: inputChannels, sampleRate: sampleRate)
-            try installInputCallback(
-                unit: unit,
-                inputChannels: inputChannels,
-                writer: writer,
-                writerContext: writerContext
-            )
-            try check(AudioUnitInitialize(unit), "Initializing the AUHAL input unit")
-            isInitialized = true
-        } catch {
-            stop()
-            throw error
-        }
     }
 
     private func configure(unit: AudioUnit, deviceID: AudioDeviceID, inputChannels: UInt32, sampleRate: Double) throws {
@@ -186,49 +168,6 @@ final class AudioInputRouter {
         ), "Setting the AUHAL input client format")
     }
 
-    private func installInputCallback(
-        unit: AudioUnit,
-        inputChannels: UInt32,
-        writer: AudioInputFrameWriter,
-        writerContext: UnsafeMutableRawPointer?
-    ) throws {
-        let inputScratch = UnsafeMutablePointer<Float>.allocate(
-            capacity: Int(Self.maxCallbackFrames * inputChannels)
-        )
-        let stereoScratch = UnsafeMutablePointer<Float>.allocate(
-            capacity: Int(Self.maxCallbackFrames * 2)
-        )
-        let state = UnsafeMutablePointer<AudioInputCaptureState>.allocate(capacity: 1)
-        state.initialize(to: AudioInputCaptureState(
-            audioUnit: unit,
-            writer: writer,
-            writerContext: writerContext,
-            inputScratch: inputScratch,
-            stereoScratch: stereoScratch,
-            inputChannels: inputChannels,
-            scratchFrameCapacity: Self.maxCallbackFrames
-        ))
-        captureState = state
-
-        var callback = AURenderCallbackStruct(
-            inputProc: soundockInputCaptureCallback,
-            inputProcRefCon: UnsafeMutableRawPointer(state)
-        )
-        do {
-            try check(AudioUnitSetProperty(
-                unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0,
-                &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)
-            ), "Installing the AUHAL input callback")
-        } catch {
-            captureState = nil
-            inputScratch.deallocate()
-            stereoScratch.deallocate()
-            state.deinitialize(count: 1)
-            state.deallocate()
-            throw error
-        }
-    }
-
     private func check(_ status: OSStatus, _ operation: String) throws {
         guard status == noErr else { throw AudioInputRouterError.coreAudio(status, operation) }
     }
@@ -242,16 +181,10 @@ private func soundockInputCaptureCallback(
     _ inNumberFrames: UInt32,
     _ ioData: UnsafeMutablePointer<AudioBufferList>?
 ) -> OSStatus {
-    _ = inBusNumber
-    _ = ioData
     let state = inRefCon.assumingMemoryBound(to: AudioInputCaptureState.self).pointee
-    guard inNumberFrames <= state.scratchFrameCapacity,
-          let unit = state.audioUnit,
-          let input = state.inputScratch,
-          let stereo = state.stereoScratch else {
-        return noErr
-    }
-
+    guard inNumberFrames <= maxMicrophoneCallbackFrames else { return noErr }
+    let input = state.inputScratch
+    let stereo = state.stereoScratch
     let inputSampleCount = Int(inNumberFrames * state.inputChannels)
     memset(input, 0, inputSampleCount * MemoryLayout<Float>.size)
     var bufferList = AudioBufferList(
@@ -263,14 +196,14 @@ private func soundockInputCaptureCallback(
         )
     )
     let status = AudioUnitRender(
-        unit, ioActionFlags, inTimeStamp, 1, inNumberFrames, &bufferList
+        state.audioUnit, ioActionFlags, inTimeStamp, 1, inNumberFrames, &bufferList
     )
     guard status == noErr else {
         return noErr
     }
 
     SoundockMixerNormalizeMicrophone(input, state.inputChannels, stereo, inNumberFrames)
-    _ = state.writer?(state.writerContext, stereo, inNumberFrames)
+    _ = SoundockTapRingWriteFrames(UnsafeMutableRawPointer(state.ring), stereo, inNumberFrames)
     return noErr
 }
 
