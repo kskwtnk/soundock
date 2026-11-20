@@ -127,6 +127,17 @@ static AudioDeviceID externalOutput(void)
     return match;
 }
 
+// Muted tones never reach the speaker, so they may use the current default output.
+static AudioDeviceID defaultOutput(void)
+{
+    AudioObjectPropertyAddress address = {kAudioHardwarePropertyDefaultOutputDevice,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof(device);
+    return AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, NULL, &size, &device) == noErr
+        ? device : kAudioObjectUnknown;
+}
+
 // Mute only this probe process, and create the tap before starting its output.
 // Failure never falls back to audible output. The tap remains alive until the
 // output unit has stopped.
@@ -194,7 +205,7 @@ static void run(const char *uidString, double hz, const char *resultPath, const 
     }
     if (hz != 0.0) {
         setStage(resultPath, @"prepare output");
-        AudioDeviceID outputDevice = externalOutput();
+        AudioDeviceID outputDevice = silent ? defaultOutput() : externalOutput();
         if (outputDevice == kAudioObjectUnknown) { status = -5; goto done; }
         AudioComponentDescription description = {kAudioUnitType_Output, kAudioUnitSubType_HALOutput,
                                                   kAudioUnitManufacturer_Apple, 0, 0};
