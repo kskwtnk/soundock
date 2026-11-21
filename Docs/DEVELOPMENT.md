@@ -35,7 +35,7 @@ host testの責任は次のように分けます。
 - `SoundockProcessRoutingTests` — 自己音除外の組合せ
 - `SoundockDriverPropertyTests` — 識別子、公開プロパティ、control通知
 - `SoundockCaptureRoutesTests`・`SoundockDriverDeviceIOTests` — 下位層への呼出し契約
-- `SoundockInputRouterTests`・`SoundockAppStateTests` — 制御状態の受渡し、再試行の抑制、マイクのサンプルレート変換
+- `SoundockInputRouterTests`・`SoundockAppStateTests` — 制御状態の受渡し、再試行の抑制、マイクのサンプルレート変換、保存設定、入力追加・削除の完了とエラー表示
 
 System Audio Recording権限をbuild間で安定させる場合は、KeychainにあるApple Development証明書名を指定できます。
 未指定時は証明書不要のad-hoc署名です。

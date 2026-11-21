@@ -162,15 +162,30 @@ static void TestCaptureWiring(void)
     assert(SoundockInputCaptureGraphWriteMicrophone(graph, microphone, 2u) == 2u);
     assert(first.writes == 1u && second.writes == 1u);
     assert(first.last[0] == 0.125f && second.last[1] == -0.125f);
+    const float system[] = {0.5f, -0.5f, 0.5f, -0.5f};
+    assert(SoundockTapRingWriteFrames(graph->routes[0].ring, system, 2u) == 2u);
+    assert(SoundockInputCaptureGraphWriteMicrophone(graph, microphone, 2u) == 2u);
+    assert(first.writes == 2u && second.writes == 2u);
+    assert(first.last[0] == 0.375f && first.last[1] == -0.375f);
+    assert(second.last[0] == 0.125f && second.last[1] == -0.125f);
     SoundockInputCaptureGraphDestroy(graph);
 
     graph = SoundockInputCaptureGraphCreate(clients, 1u, 100u, processes, 2u, selection, false);
     assert(graph && SoundockInputCaptureGraphStart(graph));
-    SoundockSystemTapWriteFrames(graph->routes[0]->common.tap, microphone, 2u);
-    assert(first.writes == 1u);
+    SoundockSystemTapWriteFrames(graph->routes[0].tap, microphone, 2u);
+    assert(first.writes == 2u);
     SoundockInputCaptureGraphActivate(graph);
-    SoundockSystemTapWriteFrames(graph->routes[0]->common.tap, microphone, 2u);
-    assert(first.writes == 2u && first.last[0] == 0.125f);
+    SoundockSystemTapWriteFrames(graph->routes[0].tap, microphone, 2u);
+    assert(first.writes == 3u && first.last[0] == 0.125f);
+    SoundockInputCaptureGraphDestroy(graph);
+
+    SoundockAppRingClient *partial[] = {&first, NULL};
+    assert(!SoundockInputCaptureGraphCreate(partial, 2u, 100u, processes, 2u, selection, true));
+    graph = SoundockInputCaptureGraphCreate(clients, 1u, 100u, NULL, 0u, NULL, true);
+    assert(graph && SoundockInputCaptureGraphStart(graph) && !graph->routes[0].tap);
+    SoundockInputCaptureGraphActivate(graph);
+    assert(SoundockInputCaptureGraphWriteMicrophone(graph, microphone, 2u) == 2u);
+    assert(first.writes == 4u && first.last[0] == 0.125f);
     SoundockInputCaptureGraphDestroy(graph);
 }
 

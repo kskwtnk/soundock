@@ -15,7 +15,7 @@ private func collectAudio(_ context: UnsafeMutableRawPointer?, _ samples: Unsafe
 @main
 struct SoundockInputRouterTests {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         checkRouteFailures()
         checkMultiRouting()
         for rate in [16_000.0, 24_000.0, 44_100.0, 48_000.0, 96_000.0] {
@@ -69,14 +69,16 @@ struct SoundockInputRouterTests {
             preconditionFailure("invalid sample rate accepted")
         } catch AudioInputRouterError.unsupportedFormat { }
         checkMenuNotifications()
+        try await checkMenuActionsAndSettings()
     }
 
     @MainActor
     static func checkMenuNotifications() {
-        let defaults = UserDefaults(suiteName: "soundock.menu-regression.\(UUID())")!
-        defaults.setVolatileDomain(["selectedPhysicalInputUID": ""], forName: UserDefaults.argumentDomain)
-        // The existing C stubs prevent capture; initial HAL enumeration is read-only.
-        let model = RouterViewModel(defaults: defaults)
+        let suite = "soundock.menu-regression.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("", forKey: "selectedPhysicalInputUID")
+        let model = RouterViewModel(defaults: defaults, readCatalog: { ([], 0, false) })
         model.refreshRouterStatus()
         var notifications = 0
         let subscription = model.objectWillChange.sink { notifications += 1 }
@@ -95,8 +97,8 @@ struct SoundockInputRouterTests {
         status.lastError = kAudioHardwareNotReadyError
         model.applyVisibleRouteStatus(status)
         precondition(model.errorMessage == "test microphone failure")
-        precondition(model.systemAudioCaptureFailureFlags == SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP)
-        precondition(model.systemAudioCaptureLastError == kAudioHardwareNotReadyError)
+        precondition(model.routeStatus.failureFlags == SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP)
+        precondition(model.routeStatus.lastError == kAudioHardwareNotReadyError)
         precondition(notifications > 0)
         notifications = 0
         for _ in 0..<100 { model.applyVisibleRouteStatus(status) }
@@ -104,11 +106,73 @@ struct SoundockInputRouterTests {
         status = AudioRouteStatus()
         status.state = .running
         model.applyVisibleRouteStatus(status)
-        precondition(model.errorMessage == nil && model.systemAudioCaptureFailureFlags == 0)
-        precondition(model.systemAudioCaptureLastError == noErr && notifications > 0)
+        precondition(model.errorMessage == nil && model.routeStatus.failureFlags == 0)
+        precondition(model.routeStatus.lastError == noErr && notifications > 0)
         withExtendedLifetime(subscription) {}
         print("Unchanged menu state/permission polling is silent; errors and recovery still publish")
     }
+    @MainActor
+    static func checkMenuActionsAndSettings() async throws {
+        let suite = "soundock.settings-regression.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("saved-microphone", forKey: "selectedPhysicalInputUID")
+        defaults.set("soundockUsers", forKey: "captureMode")
+        // Skip enumeration during this load check so no microphone permission is requested.
+        let saved = RouterViewModel(defaults: defaults, readCatalog: { throw CocoaError(.fileReadUnknown) })
+        precondition(saved.selectedInputUID == "saved-microphone" && saved.captureMode == .soundockUsers)
+        saved.selectedInputUID = ""
+        saved.captureMode = .allSystemAudio
+        precondition(defaults.string(forKey: "selectedPhysicalInputUID") == "")
+        precondition(defaults.string(forKey: "captureMode") == "allSystemAudio")
+
+        var count = 2
+        let model = RouterViewModel(defaults: defaults, readCatalog: { ([], count, true) })
+        let running = AudioRouteStatus(state: .running)
+        model.changeInputs(adding: false)
+        precondition(!model.removingInput)
+        model.changeInputs(adding: true)
+        precondition(model.addingInput && !model.removingInput)
+        model.changeInputs(adding: false)
+        precondition(model.addingInput)
+        count = 3
+        model.refresh()
+        model.applyVisibleRouteStatus(running)
+        precondition(!model.addingInput && model.addInputError == nil)
+        model.changeInputs(adding: false)
+        precondition(model.removingInput)
+        count = 2
+        model.refresh()
+        model.applyVisibleRouteStatus(running)
+        precondition(!model.removingInput && model.removeInputError == nil)
+
+        model.changeInputs(adding: true)
+        model.applyVisibleRouteStatus(running, now: .infinity)
+        precondition(!model.addingInput)
+        precondition(model.addInputError == "入力の追加を確認できません。接続状態と利用可能な資源を確認してください。")
+        count = 3
+        model.refresh()
+        model.changeInputs(adding: false)
+        model.applyVisibleRouteStatus(running, now: .infinity)
+        precondition(!model.removingInput)
+        precondition(model.removeInputError == "入力を削除できません。最後の入力を使うアプリを終了し、接続状態を確認してください。")
+
+        SoundockTestFailInputRequests(true)
+        model.changeInputs(adding: true)
+        for _ in 0..<2000 where model.addingInput { try await Task.sleep(nanoseconds: 1_000_000) }
+        precondition(!model.addingInput)
+        precondition(model.addInputError == "入力の追加を要求できません。接続状態を確認してください。")
+        model.changeInputs(adding: false)
+        for _ in 0..<2000 where model.removingInput { try await Task.sleep(nanoseconds: 1_000_000) }
+        precondition(!model.removingInput)
+        precondition(model.removeInputError == "入力の削除を要求できません。接続状態を確認してください。")
+        count = Int(SOUNDOCK_MAX_INPUTS)
+        model.refresh()
+        model.changeInputs(adding: true)
+        precondition(!model.addingInput)
+        print("Saved settings, input add/remove completion, bounds and error messages passed")
+    }
+
     static func checkRouteFailures() {
         let queue = DispatchQueue(label: "soundock.route-regression")
         let input = SoundockInputConfiguration(uid: "unsupported", deviceID: 147, channels: 3, sampleRate: 24_000)

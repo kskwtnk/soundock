@@ -2,6 +2,7 @@
 // resets only to detect retry loops; do not model client allocation lifecycles.
 #include "../Sources/App/SoundockSystemTap.h"
 #include <stdlib.h>
+#include <stdatomic.h>
 
 static uint32_t configure_count, reset_count;
 static uint64_t generation = 1;
@@ -9,6 +10,7 @@ static size_t device_count = 1;
 static uint32_t last_destinations, last_sources;
 static uint64_t fail_create_key, failed_key;
 static bool fail_tap;
+static _Atomic(bool) fail_input_requests;
 
 struct SoundockAppRingClient { uint64_t key; };
 
@@ -18,6 +20,7 @@ void SoundockTestResetRoutes(void)
     reset_count = 0;
     generation = 1;
     fail_tap = false;
+    fail_input_requests = false;
     device_count = 1;
     fail_create_key = 0;
     failed_key = 0;
@@ -28,6 +31,7 @@ void SoundockTestResetRoutes(void)
 uint32_t SoundockTestConfigureCount(void) { return configure_count; }
 uint32_t SoundockTestResetCount(void) { return reset_count; }
 void SoundockTestChangeGeneration(void) { ++generation; }
+void SoundockTestFailInputRequests(bool fail) { fail_input_requests = fail; }
 void SoundockTestFailTap(bool fail) { fail_tap = fail; }
 void SoundockTestFailDeviceCreate(uint64_t key) { fail_create_key = key; }
 void SoundockTestFailDevice(uint64_t key) { failed_key = key; }
@@ -124,12 +128,12 @@ bool SoundockAppRingClientRequestGenerationReset(SoundockAppRingClient *client)
 
 bool SoundockAppRingClientRequestAddDevice(SoundockAppRingClient *client)
 {
-    return client && client->key == 1u;
+    return client && client->key == 1u && !fail_input_requests;
 }
 
 bool SoundockAppRingClientRequestRemoveLastDevice(SoundockAppRingClient *client)
 {
-    return client && client->key == 1u;
+    return client && client->key == 1u && !fail_input_requests;
 }
 
 // The graph is an opaque handle here. CaptureRoutesTests exercises its writer.

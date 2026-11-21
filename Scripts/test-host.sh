@@ -146,6 +146,7 @@ uint32_t SoundockTestConfigureCount(void);
 uint32_t SoundockTestResetCount(void);
 void SoundockTestChangeGeneration(void);
 void SoundockTestFailTap(bool);
+void SoundockTestFailInputRequests(bool);
 void SoundockTestSetDeviceCount(size_t);
 void SoundockTestFailDeviceCreate(uint64_t);
 void SoundockTestFailDevice(uint64_t);

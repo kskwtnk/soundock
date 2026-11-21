@@ -70,7 +70,7 @@ if [ "$MODE" = mic ]; then
 elif [ "$OUTPUT" = audible ]; then
   printf 'Playing synthetic tones for 10 seconds on External Headphones only; no PCM is saved.\n'
 else
-  printf 'Playing process-muted synthetic tones for 10 seconds on External Headphones; no PCM is saved.\n'
+  printf 'Playing process-muted synthetic tones for 10 seconds on the default output; no PCM is saved.\n'
 fi
 /usr/bin/open -n -a "$BUILD_DIR/Soundock HAL Probe A.app" --args \
   com.kskwtnk.soundock.device.dev "$TONE_A" "$RESULT_DIR/a.txt" "$RESULT_DIR/start" "$OUTPUT"

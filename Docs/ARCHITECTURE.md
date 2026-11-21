@@ -29,7 +29,12 @@ Soundock.app ─ XPC/Mach ─ system control helper ─ XPC/Mach ─ SoundockDri
 - 48 kHz stereo Float32に正規化し、system全体とmicにそれぞれ既定gain 0.5を1回適用する
   - 非有限値を0にし、最終sampleを[-1, 1]へclampする
 
-経路の作成・開始・停止・破棄はUIとは別の直列queueで実行します。設定中の通知は最新の選択へまとめ、古い結果をUIへ反映しません。
+Swiftの`AudioRouteController`は選択・generation・process構成をまとめて保持し、マイク取得とObjCのcapture graphを直列queueで管理します。
+ObjCのgraphは入力ごとのtap・ring・mix buffer・lifetime gateを直接所有し、mixerは各音源に固定gain 0.5を適用します。
+`RouterViewModel`は取得状態のsnapshotをメニューへ反映し、HAL通知の登録と解除は`AudioPropertyListener`が管理します。
+
+経路の作成・開始・停止・破棄はUIとは別の直列queueで実行します。
+設定中の通知は最新の選択へまとめ、古い結果をUIへ反映しません。
 マイクの形式確認とAUHAL・converterの準備はtap作成前に行います。同じ入力形式の恒久的な失敗は、mappingの世代変更や内部デバイスの変更通知では再試行しません。HALの一時的な失敗は2秒以上間隔を空けて最大3回試し、入力の識別・形式・接続状態の変更、またはユーザーによる再選択で再判定します。
 音源または稼働中のtapの構成が変わる場合は、古い音声用bankを1回無効化し、新しいgenerationを受け取ってから再開します。
 

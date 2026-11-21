@@ -6,17 +6,19 @@ struct AudioDevice: Identifiable, Hashable {
     let uid: String
     let name: String
     let inputChannels: Int
-
 }
 
 enum AudioDeviceError: LocalizedError {
     case coreAudio(OSStatus, String)
+    case monitoring(OSStatus)
     case malformedProperty(String)
 
     var errorDescription: String? {
         switch self {
         case let .coreAudio(status, _):
             return "オーディオ処理に失敗しました（ステータス \(status)）。"
+        case let .monitoring(status):
+            return "オーディオデバイスの監視登録に失敗しました（ステータス \(status)）。"
         case .malformedProperty:
             return "オーディオデバイスから不正なデータを受信しました。"
         }
@@ -53,68 +55,45 @@ struct AudioDeviceService {
         return deviceID == AudioDeviceID(kAudioObjectUnknown) ? nil : deviceID
     }
 
-    func nominalSampleRate(for deviceID: AudioDeviceID) throws -> Double {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyNominalSampleRate,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var byteCount = UInt32(MemoryLayout<Double>.size)
-        var value = 0.0
-        try check(
-            AudioObjectGetPropertyData(deviceID, &address, 0, nil, &byteCount, &value),
-            "Reading nominal sample rate"
-        )
-        return value
-    }
-
     func inputConfiguration(forUID uid: String) throws -> SoundockInputConfiguration? {
         guard let id = try deviceID(forUID: uid) else { return nil }
         return SoundockInputConfiguration(
             uid: uid, deviceID: id,
             channels: try channelCount(id, scope: kAudioObjectPropertyScopeInput),
-            sampleRate: try nominalSampleRate(for: id),
-            isAlive: try uint32Property(id, kAudioDevicePropertyDeviceIsAlive) != 0
+            sampleRate: try scalarProperty(id, kAudioDevicePropertyNominalSampleRate, initial: 0.0),
+            isAlive: try scalarProperty(id, kAudioDevicePropertyDeviceIsAlive, initial: UInt32(0)) != 0
         )
     }
 
-    func devices() throws -> [AudioDevice] {
-        let ids = try deviceIDs()
-        return ids.compactMap { id in
-            guard let uid = try? stringProperty(id, kAudioDevicePropertyDeviceUID) else {
-                return nil
-            }
-            guard uid != Self.virtualDeviceUID else { return nil }
-            guard let transportType = try? uint32Property(
-                id, kAudioDevicePropertyTransportType
-            ) else { return nil }
-            guard transportType != kAudioDeviceTransportTypeVirtual,
-                  transportType != kAudioDeviceTransportTypeAggregate else {
-                return nil
-            }
-            guard let name = try? stringProperty(id, kAudioObjectPropertyName),
-                  let inputChannels = try? channelCount(
-                    id, scope: kAudioObjectPropertyScopeInput
-                  ) else { return nil }
-            return AudioDevice(id: id, uid: uid, name: name, inputChannels: inputChannels)
-        }
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
+    typealias Catalog = (inputs: [AudioDevice], virtualCount: Int, installed: Bool)
 
-    // Count actual HAL devices, not a manifest announced before publication.
-    func virtualDeviceCount() throws -> Int {
-        try deviceIDs().reduce(into: 0) { count, id in
-            guard let uid = try? stringProperty(id, kAudioDevicePropertyDeviceUID) else { return }
+    // Enumerate once, counting actual HAL devices rather than an unpublished manifest.
+    func catalog() throws -> Catalog {
+        var inputs: [AudioDevice] = []
+        var virtualCount = 0
+        let prefix = Self.virtualDeviceUID + "."
+        for id in try deviceIDs() {
+            guard let uid = try? stringProperty(id, kAudioDevicePropertyDeviceUID) else { continue }
             if uid == Self.virtualDeviceUID {
-                count += 1
-                return
+                virtualCount += 1
+                continue
             }
-            let prefix = Self.virtualDeviceUID + "."
-            guard uid.hasPrefix(prefix) else { return }
-            let suffix = String(uid.dropFirst(prefix.count))
-            guard let number = UInt64(suffix), number >= 2, String(number) == suffix else { return }
-            count += 1
+            if uid.hasPrefix(prefix) {
+                let suffix = String(uid.dropFirst(prefix.count))
+                if let number = UInt64(suffix), number >= 2, String(number) == suffix {
+                    virtualCount += 1
+                }
+            }
+            guard let transport = try? scalarProperty(id, kAudioDevicePropertyTransportType, initial: UInt32(0)),
+                  transport != kAudioDeviceTransportTypeVirtual,
+                  transport != kAudioDeviceTransportTypeAggregate,
+                  let name = try? stringProperty(id, kAudioObjectPropertyName),
+                  let channels = try? channelCount(id, scope: kAudioObjectPropertyScopeInput),
+                  channels > 0 else { continue }
+            inputs.append(AudioDevice(id: id, uid: uid, name: name, inputChannels: channels))
         }
+        inputs.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return (inputs, virtualCount, (try? deviceID(forUID: Self.virtualDeviceUID)) != nil)
     }
 
     private func deviceIDs() throws -> [AudioDeviceID] {
@@ -141,10 +120,6 @@ struct AudioDeviceService {
             throw AudioDeviceError.malformedProperty("device list")
         }
         return Array(ids.prefix(Int(byteCount) / MemoryLayout<AudioDeviceID>.size))
-    }
-
-    func virtualDeviceIsInstalled() -> Bool {
-        (try? deviceID(forUID: Self.virtualDeviceUID)) != nil
     }
 
     private func stringProperty(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> String {
@@ -180,26 +155,51 @@ struct AudioDeviceService {
         return UnsafeMutableAudioBufferListPointer(list).reduce(0) { $0 + Int($1.mNumberChannels) }
     }
 
-    private func uint32Property(
-        _ id: AudioObjectID,
-        _ selector: AudioObjectPropertySelector,
-        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
-    ) throws -> UInt32 {
+    private func scalarProperty<T>(
+        _ id: AudioObjectID, _ selector: AudioObjectPropertySelector, initial: T
+    ) throws -> T {
         var address = AudioObjectPropertyAddress(
-            mSelector: selector,
-            mScope: scope,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var byteCount = UInt32(MemoryLayout<UInt32>.size)
-        var value: UInt32 = 0
-        try check(
-            AudioObjectGetPropertyData(id, &address, 0, nil, &byteCount, &value),
-            "Reading UInt32 property \(selector)"
-        )
+            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var byteCount = UInt32(MemoryLayout<T>.size)
+        var value = initial
+        let status = withUnsafeMutableBytes(of: &value) {
+            AudioObjectGetPropertyData(id, &address, 0, nil, &byteCount, $0.baseAddress!)
+        }
+        try check(status, "Reading numeric property \(selector)")
         return value
     }
 
     private func check(_ status: OSStatus, _ operation: String) throws {
         guard status == noErr else { throw AudioDeviceError.coreAudio(status, operation) }
+    }
+}
+
+// Owns registration and partial-install cleanup for both HAL notification sets.
+final class AudioPropertyListener {
+    let id: AudioObjectID
+    private var addresses: [AudioObjectPropertyAddress] = []
+    private let listener: AudioObjectPropertyListenerBlock
+
+    init(id: AudioObjectID,
+         properties: [(AudioObjectPropertySelector, AudioObjectPropertyScope)],
+         onChange: @escaping @MainActor () -> Void) throws {
+        self.id = id
+        listener = { _, _ in Task { @MainActor in onChange() } }
+        for (selector, scope) in properties {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+            let status = AudioObjectAddPropertyListenerBlock(id, &address, .main, listener)
+            guard status == noErr else {
+                throw AudioDeviceError.monitoring(status)
+            }
+            addresses.append(address)
+        }
+    }
+
+    deinit {
+        for index in addresses.indices {
+            AudioObjectRemovePropertyListenerBlock(id, &addresses[index], .main, listener)
+        }
     }
 }

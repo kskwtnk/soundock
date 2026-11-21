@@ -1,9 +1,7 @@
 import AVFoundation
 import Combine
 import CoreAudio
-import Darwin
 import Foundation
-
 
 struct AudioRouteSelection {
     let inputUID: String
@@ -13,12 +11,11 @@ struct AudioRouteSelection {
     let retryRevision: UInt64
 }
 
-struct AudioRouteStatus {
+struct AudioRouteStatus: Equatable {
     var state: AudioInputRouterState = .stopped
     var failureFlags: UInt32 = 0
     var lastError: OSStatus = noErr
     var inputDeviceID: AudioDeviceID = kAudioObjectUnknown
-    var inputSampleRate = 0.0
     var captureWarning: String?
 }
 
@@ -33,11 +30,14 @@ final class AudioRouteController: @unchecked Sendable {
     private var ringClient = SoundockAppRingClientCreate()
     private var deviceClients: [UInt64: OpaquePointer] = [:]
     private var inputGraph: OpaquePointer?
-    private var activeProcessPlan: SoundockProcessRoutingPlan?
-    private var activeInput: SoundockInputConfiguration?
-    private var activeCaptureAll = true
-    private var activeGeneration: UInt64 = 0
-    private var configured = false
+    private struct Configuration: Equatable {
+        let input: SoundockInputConfiguration?
+        let captureAll: Bool
+        let generation: UInt64
+        let sources: [SoundockProcessSource]
+        let selection: [Bool]
+    }
+    private var configuration: Configuration?
     private var retryAfter = 0.0
     private var retryRevision: UInt64 = 0
     private var failureGate = SoundockInputFailureGate()
@@ -77,20 +77,16 @@ final class AudioRouteController: @unchecked Sendable {
         _ = SoundockAppRingClientStart(ringClient)
     }
 
-    func requestAdditionalInput() -> Bool {
+    func requestInputChange(adding: Bool) -> Bool {
         dispatchPrecondition(condition: .onQueue(queue))
-        return SoundockAppRingClientRequestAddDevice(ringClient)
-    }
-
-    func requestRemoveLastInput() -> Bool {
-        dispatchPrecondition(condition: .onQueue(queue))
-        return SoundockAppRingClientRequestRemoveLastDevice(ringClient)
+        return adding ? SoundockAppRingClientRequestAddDevice(ringClient)
+            : SoundockAppRingClientRequestRemoveLastDevice(ringClient)
     }
 
     private func stop(revoke: Bool) {
         // Close the sole multi-device producer before requesting a generation
         // reset; the primary input may be idle while other inputs are active.
-        if revoke && configured {
+        if revoke && configuration != nil {
             // Invalidate once before draining the old producer, never in a
             // recurring failure handler. A new mapping arrives asynchronously.
             _ = SoundockAppRingClientRequestGenerationReset(ringClient)
@@ -98,8 +94,7 @@ final class AudioRouteController: @unchecked Sendable {
         inputRouter.stop()
         SoundockInputCaptureGraphDestroy(inputGraph)
         inputGraph = nil
-        activeProcessPlan = nil
-        configured = false
+        configuration = nil
         status.captureWarning = nil
     }
 
@@ -190,8 +185,7 @@ final class AudioRouteController: @unchecked Sendable {
                     snapshotBuffer.baseAddress, &topologyGeneration)
             }
         }
-        guard topologyReady,
-              devices.contains(SoundockAppRingClientGetDeviceKey(ringClient)) else {
+        guard topologyReady else {
             stop(revoke: false)
             status.state = .connecting
             return
@@ -211,13 +205,12 @@ final class AudioRouteController: @unchecked Sendable {
             return
         }
         status.inputDeviceID = input?.deviceID ?? kAudioObjectUnknown
-        status.inputSampleRate = input?.sampleRate ?? 0
         if let input, !failureGate.allows(input, now: ProcessInfo.processInfo.systemUptime) {
             status.state = .failed(inputFailureMessage)
             return
         }
-        if let error = inputRouter.conversionError, let activeInput {
-            failureGate.record(activeInput)
+        if let error = inputRouter.conversionError, let input = configuration?.input {
+            failureGate.record(input)
             inputFailureMessage = error
             stop(revoke: true)
             status.state = .failed(error)
@@ -252,11 +245,8 @@ final class AudioRouteController: @unchecked Sendable {
         let activeIndices = snapshots.indices.filter { snapshots[$0].count > 0 }
         if activeIndices.isEmpty {
             if inputGraph != nil { stop(revoke: false) }
-            activeInput = input
-            activeCaptureAll = selection.captureAll
-            activeGeneration = generation
-            activeProcessPlan = nil
-            configured = true
+            configuration = Configuration(input: input, captureAll: selection.captureAll,
+                generation: generation, sources: [], selection: [])
             status.failureFlags = 0
             status.lastError = noErr
             status.captureWarning = nil
@@ -293,14 +283,13 @@ final class AudioRouteController: @unchecked Sendable {
             return
         }
         let warning = captureWarning(plan: plan, captureAll: selection.captureAll)
-        let samePlan = activeProcessPlan?.sources == plan.sources &&
-            activeProcessPlan?.selection == plan.selection
-        let sameSource = activeInput == input && activeCaptureAll == selection.captureAll
-        if configured && sameSource && samePlan && activeGeneration == generation {
+        let proposed = Configuration(input: input, captureAll: selection.captureAll,
+            generation: generation, sources: plan.sources, selection: plan.selection)
+        if configuration == proposed {
             status.captureWarning = warning
             if inputGraph != nil || ProcessInfo.processInfo.systemUptime < retryAfter { return }
         }
-        if configured && status.state == .running && activeGeneration == generation {
+        if configuration != nil && status.state == .running && configuration?.generation == generation {
             stop(revoke: true)
             status.state = .connecting
             return
@@ -327,11 +316,7 @@ final class AudioRouteController: @unchecked Sendable {
                 }
             }
             guard let graph else {
-                activeInput = input
-                activeCaptureAll = selection.captureAll
-                activeGeneration = generation
-                activeProcessPlan = plan
-                configured = true
+                configuration = proposed
                 retryAfter = ProcessInfo.processInfo.systemUptime + 5
                 status.failureFlags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION
                 status.state = .unavailable("音声routeを準備できません。")
@@ -346,11 +331,7 @@ final class AudioRouteController: @unchecked Sendable {
             }
             guard SoundockInputCaptureGraphStart(graph) else {
                 stop(revoke: false)
-                activeInput = input
-                activeCaptureAll = selection.captureAll
-                activeGeneration = generation
-                activeProcessPlan = plan
-                configured = true
+                configuration = proposed
                 retryAfter = ProcessInfo.processInfo.systemUptime + 5
                 status.failureFlags = SOUNDOCK_CAPTURE_ROUTES_FAILURE_TAP
                 status.lastError = kAudioHardwareUnspecifiedError
@@ -379,14 +360,10 @@ final class AudioRouteController: @unchecked Sendable {
             }
             SoundockInputCaptureGraphActivate(graph)
             if input != nil { try inputRouter.start() }
-            activeInput = input
-            activeCaptureAll = selection.captureAll
-            activeGeneration = generation
-            activeProcessPlan = plan
-            configured = true
+            configuration = proposed
             failureGate.clear()
             retryAfter = 0
-            status.captureWarning = captureWarning(plan: plan, captureAll: selection.captureAll)
+            status.captureWarning = warning
             status.state = .running
         } catch {
             if let input {
@@ -404,11 +381,8 @@ final class AudioRouteController: @unchecked Sendable {
     }
 
     private func captureWarning(plan: SoundockProcessRoutingPlan, captureAll: Bool) -> String? {
-        var messages: [String] = []
-        if plan.omittedUnknown || captureAll {
-            messages.append("関連付けを確認できない再生音は、安全のため入力に含めません。")
-        }
-        return messages.isEmpty ? nil : messages.joined(separator: " ")
+        plan.omittedUnknown || captureAll
+            ? "関連付けを確認できない再生音は、安全のため入力に含めません。" : nil
     }
 }
 
@@ -426,27 +400,32 @@ final class RouterViewModel: ObservableObject {
         }
     }
 
-    enum MicrophonePermissionState: String {
-        case notRequired = "Not required"
-        case notDetermined = "Not determined"
-        case authorized = "Authorized"
-        case denied = "Denied"
-        case restricted = "Restricted"
+    enum MicrophonePermissionState {
+        case notRequired, notDetermined, authorized, denied, restricted
     }
 
     @Published private(set) var inputDevices: [AudioDevice] = []
     @Published private(set) var driverInstalled = false
-    @Published private(set) var inputRouterState: AudioInputRouterState = .stopped
+    @Published private(set) var routeStatus = AudioRouteStatus()
     @Published private(set) var microphonePermissionState: MicrophonePermissionState = .notDetermined
-    @Published private(set) var systemAudioCaptureFailureFlags: UInt32 = 0
-    @Published private(set) var systemAudioCaptureLastError: OSStatus = noErr
-    @Published private(set) var captureWarning: String?
     @Published private(set) var deviceCount = 0
-    @Published private(set) var addingInput = false
-    @Published private(set) var removingInput = false
+    @Published private var pendingInputChange: PendingInputChange?
     @Published private(set) var addInputError: String?
     @Published private(set) var removeInputError: String?
     @Published private(set) var errorMessage: String?
+
+    private struct PendingInputChange: Equatable {
+        let adding: Bool
+        let baseline: Int
+        let deadline: Double
+
+        func completed(deviceCount: Int) -> Bool {
+            adding ? deviceCount > baseline : deviceCount < baseline
+        }
+    }
+
+    var addingInput: Bool { pendingInputChange?.adding == true }
+    var removingInput: Bool { pendingInputChange?.adding == false }
 
     @Published var selectedInputUID: String {
         didSet {
@@ -468,25 +447,22 @@ final class RouterViewModel: ObservableObject {
     }
 
     private let defaults: UserDefaults
-    private let service = AudioDeviceService()
+    private let readCatalog: () throws -> AudioDeviceService.Catalog
     private let routeController: AudioRouteController
     private let routeQueue = DispatchQueue(label: "com.kskwtnk.soundock.routes", qos: .userInitiated)
     private var configurationInFlight = false
     private var configurationPending = false
     private var selectionRevision: UInt64 = 0
-    private var deviceListListener: AudioObjectPropertyListenerBlock?
-    private var inputPropertyListener: AudioObjectPropertyListenerBlock?
-    private var monitoredInputDeviceID = AudioDeviceID(kAudioObjectUnknown)
+    private var deviceListListener: AudioPropertyListener?
+    private var inputPropertyListener: AudioPropertyListener?
     private var microphonePermissionRequestInFlight = false
     private var refreshTimer: AnyCancellable?
     private var isRefreshingDevices = false
-    private var pendingAddBaseline = 0
-    private var pendingAddDeadline = 0.0
-    private var pendingRemoveBaseline = 0
-    private var pendingRemoveDeadline = 0.0
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard,
+         readCatalog: @escaping () throws -> AudioDeviceService.Catalog = { try AudioDeviceService().catalog() }) {
         self.defaults = defaults
+        self.readCatalog = readCatalog
         routeController = AudioRouteController(queue: routeQueue)
         selectedInputUID = defaults.string(forKey: Keys.inputUID) ?? ""
         captureMode = CaptureMode(rawValue: defaults.string(forKey: Keys.captureMode) ?? "")
@@ -503,149 +479,42 @@ final class RouterViewModel: ObservableObject {
     deinit {
         let controller = routeController
         routeQueue.async { controller.shutdown() }
-        if let inputPropertyListener,
-           monitoredInputDeviceID != AudioDeviceID(kAudioObjectUnknown) {
-            var addresses = [
-                AudioObjectPropertyAddress(
-                    mSelector: kAudioDevicePropertyDeviceIsAlive,
-                    mScope: kAudioObjectPropertyScopeGlobal,
-                    mElement: kAudioObjectPropertyElementMain
-                ),
-                AudioObjectPropertyAddress(
-                    mSelector: kAudioDevicePropertyNominalSampleRate,
-                    mScope: kAudioObjectPropertyScopeGlobal,
-                    mElement: kAudioObjectPropertyElementMain
-                ),
-                AudioObjectPropertyAddress(
-                    mSelector: kAudioDevicePropertyStreamConfiguration,
-                    mScope: kAudioObjectPropertyScopeInput,
-                    mElement: kAudioObjectPropertyElementMain
-                )
-            ]
-            for index in addresses.indices {
-                AudioObjectRemovePropertyListenerBlock(
-                    monitoredInputDeviceID,
-                    &addresses[index],
-                    .main,
-                    inputPropertyListener
-                )
-            }
-        }
-        if let deviceListListener {
-            var address = AudioObjectPropertyAddress(
-                mSelector: kAudioHardwarePropertyDevices,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-            AudioObjectRemovePropertyListenerBlock(
-                AudioObjectID(kAudioObjectSystemObject),
-                &address,
-                .main,
-                deviceListListener
-            )
-        }
     }
 
     private func installDeviceListListener() {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            Task { @MainActor in
-                self?.refresh()
-            }
-        }
-        let status = AudioObjectAddPropertyListenerBlock(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            .main,
-            listener
-        )
-        if status == noErr {
-            deviceListListener = listener
-        } else {
-            errorMessage = "オーディオデバイスの監視登録に失敗しました（ステータス \(status)）。"
+        do {
+            deviceListListener = try AudioPropertyListener(
+                id: AudioObjectID(kAudioObjectSystemObject),
+                properties: [(kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal)]
+            ) { [weak self] in self?.refresh() }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
-    private static var inputPropertyAddresses: [AudioObjectPropertyAddress] {
-        [
-            AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyDeviceIsAlive,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            ),
-            AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyNominalSampleRate,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            ),
-            AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyStreamConfiguration,
-                mScope: kAudioObjectPropertyScopeInput,
-                mElement: kAudioObjectPropertyElementMain
-            )
-        ]
-    }
-
-    private func removeInputPropertyListener() {
-        guard let inputPropertyListener,
-              monitoredInputDeviceID != AudioDeviceID(kAudioObjectUnknown) else { return }
-        var addresses = Self.inputPropertyAddresses
-        for index in addresses.indices {
-            AudioObjectRemovePropertyListenerBlock(
-                monitoredInputDeviceID,
-                &addresses[index],
-                .main,
-                inputPropertyListener
-            )
-        }
-        self.inputPropertyListener = nil
-        monitoredInputDeviceID = AudioDeviceID(kAudioObjectUnknown)
-    }
-
-    private func installInputPropertyListener(deviceID: AudioDeviceID) {
-        removeInputPropertyListener()
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            Task { @MainActor in
-                self?.refresh(forceInputReconfigure: true)
-            }
-        }
-        var addresses = Self.inputPropertyAddresses
-        var installedCount = 0
-        for index in addresses.indices {
-            let status = AudioObjectAddPropertyListenerBlock(
-                deviceID, &addresses[index], .main, listener
-            )
-            guard status == noErr else {
-                for installedIndex in 0..<installedCount {
-                    AudioObjectRemovePropertyListenerBlock(
-                        deviceID, &addresses[installedIndex], .main, listener
-                    )
-                }
-                return
-            }
-            installedCount += 1
-        }
-        monitoredInputDeviceID = deviceID
-        inputPropertyListener = listener
+    private func monitorInput(_ deviceID: AudioDeviceID) {
+        guard inputPropertyListener?.id != deviceID else { return }
+        inputPropertyListener = nil
+        guard deviceID != kAudioObjectUnknown else { return }
+        inputPropertyListener = try? AudioPropertyListener(id: deviceID, properties: [
+            (kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal),
+            (kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal),
+            (kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput)
+        ]) { [weak self] in self?.refresh(forceInputReconfigure: true) }
     }
 
     func refresh(forceInputReconfigure: Bool = false) {
         do {
             let previousInputs = inputDevices
             let previousDriverInstalled = driverInstalled
-            let all = try service.devices()
-            let inputs = all.filter { $0.inputChannels > 0 }
-            let publishedDeviceCount = try service.virtualDeviceCount()
-            let installed = service.virtualDeviceIsInstalled()
+            let (inputs, publishedDeviceCount, installed) = try readCatalog()
             if inputDevices != inputs { inputDevices = inputs }
             if deviceCount != publishedDeviceCount { deviceCount = publishedDeviceCount }
             if driverInstalled != installed { driverInstalled = installed }
             isRefreshingDevices = true
-            selectFallbacksIfNeeded()
+            if !selectedInputUID.isEmpty, !inputDevices.contains(where: { $0.uid == selectedInputUID }) {
+                selectedInputUID = ""
+            }
             isRefreshingDevices = false
             if forceInputReconfigure || previousInputs != inputDevices ||
                 previousDriverInstalled != driverInstalled {
@@ -662,49 +531,32 @@ final class RouterViewModel: ObservableObject {
         configureInputRouter()
     }
 
-    func addInput() {
-        guard driverInstalled, deviceCount > 0, deviceCount < Int(SOUNDOCK_MAX_INPUTS),
-              !addingInput, !removingInput else { return }
-        addingInput = true
-        addInputError = nil
-        pendingAddBaseline = deviceCount
-        pendingAddDeadline = ProcessInfo.processInfo.systemUptime + 30
+    func changeInputs(adding: Bool) {
+        guard driverInstalled, pendingInputChange == nil,
+              adding ? (deviceCount > 0 && deviceCount < Int(SOUNDOCK_MAX_INPUTS))
+                  : deviceCount > 2 else { return }
+        let pending = PendingInputChange(adding: adding, baseline: deviceCount,
+            deadline: ProcessInfo.processInfo.systemUptime + 30)
+        pendingInputChange = pending
+        if adding { addInputError = nil } else { removeInputError = nil }
         let controller = routeController
         routeQueue.async { [weak self] in
-            let sent = controller.requestAdditionalInput()
+            let sent = controller.requestInputChange(adding: adding)
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.pendingInputChange == pending else { return }
                 if !sent {
-                    self.addingInput = false
-                    self.addInputError = "入力の追加を要求できません。接続状態を確認してください。"
-                } else if self.deviceCount > self.pendingAddBaseline {
-                    self.addingInput = false
+                    self.pendingInputChange = nil
+                    if adding {
+                        self.addInputError = "入力の追加を要求できません。接続状態を確認してください。"
+                    } else {
+                        self.removeInputError = "入力の削除を要求できません。接続状態を確認してください。"
+                    }
+                } else if self.pendingInputChange?.completed(deviceCount: self.deviceCount) == true {
+                    self.pendingInputChange = nil
                 }
             }
         }
     }
-
-    func removeLastInput() {
-        guard driverInstalled, deviceCount > 2, !addingInput, !removingInput else { return }
-        removingInput = true
-        removeInputError = nil
-        pendingRemoveBaseline = deviceCount
-        pendingRemoveDeadline = ProcessInfo.processInfo.systemUptime + 30
-        let controller = routeController
-        routeQueue.async { [weak self] in
-            let sent = controller.requestRemoveLastInput()
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if !sent {
-                    self.removingInput = false
-                    self.removeInputError = "入力の削除を要求できません。接続状態を確認してください。"
-                } else if self.deviceCount < self.pendingRemoveBaseline {
-                    self.removingInput = false
-                }
-            }
-        }
-    }
-
 
     private func configureInputRouter() {
         let permission = selectedInputUID.isEmpty ? MicrophonePermissionState.notRequired : Self.microphonePermission()
@@ -740,41 +592,25 @@ final class RouterViewModel: ObservableObject {
                     return
                 }
                 self.applyVisibleRouteStatus(status)
-                if self.monitoredInputDeviceID != status.inputDeviceID {
-                    self.removeInputPropertyListener()
-                    if status.inputDeviceID != kAudioObjectUnknown {
-                        self.installInputPropertyListener(deviceID: status.inputDeviceID)
-                    }
-                }
+                self.monitorInput(status.inputDeviceID)
             }
         }
     }
 
     // Menu tracking must not be interrupted by unchanged polling results.
-    func applyVisibleRouteStatus(_ status: AudioRouteStatus) {
-        if inputRouterState != status.state { inputRouterState = status.state }
-        if captureWarning != status.captureWarning { captureWarning = status.captureWarning }
-        if addingInput {
-            if deviceCount > pendingAddBaseline {
-                addingInput = false
-            } else if ProcessInfo.processInfo.systemUptime >= pendingAddDeadline {
-                addingInput = false
-                addInputError = "入力の追加を確認できません。接続状態と利用可能な資源を確認してください。"
+    func applyVisibleRouteStatus(_ status: AudioRouteStatus, now: Double = ProcessInfo.processInfo.systemUptime) {
+        if routeStatus != status { routeStatus = status }
+        if let pending = pendingInputChange {
+            if pending.completed(deviceCount: deviceCount) {
+                pendingInputChange = nil
+            } else if now >= pending.deadline {
+                pendingInputChange = nil
+                if pending.adding {
+                    addInputError = "入力の追加を確認できません。接続状態と利用可能な資源を確認してください。"
+                } else {
+                    removeInputError = "入力を削除できません。最後の入力を使うアプリを終了し、接続状態を確認してください。"
+                }
             }
-        }
-        if removingInput {
-            if deviceCount < pendingRemoveBaseline {
-                removingInput = false
-            } else if ProcessInfo.processInfo.systemUptime >= pendingRemoveDeadline {
-                removingInput = false
-                removeInputError = "入力を削除できません。最後の入力を使うアプリを終了し、接続状態を確認してください。"
-            }
-        }
-        if systemAudioCaptureFailureFlags != status.failureFlags {
-            systemAudioCaptureFailureFlags = status.failureFlags
-        }
-        if systemAudioCaptureLastError != status.lastError {
-            systemAudioCaptureLastError = status.lastError
         }
         let message: String?
         if case let .failed(reason) = status.state { message = reason }
@@ -793,7 +629,7 @@ final class RouterViewModel: ObservableObject {
     }
 
     var systemAudioCaptureFailureMessage: String? {
-        let flags = systemAudioCaptureFailureFlags
+        let flags = routeStatus.failureFlags
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_PROCESS != 0 {
             return "システム音声の入力processを解決できない登録があります。古いHAL登録は自動的に掃除されます。残る場合は対象アプリとSoundockアプリを再起動してください。"
         }
@@ -801,18 +637,11 @@ final class RouterViewModel: ObservableObject {
             // There is no public preflight API for kTCCServiceAudioCapture.
             // Do not use CGPreflightScreenCaptureAccess here: Screen Recording
             // is a different TCC service and would produce a false warning.
-            return "システム音声tapを開始できません（OSStatus \(systemAudioCaptureLastError)）。システム設定のシステムオーディオ録音許可も確認してください。"
+            return "システム音声tapを開始できません（OSStatus \(routeStatus.lastError)）。システム設定のシステムオーディオ録音許可も確認してください。"
         }
         if flags & SOUNDOCK_CAPTURE_ROUTES_FAILURE_ALLOCATION != 0 {
             return "システム音声用のrouteを作成できません。Soundockアプリを再起動してください。"
         }
         return nil
-    }
-
-    private func selectFallbacksIfNeeded() {
-        if !selectedInputUID.isEmpty,
-           !inputDevices.contains(where: { $0.uid == selectedInputUID }) {
-            selectedInputUID = ""
-        }
     }
 }
