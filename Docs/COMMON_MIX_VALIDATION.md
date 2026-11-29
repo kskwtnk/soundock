@@ -15,7 +15,9 @@
 - SoundockとSoundock Devを終了している
 - Soundock DevにSystem Audio Recordingを許可している
 - 試験アプリ`Soundock HAL Probe A`と`Soundock HAL Probe B`にマイクとSystem Audio Recordingを許可している
-  - ad-hoc署名で作り直した後は、初回の実行で再度許可を求められる場合がある
+  - 未指定時のad-hoc署名では、試験アプリを作り直すたびに許可を求められる場合がある
+  - `SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY`にApple Development証明書名を指定すると、同じ証明書で署名し、作り直しても許可が引き継がれる
+  - マイクが許可されていない場合、試験アプリは録音を始めずに終了し、スクリプトが許可を促す
 
 ```sh
 /bin/sh ./Scripts/run-audio-scenario.sh
