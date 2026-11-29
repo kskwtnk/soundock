@@ -6,11 +6,17 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PROJECT_DIR=$(dirname -- "$SCRIPT_DIR")
 BUILD_DIR="$PROJECT_DIR/.build/multi-hal-probe"
+# A fixed identity (e.g. Apple Development) keeps microphone and System Audio
+# Recording permissions across rebuilds; ad-hoc signatures change every build.
+# Hardened runtime is not used, so no audio-input entitlement is needed.
+SIGN_IDENTITY=${SOUNDOCK_DEVELOPMENT_SIGN_IDENTITY:--}
 
 for name in A B C; do
   APP="$BUILD_DIR/Soundock HAL Probe $name.app"
   EXECUTABLE="$APP/Contents/MacOS/HALProbe"
-  if [ -f "$EXECUTABLE" ] && [ "$EXECUTABLE" -nt "$PROJECT_DIR/Tests/SoundockMultiHALProbe.m" ] &&
+  # Outside the bundle so it is not part of the sealed resources.
+  STAMP="$BUILD_DIR/.sign-identity-$name"
+  if [ -f "$EXECUTABLE" ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$SIGN_IDENTITY" ] && [ "$EXECUTABLE" -nt "$PROJECT_DIR/Tests/SoundockMultiHALProbe.m" ] &&
      [ "$EXECUTABLE" -nt "$PROJECT_DIR/Tests/SoundockProbeAnalysis.h" ] &&
      [ "$EXECUTABLE" -nt "$SCRIPT_DIR/build-hal-probes.sh" ] &&
      /usr/bin/codesign --verify --strict "$APP" 2>/dev/null; then
@@ -18,7 +24,7 @@ for name in A B C; do
   fi
   mkdir -p "$APP/Contents/MacOS"
   xcrun clang -std=c11 -fobjc-arc -fblocks -O2 -Wall -Wextra -Werror \
-    "$PROJECT_DIR/Tests/SoundockMultiHALProbe.m" -framework AppKit \
+    "$PROJECT_DIR/Tests/SoundockMultiHALProbe.m" -framework AppKit -framework AVFoundation \
     -framework AudioToolbox -framework CoreAudio -o "$EXECUTABLE"
   cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -33,5 +39,7 @@ for name in A B C; do
 <key>NSAudioCaptureUsageDescription</key><string>Mute this test app's synthetic tones while measuring Soundock.</string>
 </dict></plist>
 EOF
-  /usr/bin/codesign --force --sign - --timestamp=none "$APP"
+  rm -f "$STAMP"
+  /usr/bin/codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP"
+  printf '%s' "$SIGN_IDENTITY" > "$STAMP"
 done
