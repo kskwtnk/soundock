@@ -178,8 +178,12 @@ compile_c -O2 \
   "$PROJECT_DIR/Tests/SoundockProbeAnalysisTests.c" -lm \
   -o "$PROJECT_DIR/.build/probe-tests/analysis"
 "$PROJECT_DIR/.build/probe-tests/analysis"
+for script in run-multi-hal-probe.sh run-audio-scenario.sh build-hal-probes.sh; do
+  /bin/sh -n "$SCRIPT_DIR/$script"
+done
 /usr/bin/python3 -m unittest \
-  "$PROJECT_DIR/Tests/test_multi_hal_analyzer.py"
+  "$PROJECT_DIR/Tests/test_multi_hal_analyzer.py" \
+  "$PROJECT_DIR/Tests/test_audio_scenario_analyzer.py"
 }
 
 suites="routes driver-control-client driver-properties ring-buffer process-routing mixer app-state input-router probe"
