@@ -12,7 +12,7 @@ import sys
 
 RATE = 48000
 TONES = (440, 660, 1000)
-A_MARKS = ("a-start", "b-launch", "b-start", "b-tone-on", "b-quit", "a-again", "a-stop")
+A_MARKS = ("a-start", "b-open", "b-start", "b-tone-on", "b-quit", "a-again", "a-stop")
 B_MARKS = ("b-start", "b-tone-on", "b-quit")
 # The runner leaves about 1 s after each settle limit; marks between window
 # boundaries can cost one complete 50 ms window, so require slightly less.
@@ -20,13 +20,13 @@ MIN_STEADY = 0.9
 FLOOR = 0.0002
 
 # name, settle limit (s), {client: (start event, end event, wanted, excluded)}
-# A's stage 2 starts when B is launched: B opens its input before it reports
-# ready, so the client change can begin before B's own measurement starts.
+# A's stage 2 starts when B opens its input, after B's launch and preparation,
+# so the client change can begin before B's own measurement starts.
 STAGES = (
     ("1 A only", 2.0,
-     {"A": ("a-start", "b-launch", (1000,), (440, 660))}),
+     {"A": ("a-start", "b-open", (1000,), (440, 660))}),
     ("2 B started", 3.0,
-     {"A": ("b-launch", "b-tone-on", (1000,), (440, 660)),
+     {"A": ("b-open", "b-tone-on", (1000,), (440, 660)),
       "B": ("b-start", "b-tone-on", (440, 1000), (660,))}),
     ("3 A+B playing", 0.5,
      {"A": ("b-tone-on", "b-quit", (660, 1000), (440,)),

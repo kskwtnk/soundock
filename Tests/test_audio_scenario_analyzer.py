@@ -15,15 +15,16 @@ WINDOW = RATE // 20
 def recording(marks, segments):
     """marks: {event: seconds}; segments: [(start s, end s, tones)]."""
     end = max(marks.values())
+    windows = int(round(end * 20))
     values = {
-        "status": 0, "frames": end * RATE, "rendered_frames": end * RATE,
-        "nonfinite": 0, "window_frames": WINDOW, "windows": end * 20,
+        "status": 0, "frames": int(end * RATE), "rendered_frames": int(end * RATE),
+        "nonfinite": 0, "window_frames": WINDOW, "windows": windows,
         "input_timestamp_gaps": 0, "input_timestamps_missing": 0,
         "output_timestamp_gaps": 0, "output_timestamps_missing": 0,
     }
     for event, seconds in marks.items():
-        values[f"mark_{event}"] = seconds * RATE
-    for window in range(end * 20):
+        values[f"mark_{event}"] = int(seconds * RATE)
+    for window in range(windows):
         time = window / 20
         tones = next((tones for start, stop, tones in segments if start <= time < stop), ())
         for tone in (440, 660, 1000):
@@ -33,7 +34,7 @@ def recording(marks, segments):
 
 def scenario():
     a = recording(
-        {"a-start": 0, "b-launch": 4, "b-start": 5, "b-tone-on": 9, "b-quit": 13,
+        {"a-start": 0, "b-open": 4, "b-start": 5, "b-tone-on": 9, "b-quit": 13,
          "a-again": 16, "a-stop": 20},
         [(0, 0.5, ()), (0.5, 4, (1000,)),
          (4, 4.6, (1000,)), (4.6, 5.2, ()), (5.2, 9, (1000,)),  # B opens before ready
@@ -55,17 +56,32 @@ class AudioScenarioAnalyzerTests(unittest.TestCase):
         self.assertAlmostEqual(recoveries[("4 B stopped", "A")], 1.0)
 
     def test_dropout_while_b_opens_input_belongs_to_stage_two(self):
-        # The rebuild starts after b-launch but before B reports ready.
+        # The rebuild starts after b-open but before B reports ready.
         results = scenario()
         self.assertEqual(results["A"]["w95_1000"], 0.0)
         ok, rows, _ = ANALYZER.evaluate(results)
         self.assertTrue(next(row for row in rows if row[:2] == ("1 A only", "A"))[2])
-        results["A"]["w79_1000"] = 0.0  # just before b-launch: no settle allowance
+        results["A"]["w79_1000"] = 0.0  # just before b-open: no settle allowance
         self.assertFalse(ANALYZER.evaluate(results)[0])
         # A glitch inside a transition settle limit is tolerated.
         results = scenario()
         results["A"]["w110_1000"] = 0.0
         self.assertTrue(ANALYZER.evaluate(results)[0])
+
+    def test_slow_b_preparation_does_not_count_as_a_transition(self):
+        # B takes 2.2 s to launch and prepare, all within A's stage 1. A's
+        # 1.5 s dropout begins 0.1 s after B opens input 2.
+        a = recording(
+            {"a-start": 0, "b-open": 6.2, "b-start": 6.5, "b-tone-on": 11, "b-quit": 15,
+             "a-again": 18, "a-stop": 22},
+            [(0, 0.5, ()), (0.5, 6.3, (1000,)), (6.3, 7.8, ()), (7.8, 11, (1000,)),
+             (11, 11.1, (1000,)), (11.1, 15, (660, 1000)), (15, 16, ()), (16, 22, (1000,))])
+        b = recording({"b-start": 0, "b-tone-on": 4.5, "b-quit": 8.5},
+                      [(0, 0.3, ()), (0.3, 8.5, (440, 1000))])
+        ok, rows, problems = ANALYZER.evaluate({"A": a, "B": b})
+        self.assertTrue(ok, ANALYZER.report({"A": a, "B": b}, ok, rows, problems))
+        row = next(row for row in rows if row[:2] == ("2 B started", "A"))
+        self.assertAlmostEqual(row[3], 1.6)
 
     def test_marks_between_window_boundaries(self):
         results = scenario()
@@ -150,7 +166,7 @@ class AudioScenarioAnalyzerTests(unittest.TestCase):
     def test_discontinuities_are_attributed_to_stages(self):
         results = scenario()
         results["A"]["input_timestamp_gaps"] = 1
-        results["A"]["input_gap_at_0"] = 4.2 * RATE  # after b-launch, before b-start
+        results["A"]["input_gap_at_0"] = 4.2 * RATE  # after b-open, before b-start
         ok, rows, problems = ANALYZER.evaluate(results)
         self.assertFalse(ok)
         self.assertEqual(ANALYZER.gap_stages("A", results["A"], "input_gap_at_"), ["2 B started"])

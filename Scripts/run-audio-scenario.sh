@@ -128,12 +128,13 @@ wait_for() {
 
 # A probe that fails before ready writes its result; stop waiting at once.
 wait_ready() {
+  marker="$1.${2:-ready}"
   attempt=0
-  while [ ! -f "$1.ready" ] && [ ! -f "$1" ] && [ "$attempt" -lt 250 ]; do
+  while [ ! -f "$marker" ] && [ ! -f "$1" ] && [ "$attempt" -lt 250 ]; do
     sleep 0.1
     attempt=$((attempt + 1))
   done
-  [ -f "$1.ready" ] && [ ! -f "$1" ]
+  [ -f "$marker" ] && [ ! -f "$1" ]
 }
 
 fail_probe() {
@@ -153,22 +154,24 @@ stage() {
   touch "$CONTROL/$2"
 }
 
-A_MARKS=a-start,b-launch,b-start,b-tone-on,b-quit,a-again,a-stop
+A_MARKS=a-start,b-open,b-start,b-tone-on,b-quit,a-again,a-stop
 B_MARKS=b-start,b-tone-on,b-quit
 /usr/bin/open -n -a "$PROBE_DIR/Soundock HAL Probe A.app" --args scenario \
   com.kskwtnk.soundock.device.dev 440 "$RESULT_DIR/a.txt" "$CONTROL" "$OUTPUT" \
-  a-start a-start a-stop "$A_MARKS"
+  a-start a-start a-stop "$A_MARKS" -
 wait_ready "$RESULT_DIR/a.txt" || fail_probe "Probe A did not become ready."
 # Soundock creates the capture graph on its next refresh after A opens input 1.
 sleep 2
 stage "1 A only" a-start
 sleep 4
 
-# B opens its input before reporting ready; A's stage 2 starts here.
-stage "2 B started" b-launch
+# B prepares output and permissions first; A's stage 2 starts when B opens
+# input 2, so B's launch time is not counted as A's transition.
 /usr/bin/open -n -a "$PROBE_DIR/Soundock HAL Probe B.app" --args scenario \
   com.kskwtnk.soundock.device.dev.2 660 "$RESULT_DIR/b.txt" "$CONTROL" "$OUTPUT" \
-  b-start b-tone-on b-quit "$B_MARKS"
+  b-start b-tone-on b-quit "$B_MARKS" b-open
+wait_ready "$RESULT_DIR/b.txt" prepared || fail_probe "Probe B did not prepare."
+stage "2 B started" b-open
 wait_ready "$RESULT_DIR/b.txt" || fail_probe "Probe B did not become ready."
 touch "$CONTROL/b-start"
 sleep 4

@@ -269,6 +269,7 @@ typedef struct {
     // Legacy: the start marker path. Scenario: the control directory.
     const char *control;
     const char *startEvent, *toneEvent, *stopEvent;
+    const char *openEvent;     // scenario: "-" opens the input without waiting
     NSArray<NSString *> *marks;
 } ProbeConfiguration;
 
@@ -338,6 +339,8 @@ static void run(ProbeConfiguration config)
     if (!outputOnly) {
         setStage(config.resultPath, @"microphone permission");
         if ((status = confirmMicrophonePermission())) goto done;
+    }
+    if (!outputOnly && !config.scenario) {
         setStage(config.resultPath, @"start input");
         if ((status = AudioDeviceCreateIOProcID(device, capture, &recording, &proc))) goto done;
         if ((status = AudioDeviceStart(device, proc))) goto done;
@@ -352,8 +355,31 @@ static void run(ProbeConfiguration config)
                 status = -10;
             if (status) goto done;
         }
-        if ((status = AudioOutputUnitStart(unit))) goto done;
-        toneStarted = true;
+        if (!config.scenario) {
+            if ((status = AudioOutputUnitStart(unit))) goto done;
+            toneStarted = true;
+        }
+    }
+    if (config.scenario) {
+        // Permissions, devices and the mute tap are ready. Output and input
+        // start only at the open event, so neither the launch time nor a new
+        // playing process changes Soundock's capture before then.
+        setStage(config.resultPath, @"prepared");
+        NSString *prepared = [@(config.resultPath) stringByAppendingString:@".prepared"];
+        [@"prepared\n" writeToFile:prepared atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        if (strcmp(config.openEvent, "-") != 0) {
+            NSString *openEvent = @(config.openEvent);
+            for (unsigned i = 0; !eventExists(&config, openEvent) && i < 18000; ++i) usleep(10000);
+            if (!eventExists(&config, openEvent)) { status = -4; goto done; }
+        }
+        setStage(config.resultPath, @"start input");
+        if ((status = AudioDeviceCreateIOProcID(device, capture, &recording, &proc))) goto done;
+        if ((status = AudioDeviceStart(device, proc))) goto done;
+        started = true;
+        if (unit) {
+            if ((status = AudioOutputUnitStart(unit))) goto done;
+            toneStarted = true;
+        }
     }
     setStage(config.resultPath, @"ready");
     ready = [[NSString stringWithUTF8String:config.resultPath] stringByAppendingString:@".ready"];
@@ -484,12 +510,13 @@ int main(int argc, const char **argv)
             config = (ProbeConfiguration){.uid = argv[1], .hz = atof(argv[2]), .resultPath = argv[3],
                 .control = argv[4]};
             if (!parseOutput(argv[5], &config.outputDevice)) return 2;
-        } else if (argc == 11 && strcmp(argv[1], "scenario") == 0) {
+        } else if (argc == 12 && strcmp(argv[1], "scenario") == 0) {
             // HALProbe scenario <uid> <hz> <result> <control dir> <output>
             //          <start event> <tone event|-> <stop event> <comma-separated marks>
+            //          <open event|->
             config = (ProbeConfiguration){.uid = argv[2], .hz = atof(argv[3]), .resultPath = argv[4],
                 .control = argv[5], .scenario = true, .startEvent = argv[7], .toneEvent = argv[8],
-                .stopEvent = argv[9]};
+                .stopEvent = argv[9], .openEvent = argv[11]};
             if (!parseOutput(argv[6], &config.outputDevice)) return 2;
             config.marks = [@(argv[10]) componentsSeparatedByString:@","];
             if (config.marks.count > maxMarks || ![config.marks containsObject:@(argv[7])] ||
