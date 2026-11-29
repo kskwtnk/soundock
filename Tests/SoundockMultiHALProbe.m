@@ -231,16 +231,27 @@ static OSStatus createOwnMuteTap(AudioObjectID *tap)
     return noErr;
 }
 
-// Microphone permission failures end the probe with a distinct status
-// instead of leaving it blocked before AudioDeviceStart.
-enum { microphoneDenied = -13, microphoneTimedOut = -14, microphonePermissionSeconds = 15 };
+// Permissions are requested up front by the "permissions" mode, so the
+// measurement never waits for a dialog: it ends at once with a distinct status.
+enum { microphoneDenied = -13, microphoneNotDetermined = -14, microphonePermissionSeconds = 60 };
 
 static OSStatus confirmMicrophonePermission(void)
 {
     switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
     case AVAuthorizationStatusAuthorized: return noErr;
-    case AVAuthorizationStatusNotDetermined: break;
+    case AVAuthorizationStatusNotDetermined: return microphoneNotDetermined;
     default: return microphoneDenied;
+    }
+}
+
+// Asks once if undetermined and waits for the answer.
+static NSString *requestMicrophonePermission(void)
+{
+    switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
+    case AVAuthorizationStatusAuthorized: return @"authorized";
+    case AVAuthorizationStatusDenied: return @"denied";
+    case AVAuthorizationStatusRestricted: return @"restricted";
+    default: break;
     }
     dispatch_semaphore_t answered = dispatch_semaphore_create(0);
     __block BOOL granted = NO;
@@ -250,8 +261,47 @@ static OSStatus confirmMicrophonePermission(void)
     }];
     if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW,
             (int64_t)microphonePermissionSeconds * NSEC_PER_SEC)) != 0)
-        return microphoneTimedOut;
-    return granted ? noErr : microphoneDenied;
+        return @"timeout";
+    return granted ? @"authorized" : @"denied";
+}
+
+// Creates and immediately destroys this process's own muted tap. An output
+// unit is initialized but never started, so the process is known to the HAL
+// and no sound is produced. Whether a missing System Audio Recording
+// permission fails creation or only silences recorded audio is not known,
+// so success here is reported as creation only.
+static OSStatus checkOwnMuteTap(void)
+{
+    if (@available(macOS 14.2, *)) {
+        AudioComponentDescription description = {kAudioUnitType_Output, kAudioUnitSubType_HALOutput,
+                                                  kAudioUnitManufacturer_Apple, 0, 0};
+        AudioComponent component = AudioComponentFindNext(NULL, &description);
+        AudioUnit unit = NULL;
+        if (!component) return -3;
+        OSStatus status = AudioComponentInstanceNew(component, &unit);
+        if (!status) status = AudioUnitInitialize(unit);
+        AudioObjectID tap = kAudioObjectUnknown;
+        if (!status) status = createOwnMuteTap(&tap);
+        if (tap != kAudioObjectUnknown) AudioHardwareDestroyProcessTap(tap);
+        if (unit) { AudioUnitUninitialize(unit); AudioComponentInstanceDispose(unit); }
+        return status;
+    }
+    return -10;
+}
+
+static void checkPermissions(const char *resultPath, const char *needs)
+{
+    NSArray<NSString *> *required = [@(needs) componentsSeparatedByString:@","];
+    NSMutableString *text = [NSMutableString string];
+    if ([required containsObject:@"mic"])
+        [text appendFormat:@"mic=%@\n", requestMicrophonePermission()];
+    if ([required containsObject:@"tap"]) {
+        OSStatus status = checkOwnMuteTap();
+        if (status) [text appendFormat:@"tap=%d\n", (int)status];
+        else [text appendString:@"tap=created\n"];
+    }
+    [text writeToFile:@(resultPath) atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
 }
 
 static void setStage(const char *resultPath, NSString *stage)
@@ -505,6 +555,20 @@ int main(int argc, const char **argv)
 {
     @autoreleasepool {
         ProbeConfiguration config = {0};
+        if (argc == 4 && strcmp(argv[1], "permissions") == 0) {
+            // HALProbe permissions <result> <mic|tap|mic,tap>
+            const char *resultPath = argv[2], *needs = argv[3];
+            NSString *pidPath = [@(resultPath) stringByAppendingString:@".pid"];
+            [[NSString stringWithFormat:@"%d\n", getpid()] writeToFile:pidPath
+                atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            [NSApplication sharedApplication];
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                checkPermissions(resultPath, needs);
+            });
+            [NSApp run];
+            return 0;
+        }
         if (argc == 6) {
             // HALProbe <uid|-> <hz> <result> <start marker> <output>
             config = (ProbeConfiguration){.uid = argv[1], .hz = atof(argv[2]), .resultPath = argv[3],
