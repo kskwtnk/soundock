@@ -178,7 +178,7 @@ compile_c -O2 \
   "$PROJECT_DIR/Tests/SoundockProbeAnalysisTests.c" -lm \
   -o "$PROJECT_DIR/.build/probe-tests/analysis"
 "$PROJECT_DIR/.build/probe-tests/analysis"
-for script in run-multi-hal-probe.sh run-audio-scenario.sh build-hal-probes.sh; do
+for script in run-multi-hal-probe.sh run-audio-scenario.sh build-hal-probes.sh check-hal-probe-permissions.sh; do
   /bin/sh -n "$SCRIPT_DIR/$script"
 done
 /usr/bin/python3 -m unittest \

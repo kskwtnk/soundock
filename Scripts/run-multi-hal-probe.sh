@@ -33,7 +33,7 @@ permission_hint() {
   [ -f "$1" ] || return 0
   case "$(sed -n 's/^status=//p' "$1")" in
     -13) echo "Allow microphone access for $2 in System Settings > Privacy & Security > Microphone, then run again." >&2 ;;
-    -14) echo "$2 timed out waiting for microphone permission; allow it in System Settings > Privacy & Security > Microphone, then run again." >&2 ;;
+    -14) echo "$2 has no microphone decision; run again and allow the permission check dialog." >&2 ;;
   esac
 }
 trap cleanup EXIT
@@ -42,6 +42,16 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 /bin/sh "$SCRIPT_DIR/build-hal-probes.sh"
+# Ask for every permission together before any probe measures.
+NEEDS=mic
+[ "$OUTPUT" != silent ] || NEEDS=mic,tap
+[ "$MODE" != mic ] || NEEDS=mic
+set -- "A=$NEEDS" "B=$NEEDS"
+case "$MODE" in
+  shared|triple) set -- "$@" "C=$NEEDS" ;;
+  scope-all|scope-limited) [ "$OUTPUT" != silent ] || set -- "$@" C=tap ;;
+esac
+/bin/sh "$SCRIPT_DIR/check-hal-probe-permissions.sh" "$@"
 TONE_A=440
 TONE_B=660
 if [ "$MODE" = mic ]; then
