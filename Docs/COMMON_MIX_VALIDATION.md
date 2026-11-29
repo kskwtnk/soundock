@@ -44,11 +44,12 @@ clientの所有アプリを判別できない場合、再生音は安全側に�
 既定では、各試験アプリ自身を対象に`CATapMuted`のprocess tapを作成してから合成音を開始します。
 tapの作成や設定確認に失敗した場合は再生を開始しません。
 既定ではミュートした合成音を現在の既定の出力先へ送るため、ヘッドホンは不要です。
-音を聞いて確認する場合は、`External Headphones`を接続して第2引数に`audible`を指定します。
-`audible`では`External Headphones`以外には出力せず、見つからない場合は再生せずに失敗します。
+音を聞いて確認する場合は、第2引数に`device=`と出力先のdevice UIDまたは名前を指定します。
+名前は完全に一致する1台だけを対象にします。
+指定した出力先以外には出力せず、見つからない場合は再生せずに失敗します。
 
 ```sh
-/bin/sh ./Scripts/run-multi-hal-probe.sh shared audible
+/bin/sh ./Scripts/run-multi-hal-probe.sh shared "device=External Headphones"
 ```
 
 再生専用の3つ目の試験アプリを加え、取り込みモードによる違いを判定できます。
