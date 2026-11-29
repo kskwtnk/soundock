@@ -194,7 +194,7 @@ final class AudioRouteController: @unchecked Sendable {
         var input: SoundockInputConfiguration?
         do {
             if !selection.inputUID.isEmpty {
-                input = try resolveInput(selection.inputUID)
+                input = try resolveInputConfiguration(selection.inputUID)
                 guard input != nil else {
                     throw AudioInputRouterError.unsupportedFormat("マイクが接続されていません")
                 }
@@ -218,6 +218,31 @@ final class AudioRouteController: @unchecked Sendable {
         }
         updateInputRoutes(selection, devices: devices, clients: clients, snapshots: snapshots,
                           generation: topologyGeneration, input: input)
+    }
+
+    private func resolveInputConfiguration(_ uid: String) throws -> SoundockInputConfiguration? {
+#if DEBUG
+        if uid == soundockTestMicrophoneUID {
+            return SoundockInputConfiguration(uid: uid, deviceID: kAudioObjectUnknown,
+                channels: 1, sampleRate: TestMicrophoneSignal.sampleRate)
+        }
+#endif
+        return try resolveInput(uid)
+    }
+
+    private func prepareMicrophone(_ input: SoundockInputConfiguration, graph: OpaquePointer) throws {
+#if DEBUG
+        if input.uid == soundockTestMicrophoneUID {
+            try inputRouter.prepareTestSignal(
+                sampleRate: input.sampleRate, writer: SoundockInputCaptureGraphWriteMicrophone,
+                writerContext: UnsafeMutableRawPointer(graph))
+            return
+        }
+#endif
+        try inputRouter.prepare(
+            deviceID: input.deviceID, inputChannels: UInt32(input.channels),
+            sampleRate: input.sampleRate, writer: SoundockInputCaptureGraphWriteMicrophone,
+            writerContext: UnsafeMutableRawPointer(graph))
     }
 
     private func updateInputRoutes(
@@ -323,12 +348,7 @@ final class AudioRouteController: @unchecked Sendable {
                 return
             }
             inputGraph = graph
-            if let input {
-                try inputRouter.prepare(
-                    deviceID: input.deviceID, inputChannels: UInt32(input.channels),
-                    sampleRate: input.sampleRate, writer: SoundockInputCaptureGraphWriteMicrophone,
-                    writerContext: UnsafeMutableRawPointer(graph))
-            }
+            if let input { try prepareMicrophone(input, graph: graph) }
             guard SoundockInputCaptureGraphStart(graph) else {
                 stop(revoke: false)
                 configuration = proposed
@@ -430,14 +450,14 @@ final class RouterViewModel: ObservableObject {
     @Published var selectedInputUID: String {
         didSet {
             selectionRevision &+= 1
-            defaults.set(selectedInputUID, forKey: Keys.inputUID)
+            if persistsSelection { defaults.set(selectedInputUID, forKey: Keys.inputUID) }
             if !isRefreshingDevices { configureInputRouter() }
         }
     }
     @Published var captureMode: CaptureMode {
         didSet {
             selectionRevision &+= 1
-            defaults.set(captureMode.rawValue, forKey: Keys.captureMode)
+            if persistsSelection { defaults.set(captureMode.rawValue, forKey: Keys.captureMode) }
             configureInputRouter()
         }
     }
@@ -447,6 +467,12 @@ final class RouterViewModel: ObservableObject {
     }
 
     private let defaults: UserDefaults
+#if DEBUG
+    private let testOptions: SoundockTestLaunchOptions
+    private var persistsSelection: Bool { !testOptions.isActive }
+#else
+    private let persistsSelection = true
+#endif
     private let readCatalog: () throws -> AudioDeviceService.Catalog
     private let routeController: AudioRouteController
     private let routeQueue = DispatchQueue(label: "com.kskwtnk.soundock.routes", qos: .userInitiated)
@@ -460,13 +486,20 @@ final class RouterViewModel: ObservableObject {
     private var isRefreshingDevices = false
 
     init(defaults: UserDefaults = .standard,
-         readCatalog: @escaping () throws -> AudioDeviceService.Catalog = { try AudioDeviceService().catalog() }) {
+         readCatalog: @escaping () throws -> AudioDeviceService.Catalog = { try AudioDeviceService().catalog() },
+         arguments: [String] = ProcessInfo.processInfo.arguments) {
         self.defaults = defaults
         self.readCatalog = readCatalog
         routeController = AudioRouteController(queue: routeQueue)
         selectedInputUID = defaults.string(forKey: Keys.inputUID) ?? ""
-        captureMode = CaptureMode(rawValue: defaults.string(forKey: Keys.captureMode) ?? "")
+        let storedCaptureMode = CaptureMode(rawValue: defaults.string(forKey: Keys.captureMode) ?? "")
             ?? .allSystemAudio
+#if DEBUG
+        testOptions = SoundockTestLaunchOptions(arguments: arguments)
+        captureMode = testOptions.captureMode ?? storedCaptureMode
+#else
+        captureMode = storedCaptureMode
+#endif
         let controller = routeController
         routeQueue.async { controller.start() }
         refresh()
@@ -559,7 +592,17 @@ final class RouterViewModel: ObservableObject {
     }
 
     private func configureInputRouter() {
-        let permission = selectedInputUID.isEmpty ? MicrophonePermissionState.notRequired : Self.microphonePermission()
+        var inputUID = selectedInputUID
+        var usesPhysicalMicrophone = !selectedInputUID.isEmpty
+#if DEBUG
+        // The test microphone replaces any saved physical microphone and never
+        // requests microphone permission.
+        if testOptions.testMicrophone {
+            inputUID = soundockTestMicrophoneUID
+            usesPhysicalMicrophone = false
+        }
+#endif
+        let permission = usesPhysicalMicrophone ? Self.microphonePermission() : MicrophonePermissionState.notRequired
         if microphonePermissionState != permission { microphonePermissionState = permission }
         if microphonePermissionState == .notDetermined && !microphonePermissionRequestInFlight {
             microphonePermissionRequestInFlight = true
@@ -571,9 +614,9 @@ final class RouterViewModel: ObservableObject {
             }
         }
         let selection = AudioRouteSelection(
-            inputUID: selectedInputUID, captureAll: captureMode == .allSystemAudio,
+            inputUID: inputUID, captureAll: captureMode == .allSystemAudio,
             driverInstalled: driverInstalled,
-            permissionGranted: selectedInputUID.isEmpty || microphonePermissionState == .authorized,
+            permissionGranted: !usesPhysicalMicrophone || microphonePermissionState == .authorized,
             retryRevision: selectionRevision)
         guard !configurationInFlight else {
             configurationPending = true
@@ -645,3 +688,32 @@ final class RouterViewModel: ObservableObject {
         return nil
     }
 }
+
+#if DEBUG
+// Debug-only launch arguments for the automated audio path scenario. They
+// override the saved selection for this process without writing it back.
+struct SoundockTestLaunchOptions: Equatable {
+    static let testMicrophoneArgument = "--soundock-test-microphone"
+    static let captureModePrefix = "--soundock-test-capture-mode="
+
+    var testMicrophone = false
+    var captureMode: RouterViewModel.CaptureMode?
+
+    var isActive: Bool { testMicrophone || captureMode != nil }
+
+    init(arguments: [String]) {
+        for argument in arguments.dropFirst() {
+            if argument == Self.testMicrophoneArgument {
+                testMicrophone = true
+            } else if argument.hasPrefix(Self.captureModePrefix) {
+                let value = String(argument.dropFirst(Self.captureModePrefix.count))
+                if let mode = RouterViewModel.CaptureMode(rawValue: value) {
+                    captureMode = mode
+                } else {
+                    NSLog("Soundock ignored unknown test capture mode: %@", value)
+                }
+            }
+        }
+    }
+}
+#endif

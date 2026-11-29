@@ -88,6 +88,7 @@ sudo ./Scripts/uninstall-soundock.sh --apply
 ## 変更時の確認
 
 共通mixの実機確認は[検証手順](COMMON_MIX_VALIDATION.md)を使います。
+入力の利用開始から終了までの流れは、`/bin/sh ./Scripts/run-audio-scenario.sh`で自動判定できます。
 複数入力の開発版では、アプリに対応付けられない再生音は安全のため除外します。
 「Soundockを入力にしているものだけ」は、Soundockを入力として使用中のアプリに対応付けられた再生音に限定します。
 

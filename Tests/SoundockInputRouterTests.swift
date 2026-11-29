@@ -70,6 +70,98 @@ struct SoundockInputRouterTests {
         } catch AudioInputRouterError.unsupportedFormat { }
         checkMenuNotifications()
         try await checkMenuActionsAndSettings()
+        checkTestMicrophoneSignal()
+        checkTestMicrophoneRoute()
+        checkTestLaunchOptions()
+    }
+
+    // The synthetic microphone is generated at 24 kHz mono, normalized to
+    // stereo and converted to 48 kHz by the physical-microphone converter.
+    static func checkTestMicrophoneSignal() {
+        let captured = CapturedAudio()
+        let converter = try! MicrophoneSampleConverter(
+            sampleRate: TestMicrophoneSignal.sampleRate, writer: collectAudio,
+            writerContext: Unmanaged.passUnretained(captured).toOpaque())
+        let signal = TestMicrophoneSignal(ring: converter.ring, sampleRate: TestMicrophoneSignal.sampleRate)
+        for step in 1...50 {
+            signal.generate(elapsedNanoseconds: UInt64(step) * 5_000_000)
+            converter.drain()
+        }
+        precondition(converter.errorMessage == nil)
+        let output = captured.samples
+        let outputFrames = output.count / 2
+        precondition(abs(outputFrames - 12_000) < 256, "wrong test microphone duration: \(outputFrames)")
+        var real = 0.0
+        var imaginary = 0.0
+        var other = 0.0
+        let analysed = 9_600
+        for frame in 256..<(256 + analysed) {
+            let left = output[frame * 2]
+            precondition(left.isFinite && left == output[frame * 2 + 1])
+            let angle = 2 * Double.pi * 1_000 * Double(frame) / 48_000
+            real += Double(left) * cos(angle)
+            imaginary += Double(left) * sin(angle)
+            other += Double(left) * sin(2 * Double.pi * 440 * Double(frame) / 48_000)
+        }
+        let amplitude = 2 * hypot(real, imaginary) / Double(analysed)
+        precondition(abs(amplitude - TestMicrophoneSignal.amplitude) < 0.002,
+            "wrong test microphone amplitude: \(amplitude)")
+        precondition(abs(2 * other / Double(analysed)) < 0.001)
+        // A stalled consumer must not cause a burst when generation resumes.
+        signal.generate(elapsedNanoseconds: 10_000_000_000)
+        precondition(SoundockTapRingGetStats(converter.ring).fill_frames <= 16_384)
+        print("Test microphone 24000 -> 48000 Hz tone, amplitude and stall pacing passed")
+    }
+
+    static func checkTestMicrophoneRoute() {
+        let queue = DispatchQueue(label: "soundock.test-microphone-route")
+        let observations = [
+            SoundockProcessObservation(objectID: 110, pid: 10, owner: "A", startToken: 1, outputActive: true)
+        ]
+        let controller = AudioRouteController(
+            queue: queue,
+            resolveInput: { _ in preconditionFailure("test microphone must not resolve a HAL device") },
+            observeProcesses: { observations })
+        queue.sync {
+            SoundockTestResetRoutes()
+            controller.start()
+            let selection = AudioRouteSelection(inputUID: soundockTestMicrophoneUID, captureAll: false,
+                driverInstalled: true, permissionGranted: true, retryRevision: 0)
+            let status = controller.update(selection)
+            precondition(status.state == .running, "test microphone route: \(status.state)")
+            precondition(status.inputDeviceID == kAudioObjectUnknown)
+            precondition(SoundockTestLastMicrophone())
+            controller.shutdown()
+        }
+        print("Test microphone route skips HAL resolution and enables the microphone mix")
+    }
+
+    @MainActor
+    static func checkTestLaunchOptions() {
+        let options = SoundockTestLaunchOptions(arguments: [
+            "app", "--soundock-test-microphone", "--soundock-test-capture-mode=soundockUsers"])
+        precondition(options.testMicrophone && options.captureMode == .soundockUsers && options.isActive)
+        let unknown = SoundockTestLaunchOptions(arguments: ["app", "--soundock-test-capture-mode=bogus"])
+        precondition(!unknown.isActive && unknown.captureMode == nil)
+        precondition(!SoundockTestLaunchOptions(arguments: ["--soundock-test-microphone"]).isActive)
+
+        let suite = "soundock.test-launch-regression.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("saved-microphone", forKey: "selectedPhysicalInputUID")
+        defaults.set("allSystemAudio", forKey: "captureMode")
+        let model = RouterViewModel(defaults: defaults, readCatalog: { throw CocoaError(.fileReadUnknown) },
+            arguments: ["app", "--soundock-test-microphone", "--soundock-test-capture-mode=soundockUsers"])
+        precondition(model.captureMode == .soundockUsers)
+        // The saved physical microphone is replaced, so no permission is requested.
+        model.refreshRouterStatus()
+        precondition(model.microphonePermissionState == .notRequired)
+        model.selectedInputUID = ""
+        model.captureMode = .allSystemAudio
+        model.captureMode = .soundockUsers
+        precondition(defaults.string(forKey: "selectedPhysicalInputUID") == "saved-microphone")
+        precondition(defaults.string(forKey: "captureMode") == "allSystemAudio")
+        print("Test launch options override the saved selection without writing it")
     }
 
     @MainActor

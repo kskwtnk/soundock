@@ -6,8 +6,8 @@ BUILD_DIR="$PROJECT_DIR/.build/multi-hal-probe"
 RESULT_DIR="$BUILD_DIR/results/$(date +%Y%m%d-%H%M%S)-$$"
 MODE="${1:-cross}"
 OUTPUT="${2:-silent}"
-case "$MODE" in cross|shared|third|triple|mic|scope-all|scope-limited) ;; *) echo "Usage: $0 [cross|shared|third|triple|mic|scope-all|scope-limited] [audible|silent]" >&2; exit 64 ;; esac
-case "$OUTPUT" in audible|silent) ;; *) echo "Output must be audible or silent." >&2; exit 64 ;; esac
+case "$MODE" in cross|shared|third|triple|mic|scope-all|scope-limited) ;; *) echo "Usage: $0 [cross|shared|third|triple|mic|scope-all|scope-limited] [silent|device=<output device UID or name>]" >&2; exit 64 ;; esac
+case "$OUTPUT" in silent|device=?*) ;; *) echo "Output must be silent or device=<output device UID or name>." >&2; exit 64 ;; esac
 [ "$#" -le 2 ] || exit 64
 THREE=false
 case "$MODE" in shared|triple|scope-all|scope-limited) THREE=true ;; esac
@@ -28,47 +28,38 @@ cleanup() {
     fi
   done
 }
+# Explain probe statuses that need the user's action.
+permission_hint() {
+  [ -f "$1" ] || return 0
+  case "$(sed -n 's/^status=//p' "$1")" in
+    -13) echo "Allow microphone access for $2 in System Settings > Privacy & Security > Microphone, then run again." >&2 ;;
+    -14) echo "$2 has no microphone decision; run again and allow the permission check dialog." >&2 ;;
+  esac
+}
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for name in A B C; do
-  APP="$BUILD_DIR/Soundock HAL Probe $name.app"
-  EXECUTABLE="$APP/Contents/MacOS/HALProbe"
-  if [ -f "$EXECUTABLE" ] && [ "$EXECUTABLE" -nt "$PROJECT_DIR/Tests/SoundockMultiHALProbe.m" ] &&
-     [ "$EXECUTABLE" -nt "$PROJECT_DIR/Tests/SoundockProbeAnalysis.h" ] &&
-     [ "$EXECUTABLE" -nt "$SCRIPT_DIR/run-multi-hal-probe.sh" ] &&
-     /usr/bin/codesign --verify --strict "$APP" 2>/dev/null; then
-    continue
-  fi
-  mkdir -p "$APP/Contents/MacOS"
-  xcrun clang -std=c11 -fobjc-arc -fblocks -O2 -Wall -Wextra -Werror \
-    "$PROJECT_DIR/Tests/SoundockMultiHALProbe.m" -framework AppKit \
-    -framework AudioToolbox -framework CoreAudio -o "$EXECUTABLE"
-  cat > "$APP/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>HALProbe</string>
-<key>CFBundleIdentifier</key><string>com.kskwtnk.soundock.hal-probe-$name</string>
-<key>CFBundleName</key><string>Soundock HAL Probe $name</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>LSUIElement</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Measure the Soundock development input using synthetic tones.</string>
-<key>NSAudioCaptureUsageDescription</key><string>Mute this test app's synthetic tones while measuring Soundock.</string>
-</dict></plist>
-EOF
-  /usr/bin/codesign --force --sign - --timestamp=none "$APP"
-done
+/bin/sh "$SCRIPT_DIR/build-hal-probes.sh"
+# Ask for every permission together before any probe measures.
+NEEDS=mic
+[ "$OUTPUT" != silent ] || NEEDS=mic,tap
+[ "$MODE" != mic ] || NEEDS=mic
+set -- "A=$NEEDS" "B=$NEEDS"
+case "$MODE" in
+  shared|triple) set -- "$@" "C=$NEEDS" ;;
+  scope-all|scope-limited) [ "$OUTPUT" != silent ] || set -- "$@" C=tap ;;
+esac
+/bin/sh "$SCRIPT_DIR/check-hal-probe-permissions.sh" "$@"
 TONE_A=440
 TONE_B=660
 if [ "$MODE" = mic ]; then
   TONE_A=0
   TONE_B=0
   printf 'Measuring microphone input for 6 seconds; no tones or PCM files.\n'
-elif [ "$OUTPUT" = audible ]; then
-  printf 'Playing synthetic tones for 10 seconds on External Headphones only; no PCM is saved.\n'
+elif [ "$OUTPUT" != silent ]; then
+  printf 'Playing audible synthetic tones for 10 seconds on %s only; no PCM is saved.\n' "${OUTPUT#device=}"
 else
   printf 'Playing process-muted synthetic tones for 10 seconds on the default output; no PCM is saved.\n'
 fi
@@ -103,6 +94,9 @@ if [ ! -f "$RESULT_DIR/a.txt.ready" ] || [ ! -f "$RESULT_DIR/b.txt.ready" ] ||
     if [ -f "$result" ]; then cat "$result"; fi
     if [ -f "$result.stage" ]; then printf '%s: ' "$result"; cat "$result.stage"; printf '\n'; fi
   done
+  permission_hint "$RESULT_DIR/a.txt" "Soundock HAL Probe A"
+  permission_hint "$RESULT_DIR/b.txt" "Soundock HAL Probe B"
+  permission_hint "$RESULT_DIR/c.txt" "Soundock HAL Probe C"
   exit 1
 fi
 sleep 2

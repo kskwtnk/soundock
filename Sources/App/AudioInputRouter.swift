@@ -36,6 +36,7 @@ enum AudioInputRouterState: Equatable {
 }
 
 private let maxMicrophoneCallbackFrames: UInt32 = 4096
+private let microphoneRingFrames: UInt32 = 16384
 
 // Plain storage only: the AUHAL callback never loads a Swift/ObjC reference.
 private struct AudioInputCaptureState {
@@ -50,8 +51,27 @@ final class AudioInputRouter {
     private var captureState: UnsafeMutablePointer<AudioInputCaptureState>?
     private var isInitialized = false
     private var sampleConverter: MicrophoneSampleConverter?
+#if DEBUG
+    private var testSignal: TestMicrophoneSignal?
+#endif
 
     deinit { stop() }
+
+#if DEBUG
+    // Feeds the synthetic test microphone through the same ring, conversion and
+    // common-mix writer as a physical microphone, without AUHAL or permission.
+    func prepareTestSignal(
+        sampleRate: Double,
+        writer: AudioInputFrameWriter,
+        writerContext: UnsafeMutableRawPointer? = nil
+    ) throws {
+        stop()
+        let converter = try MicrophoneSampleConverter(
+            sampleRate: sampleRate, writer: writer, writerContext: writerContext)
+        sampleConverter = converter
+        testSignal = TestMicrophoneSignal(ring: converter.ring, sampleRate: sampleRate)
+    }
+#endif
 
     // Validate AUHAL and conversion before creating any process tap.
     func prepare(
@@ -100,6 +120,13 @@ final class AudioInputRouter {
     }
 
     func start() throws {
+#if DEBUG
+        if let testSignal {
+            sampleConverter?.start()
+            testSignal.start()
+            return
+        }
+#endif
         guard let unit = captureState?.pointee.audioUnit else {
             throw AudioInputRouterError.componentUnavailable
         }
@@ -115,6 +142,11 @@ final class AudioInputRouter {
     var conversionError: String? { sampleConverter?.errorMessage }
 
     func stop() {
+#if DEBUG
+        // The generator is the ring's sole producer; drain it before the converter.
+        testSignal?.stop()
+        testSignal = nil
+#endif
         if let state = captureState {
             _ = AudioOutputUnitStop(state.pointee.audioUnit)
             if isInitialized { _ = AudioUnitUninitialize(state.pointee.audioUnit) }
@@ -230,7 +262,7 @@ final class MicrophoneSampleConverter {
               let converter = AVAudioConverter(from: source, to: target),
               let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 4096),
               let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 4096),
-              let ring = SoundockTapRingCreate(16384) else {
+              let ring = SoundockTapRingCreate(microphoneRingFrames) else {
             throw AudioInputRouterError.unsupportedFormat("入力形式を48 kHzへ変換できません")
         }
         self.ring = ring
@@ -291,3 +323,85 @@ final class MicrophoneSampleConverter {
         }
     }
 }
+
+#if DEBUG
+let soundockTestMicrophoneUID = "com.kskwtnk.soundock.test-microphone"
+
+// Debug-only synthetic microphone: a mono 1 kHz tone at a non-48 kHz rate,
+// normalized to stereo and paced by the uptime clock on a non-realtime queue.
+final class TestMicrophoneSignal {
+    static let sampleRate = 24_000.0
+    static let frequency = 1_000.0
+    static let amplitude = 0.05
+    private static let blockFrames: UInt32 = 1024
+
+    private let ring: OpaquePointer
+    private let sampleRate: Double
+    private let queue = DispatchQueue(label: "com.kskwtnk.soundock.test-microphone", qos: .userInitiated)
+    private let mono = UnsafeMutablePointer<Float>.allocate(capacity: Int(blockFrames))
+    private let stereo = UnsafeMutablePointer<Float>.allocate(capacity: Int(blockFrames) * 2)
+    private var timer: DispatchSourceTimer?
+    private var startedAt: UInt64 = 0
+    private var generatedFrames: UInt64 = 0
+    private var phase = 0.0
+
+    init(ring: OpaquePointer, sampleRate: Double) {
+        self.ring = ring
+        self.sampleRate = sampleRate
+    }
+
+    deinit {
+        stop()
+        mono.deallocate()
+        stereo.deallocate()
+    }
+
+    func start() {
+        stop()
+        startedAt = DispatchTime.now().uptimeNanoseconds
+        generatedFrames = 0
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.generate(elapsedNanoseconds: DispatchTime.now().uptimeNanoseconds &- self.startedAt)
+        }
+        self.timer = timer
+        timer.resume()
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+        queue.sync {}
+    }
+
+    // Also driven directly by the device-free regression check.
+    func generate(elapsedNanoseconds: UInt64) {
+        let due = UInt64(Double(elapsedNanoseconds) * sampleRate / 1_000_000_000)
+        while generatedFrames < due {
+            let fill = min(UInt64(microphoneRingFrames), SoundockTapRingGetStats(ring).fill_frames)
+            let free = microphoneRingFrames - UInt32(fill)
+            let count = UInt32(min(UInt64(min(Self.blockFrames, free)), due - generatedFrames))
+            guard count > 0 else {
+                // Keep real-time pacing when the consumer stalls; never burst.
+                generatedFrames = due
+                return
+            }
+            let step = 2 * Double.pi * Self.frequency / sampleRate
+            for frame in 0..<Int(count) {
+                mono[frame] = Float(Self.amplitude * sin(phase))
+                phase += step
+                if phase >= 2 * Double.pi { phase -= 2 * Double.pi }
+            }
+            SoundockMixerNormalizeMicrophone(mono, 1, stereo, count)
+            let written = SoundockTapRingWriteFrames(UnsafeMutableRawPointer(ring), stereo, count)
+            generatedFrames += UInt64(count)
+            if written < count {
+                generatedFrames = due
+                return
+            }
+        }
+    }
+}
+#endif
