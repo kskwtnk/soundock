@@ -152,8 +152,10 @@ void SoundockTestFailDeviceCreate(uint64_t);
 void SoundockTestFailDevice(uint64_t);
 uint32_t SoundockTestLastDestinations(void);
 uint32_t SoundockTestLastSources(void);
+bool SoundockTestLastMicrophone(void);
 EOF
-xcrun swiftc -Xcc -I"$PROJECT_DIR/Sources/AudioCore" -Xcc -I"$PROJECT_DIR/Sources/App" -Xcc -I"$PROJECT_DIR/Sources/ControlProtocol" -module-cache-path "$BUILD_DIR/ModuleCache" \
+# DEBUG matches the Soundock Dev build so the test microphone is covered.
+xcrun swiftc -D DEBUG -Xcc -I"$PROJECT_DIR/Sources/AudioCore" -Xcc -I"$PROJECT_DIR/Sources/App" -Xcc -I"$PROJECT_DIR/Sources/ControlProtocol" -module-cache-path "$BUILD_DIR/ModuleCache" \
   -import-objc-header "$BUILD_DIR/test-bridge.h" \
   "$PROJECT_DIR/Sources/App/AudioInputRouter.swift" \
   "$PROJECT_DIR/Sources/App/AudioDevice.swift" \

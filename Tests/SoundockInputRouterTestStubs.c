@@ -137,16 +137,23 @@ bool SoundockAppRingClientRequestRemoveLastDevice(SoundockAppRingClient *client)
 }
 
 // The graph is an opaque handle here. CaptureRoutesTests exercises its writer.
+static bool last_microphone;
+
+bool SoundockTestLastMicrophone(void)
+{
+    return last_microphone;
+}
+
 SoundockInputCaptureGraph *SoundockInputCaptureGraphCreate(
     SoundockAppRingClient *const *clients, uint32_t destination_count, uint64_t requested_generation,
     const AudioObjectID *processes, uint32_t source_count, const bool *selection, bool microphone)
 {
-    (void)microphone;
     if (!clients || !destination_count || requested_generation != generation ||
         (source_count && (!processes || !selection)))
         return NULL;
     last_destinations = destination_count;
     last_sources = source_count;
+    last_microphone = microphone;
     return (SoundockInputCaptureGraph *)malloc(1u);
 }
 
