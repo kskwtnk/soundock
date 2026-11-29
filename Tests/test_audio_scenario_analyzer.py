@@ -67,6 +67,25 @@ class AudioScenarioAnalyzerTests(unittest.TestCase):
         results["A"]["w110_1000"] = 0.0
         self.assertTrue(ANALYZER.evaluate(results)[0])
 
+    def test_marks_between_window_boundaries(self):
+        results = scenario()
+        # Real marks fall between 50 ms window boundaries.
+        for name, offset, stop in (("A", 1234, "a-stop"), ("B", 777, "b-quit")):
+            for key in [k for k in results[name] if k.startswith("mark_") and k != f"mark_{stop}"]:
+                results[name][key] += offset
+        ok, rows, problems = ANALYZER.evaluate(results)
+        self.assertTrue(ok, ANALYZER.report(results, ok, rows, problems))
+        row = next(row for row in rows if row[:2] == ("5 A only again", "A"))
+        self.assertEqual(row[3], 0.0)
+        # A failure in a zero-settle stage names a window inside that stage.
+        first = ANALYZER.window_range(results["A"], "a-again", "a-stop")[0]
+        results["A"][f"w{first}_660"] = 0.006
+        ok, rows, _ = ANALYZER.evaluate(results)
+        self.assertFalse(ok)
+        row = next(row for row in rows if row[:2] == ("5 A only again", "A"))
+        self.assertFalse(row[2])
+        self.assertIn(f"w{first} (0.00 s): 660 Hz present", row[4])
+
     def test_stale_peer_audio_after_quit_fails(self):
         results = scenario()
         # B's tone remains in A after the transition into the A-only stage.

@@ -14,7 +14,9 @@ RATE = 48000
 TONES = (440, 660, 1000)
 A_MARKS = ("a-start", "b-launch", "b-start", "b-tone-on", "b-quit", "a-again", "a-stop")
 B_MARKS = ("b-start", "b-tone-on", "b-quit")
-MIN_STEADY = 1.0
+# The runner leaves about 1 s after each settle limit; marks between window
+# boundaries can cost one complete 50 ms window, so require slightly less.
+MIN_STEADY = 0.9
 FLOOR = 0.0002
 
 # name, settle limit (s), {client: (start event, end event, wanted, excluded)}
@@ -142,14 +144,15 @@ def evaluate_stage(result, start, end, settle, wanted, excluded, levels):
     recovered = last
     while recovered > first and problems[recovered - 1 - first] is None:
         recovered -= 1
-    recovery = max(0.0, (recovered * result["window_frames"] - result[f"mark_{start}"]) / RATE)
+    # Count from the first complete window in the stage, so the fraction between
+    # a mark and the next window boundary never counts as recovery time.
+    recovery = (recovered - first) / 20
     steady = (last - recovered) / 20
     if recovered < last and recovery <= settle + 1e-9 and steady >= MIN_STEADY:
         return True, recovery, ""
-    if recovered >= last:
-        failing = last - 1
-    else:
-        failing = recovered - 1
+    if recovered == first:
+        return False, recovery, f"steady for only {steady:.2f} s"
+    failing = recovered - 1
     return False, recovery if recovered < last else None, \
         f"w{failing} ({(failing - first) / 20:.2f} s): {problems[failing - first]}"
 
