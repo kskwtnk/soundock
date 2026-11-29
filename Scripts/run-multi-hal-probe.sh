@@ -28,6 +28,14 @@ cleanup() {
     fi
   done
 }
+# Explain probe statuses that need the user's action.
+permission_hint() {
+  [ -f "$1" ] || return 0
+  case "$(sed -n 's/^status=//p' "$1")" in
+    -13) echo "Allow microphone access for $2 in System Settings > Privacy & Security > Microphone, then run again." >&2 ;;
+    -14) echo "$2 timed out waiting for microphone permission; allow it in System Settings > Privacy & Security > Microphone, then run again." >&2 ;;
+  esac
+}
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -76,6 +84,9 @@ if [ ! -f "$RESULT_DIR/a.txt.ready" ] || [ ! -f "$RESULT_DIR/b.txt.ready" ] ||
     if [ -f "$result" ]; then cat "$result"; fi
     if [ -f "$result.stage" ]; then printf '%s: ' "$result"; cat "$result.stage"; printf '\n'; fi
   done
+  permission_hint "$RESULT_DIR/a.txt" "Soundock HAL Probe A"
+  permission_hint "$RESULT_DIR/b.txt" "Soundock HAL Probe B"
+  permission_hint "$RESULT_DIR/c.txt" "Soundock HAL Probe C"
   exit 1
 fi
 sleep 2

@@ -108,6 +108,15 @@ else
 fi
 printf 'Soundock Dev: test microphone 1000 Hz, capture mode %s.\n' "$CAPTURE_MODE"
 
+# Explain probe statuses that need the user's action.
+permission_hint() {
+  [ -f "$1" ] || return 0
+  case "$(sed -n 's/^status=//p' "$1")" in
+    -13) echo "Allow microphone access for $2 in System Settings > Privacy & Security > Microphone, then run again." >&2 ;;
+    -14) echo "$2 timed out waiting for microphone permission; allow it in System Settings > Privacy & Security > Microphone, then run again." >&2 ;;
+  esac
+}
+
 wait_for() {
   attempt=0
   while [ ! -f "$1" ] && [ "$attempt" -lt "$2" ]; do
@@ -117,12 +126,24 @@ wait_for() {
   [ -f "$1" ]
 }
 
+# A probe that fails before ready writes its result; stop waiting at once.
+wait_ready() {
+  attempt=0
+  while [ ! -f "$1.ready" ] && [ ! -f "$1" ] && [ "$attempt" -lt 250 ]; do
+    sleep 0.1
+    attempt=$((attempt + 1))
+  done
+  [ -f "$1.ready" ] && [ ! -f "$1" ]
+}
+
 fail_probe() {
   echo "$1" >&2
   for result in "$RESULT_DIR/a.txt" "$RESULT_DIR/b.txt"; do
     if [ -f "$result" ]; then grep -E '^(status|frames)=' "$result" >&2 || true; fi
     if [ -f "$result.stage" ]; then printf '%s: ' "$result" >&2; cat "$result.stage" >&2; printf '\n' >&2; fi
   done
+  permission_hint "$RESULT_DIR/a.txt" "Soundock HAL Probe A"
+  permission_hint "$RESULT_DIR/b.txt" "Soundock HAL Probe B"
   echo "Status -2 means the Soundock Dev 1/2 input is missing; -5 the output device." >&2
   exit 1
 }
@@ -137,7 +158,7 @@ B_MARKS=b-start,b-tone-on,b-quit
 /usr/bin/open -n -a "$PROBE_DIR/Soundock HAL Probe A.app" --args scenario \
   com.kskwtnk.soundock.device.dev 440 "$RESULT_DIR/a.txt" "$CONTROL" "$OUTPUT" \
   a-start a-start a-stop "$A_MARKS"
-wait_for "$RESULT_DIR/a.txt.ready" 200 || fail_probe "Probe A did not become ready."
+wait_ready "$RESULT_DIR/a.txt" || fail_probe "Probe A did not become ready."
 # Soundock creates the capture graph on its next refresh after A opens input 1.
 sleep 2
 stage "1 A only" a-start
@@ -148,7 +169,7 @@ stage "2 B started" b-launch
 /usr/bin/open -n -a "$PROBE_DIR/Soundock HAL Probe B.app" --args scenario \
   com.kskwtnk.soundock.device.dev.2 660 "$RESULT_DIR/b.txt" "$CONTROL" "$OUTPUT" \
   b-start b-tone-on b-quit "$B_MARKS"
-wait_for "$RESULT_DIR/b.txt.ready" 200 || fail_probe "Probe B did not become ready."
+wait_ready "$RESULT_DIR/b.txt" || fail_probe "Probe B did not become ready."
 touch "$CONTROL/b-start"
 sleep 4
 stage "3 A+B playing" b-tone-on

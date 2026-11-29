@@ -1,6 +1,7 @@
 // Separately bundled applications exercise the installed development HAL.
 // Only synthetic tones are generated; recordings remain in memory.
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudio/CATapDescription.h>
 #import <CoreAudio/AudioHardwareTapping.h>
@@ -230,6 +231,29 @@ static OSStatus createOwnMuteTap(AudioObjectID *tap)
     return noErr;
 }
 
+// Microphone permission failures end the probe with a distinct status
+// instead of leaving it blocked before AudioDeviceStart.
+enum { microphoneDenied = -13, microphoneTimedOut = -14, microphonePermissionSeconds = 15 };
+
+static OSStatus confirmMicrophonePermission(void)
+{
+    switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
+    case AVAuthorizationStatusAuthorized: return noErr;
+    case AVAuthorizationStatusNotDetermined: break;
+    default: return microphoneDenied;
+    }
+    dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+    __block BOOL granted = NO;
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL result) {
+        granted = result;
+        dispatch_semaphore_signal(answered);
+    }];
+    if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)microphonePermissionSeconds * NSEC_PER_SEC)) != 0)
+        return microphoneTimedOut;
+    return granted ? noErr : microphoneDenied;
+}
+
 static void setStage(const char *resultPath, NSString *stage)
 {
     NSString *path = [[NSString stringWithUTF8String:resultPath] stringByAppendingString:@".stage"];
@@ -312,6 +336,8 @@ static void run(ProbeConfiguration config)
         if ((status = AudioUnitInitialize(unit))) goto done;
     }
     if (!outputOnly) {
+        setStage(config.resultPath, @"microphone permission");
+        if ((status = confirmMicrophonePermission())) goto done;
         setStage(config.resultPath, @"start input");
         if ((status = AudioDeviceCreateIOProcID(device, capture, &recording, &proc))) goto done;
         if ((status = AudioDeviceStart(device, proc))) goto done;
