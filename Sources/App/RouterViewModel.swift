@@ -446,6 +446,13 @@ final class RouterViewModel: ObservableObject {
 
     var addingInput: Bool { pendingInputChange?.adding == true }
     var removingInput: Bool { pendingInputChange?.adding == false }
+    var inputLimitReached: Bool { deviceCount >= Int(SOUNDOCK_MAX_INPUTS) }
+    var canAddInput: Bool {
+        driverInstalled && pendingInputChange == nil && deviceCount > 0 && !inputLimitReached
+    }
+    var canRemoveInput: Bool {
+        driverInstalled && pendingInputChange == nil && deviceCount > 1
+    }
 
     @Published var selectedInputUID: String {
         didSet {
@@ -565,9 +572,7 @@ final class RouterViewModel: ObservableObject {
     }
 
     func changeInputs(adding: Bool) {
-        guard driverInstalled, pendingInputChange == nil,
-              adding ? (deviceCount > 0 && deviceCount < Int(SOUNDOCK_MAX_INPUTS))
-                  : deviceCount > 2 else { return }
+        guard adding ? canAddInput : canRemoveInput else { return }
         let pending = PendingInputChange(adding: adding, baseline: deviceCount,
             deadline: ProcessInfo.processInfo.systemUptime + 30)
         pendingInputChange = pending
@@ -580,9 +585,9 @@ final class RouterViewModel: ObservableObject {
                 if !sent {
                     self.pendingInputChange = nil
                     if adding {
-                        self.addInputError = "入力の追加を要求できません。接続状態を確認してください。"
+                        self.addInputError = "仮想マイクの追加を要求できません。接続状態を確認してください。"
                     } else {
-                        self.removeInputError = "入力の削除を要求できません。接続状態を確認してください。"
+                        self.removeInputError = "仮想マイクの削除を要求できません。接続状態を確認してください。"
                     }
                 } else if self.pendingInputChange?.completed(deviceCount: self.deviceCount) == true {
                     self.pendingInputChange = nil
@@ -649,9 +654,9 @@ final class RouterViewModel: ObservableObject {
             } else if now >= pending.deadline {
                 pendingInputChange = nil
                 if pending.adding {
-                    addInputError = "入力の追加を確認できません。接続状態と利用可能な資源を確認してください。"
+                    addInputError = "仮想マイクの追加を確認できません。接続状態と利用可能な資源を確認してください。"
                 } else {
-                    removeInputError = "入力を削除できません。最後の入力を使うアプリを終了し、接続状態を確認してください。"
+                    removeInputError = "仮想マイクを削除できません。番号が最大の仮想マイクを使うアプリを終了し、接続状態を確認してください。"
                 }
             }
         }

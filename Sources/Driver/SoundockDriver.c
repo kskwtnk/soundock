@@ -356,13 +356,13 @@ static bool SoundockDriverReadDeviceCount(uint64_t *count)
             CFRelease(stored);
         gDeviceStorageUnavailable = true;
         os_log_error(OS_LOG_DEFAULT, "Soundock device count storage unavailable: %d", (int)status);
-        *count = SoundockDriverHasDeviceCapacity(2u) ? 2u : 1u;
+        *count = 1u;
         return true;
     }
     if (!stored)
     {
-        // Existing installs keep input 1's UID and gain an independent input 2.
-        *count = SoundockDriverHasDeviceCapacity(2u) ? 2u : 1u;
+        // New and single-input installs publish only input 1.
+        *count = 1u;
         return true;
     }
     SInt64 value = 0;
@@ -377,8 +377,7 @@ static bool SoundockDriverReadDeviceCount(uint64_t *count)
         // more inputs. Those beyond the current limit are not published.
         if ((uint64_t)value > SOUNDOCK_MAX_INPUTS)
             os_log_error(OS_LOG_DEFAULT, "Soundock stored input count exceeds limit");
-        *count = value == 1 ? 2u :
-            ((uint64_t)value > SOUNDOCK_MAX_INPUTS ? SOUNDOCK_MAX_INPUTS : (uint64_t)value);
+        *count = (uint64_t)value > SOUNDOCK_MAX_INPUTS ? SOUNDOCK_MAX_INPUTS : (uint64_t)value;
     }
     return valid;
 }
@@ -492,7 +491,7 @@ static bool SoundockDriverRemoveLastDevice(void)
         return false;
     pthread_mutex_lock(&gPlugIn_StateMutex);
     const UInt32 count = gDeviceListCount;
-    if (count <= 2u)
+    if (count <= 1u)
     {
         pthread_mutex_unlock(&gPlugIn_StateMutex);
         return false;
@@ -523,6 +522,7 @@ static bool SoundockDriverRemoveLastDevice(void)
     }
     atomic_store_explicit(&device->published, false, memory_order_release);
     --gDeviceListCount;
+    const bool unnumberPrimary = gDeviceListCount == 1u;
     pthread_mutex_unlock(&gPlugIn_StateMutex);
     if (gPlugIn_Host)
     {
@@ -537,6 +537,13 @@ static bool SoundockDriverRemoveLastDevice(void)
             kAudioObjectPropertyElementMain};
         gPlugIn_Host->PropertiesChanged(gPlugIn_Host, kObjectID_PlugIn, 2u, pluginChanges);
         gPlugIn_Host->PropertiesChanged(gPlugIn_Host, kObjectID_Box, 1u, &boxChange);
+        if (unnumberPrimary)
+        {
+            const AudioObjectPropertyAddress nameChange = {
+                kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain};
+            gPlugIn_Host->PropertiesChanged(gPlugIn_Host, kObjectID_Device, 1u, &nameChange);
+        }
     }
     return true;
 }

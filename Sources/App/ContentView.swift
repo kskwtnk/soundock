@@ -7,6 +7,27 @@ struct ContentView: View {
     var body: some View {
         Text(driverStatusText)
 
+        if model.driverInstalled && model.deviceCount > 0 {
+            Divider()
+            Text(virtualInputCountText)
+            Button(model.addingInput ? "+ 追加中…" : "+ 追加") {
+                model.changeInputs(adding: true)
+            }
+            .disabled(!model.canAddInput)
+            Button(model.removingInput ? "− 削除中…" : "− 削除") {
+                model.changeInputs(adding: false)
+            }
+            .disabled(!model.canRemoveInput)
+        }
+        if let addInputError = model.addInputError {
+            Text("⚠︎ \(addInputError)")
+        }
+        if let removeInputError = model.removeInputError {
+            Text("⚠︎ \(removeInputError)")
+        }
+
+        Divider()
+
         Picker("マイク", selection: $model.selectedInputUID) {
             Text("なし").tag("")
             if !model.inputDevices.isEmpty {
@@ -20,27 +41,6 @@ struct ContentView: View {
             ForEach(RouterViewModel.CaptureMode.allCases, id: \.self) { mode in
                 Text(mode.title).tag(mode)
             }
-        }
-
-        Button(model.addingInput ? "入力を追加中…" : "入力を追加") {
-            model.changeInputs(adding: true)
-        }
-        .disabled(!model.driverInstalled || model.deviceCount == 0 ||
-                  model.deviceCount >= Int(SOUNDOCK_MAX_INPUTS) ||
-                  model.addingInput || model.removingInput)
-        Button(model.removingInput ? "入力を削除中…" : "最後の入力を削除") {
-            model.changeInputs(adding: false)
-        }
-        .disabled(!model.driverInstalled || model.deviceCount <= 2 ||
-                  model.addingInput || model.removingInput)
-        if model.deviceCount >= Int(SOUNDOCK_MAX_INPUTS) {
-            Text("入力は最大16台です。")
-        }
-        if let addInputError = model.addInputError {
-            Text("⚠︎ \(addInputError)")
-        }
-        if let removeInputError = model.removeInputError {
-            Text("⚠︎ \(removeInputError)")
         }
 
         if !actionableStatusMessages.isEmpty || model.errorMessage != nil {
@@ -105,6 +105,12 @@ struct ContentView: View {
             break
         }
         return messages
+    }
+
+    private var virtualInputCountText: String {
+        model.inputLimitReached
+            ? "仮想マイク：\(model.deviceCount)本（上限）"
+            : "仮想マイク：\(model.deviceCount)本"
     }
 
     private var driverStatusText: String {

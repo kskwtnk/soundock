@@ -56,7 +56,7 @@ Soundockは、ビデオ会議アプリとGPT-Liveの間で、会議相手・物�
 - Device UID: `com.kskwtnk.soundock.device`
 - Box UID: `com.kskwtnk.soundock.box`
 - Model UID: `com.kskwtnk.soundock.device-model`
-- 仮想入力名: `Soundock 1`、`Soundock 2`、…
+- 仮想入力名: 1本のときは`Soundock`、2本以上では`Soundock 1`、`Soundock 2`、…
   - 配布版v0.4.1の入力名は`Soundock`
 - 音声形式: 48 kHz、2 ch、interleaved Float32 PCM
 - Deployment target: app macOS 13.0 / driver macOS 12.0

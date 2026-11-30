@@ -95,8 +95,10 @@ static void StartHelper(void)
 
 int main(int argc, char **argv)
 {
-    const uint64_t restoreCount = argc > 1 && strcmp(argv[1], "--restore-two") == 0 ? 2u :
-        (argc > 1 && strcmp(argv[1], "--restore") == 0 ? 3u : 0u);
+    const char *mode = argc > 1 ? argv[1] : "";
+    const uint64_t restoreCount = strcmp(mode, "--restore-one") == 0 ? 1u :
+        (strcmp(mode, "--restore-two") == 0 ? 2u :
+        (strcmp(mode, "--restore") == 0 ? 3u : 0u));
     const bool restore = restoreCount != 0u;
     atomic_init(&stored_count, restoreCount);
     atomic_init(&fail_storage, false);
@@ -108,7 +110,7 @@ int main(int argc, char **argv)
     };
     AudioServerPlugInDriverRef driver = SoundockDriver_Create(NULL, kAudioServerPlugInTypeUUID);
     assert(driver && (*driver)->Initialize(driver, &host) == noErr);
-    assert(gDeviceListCount == (restore ? restoreCount : 2u));
+    assert(gDeviceListCount == (restore ? restoreCount : 1u));
     uint64_t restoredCount = 0u;
     atomic_store(&stored_count, 17u);
     assert(SoundockDriverReadDeviceCount(&restoredCount));
@@ -120,13 +122,43 @@ int main(int argc, char **argv)
     assert(apps[0] && SoundockAppRingClientStart(apps[0]));
     if (!restore)
     {
+        // A new install publishes only input 1 and keeps it.
         __block bool removedAtMinimum = true;
         dispatch_sync(gDeviceOwnerQueue, ^{ removedAtMinimum = SoundockDriverRemoveLastDevice(); });
-        assert(!removedAtMinimum && gDeviceListCount == 2u);
+        assert(!removedAtMinimum && gDeviceListCount == 1u && atomic_load(&stored_count) == 0u);
+        WaitManifest(apps[0], 1u);
+        (void)WaitSingle(apps[0]);
+        atomic_store(&fail_storage, true);
+        __block bool added = true;
+        dispatch_sync(gDeviceOwnerQueue, ^{ added = SoundockDriverAddDevice(); });
+        assert(!added && gDeviceListCount == 1u && atomic_load(&stored_count) == 0u);
+        atomic_store(&fail_storage, false);
+        WaitManifest(apps[0], 1u);
+
+        // Numbering input 1 and removing input 2 rename input 1 back and forth.
+        dispatch_sync(gDeviceOwnerQueue, ^{ added = SoundockDriverAddDevice(); });
+        assert(added && gDeviceListCount == 2u && atomic_load(&stored_count) == 2u);
+        assert(atomic_load(&name_changes) == 1u);
         WaitManifest(apps[0], 2u);
         apps[1] = SoundockAppRingClientCreateForDevice(2u);
         assert(apps[1] && SoundockAppRingClientStart(apps[1]));
         (void)WaitTopology(apps, 2u, 0u, (uint32_t[]){0u, 0u});
+        assert(SoundockAppRingClientRequestRemoveLastDevice(apps[0]));
+        WaitManifest(apps[0], 1u);
+        dispatch_sync(gDeviceOwnerQueue, ^{});
+        assert(gDeviceListCount == 1u && atomic_load(&stored_count) == 1u);
+        assert(atomic_load(&name_changes) == 2u);
+        SoundockAppRingClientDestroy(apps[1]);
+        apps[1] = NULL;
+        (void)WaitSingle(apps[0]);
+        dispatch_sync(gDeviceOwnerQueue, ^{ added = SoundockDriverAddDevice(); });
+        assert(added && gDeviceListCount == 2u && atomic_load(&stored_count) == 2u);
+        assert(atomic_load(&name_changes) == 3u);
+        WaitManifest(apps[0], 2u);
+        apps[1] = SoundockAppRingClientCreateForDevice(2u);
+        assert(apps[1] && SoundockAppRingClientStart(apps[1]));
+        (void)WaitTopology(apps, 2u, 0u, (uint32_t[]){0u, 0u});
+
         dispatch_semaphore_t removed = dispatch_semaphore_create(0);
         assert(removed);
         SoundockDriverControlClientSetRemoveLastDeviceHandler(
@@ -138,12 +170,6 @@ int main(int argc, char **argv)
         SoundockDriverControlClientSetRemoveLastDeviceHandler(
             &gDeviceIO.control, SoundockDriverRequestRemoveLastDevice, gDeviceOwnerQueue);
         dispatch_release(removed);
-        (void)WaitSingle(apps[0]);
-        atomic_store(&fail_storage, true);
-        __block bool added = true;
-        dispatch_sync(gDeviceOwnerQueue, ^{ added = SoundockDriverAddDevice(); });
-        assert(!added && gDeviceListCount == 2u && atomic_load(&stored_count) == 0u);
-        atomic_store(&fail_storage, false);
         WaitManifest(apps[0], 2u);
         (void)WaitTopology(apps, 2u, 0u, (uint32_t[]){0u, 0u});
 
@@ -160,15 +186,18 @@ int main(int argc, char **argv)
         WaitManifest(apps[0], 4u);
         dispatch_sync(gDeviceOwnerQueue, ^{});
         assert(gDeviceListCount == 4u && atomic_load(&stored_count) == 4u);
-        assert(atomic_load(&plugin_changes) == 2u);
-        assert(atomic_load(&box_changes) == 2u);
-        assert(atomic_load(&name_changes) == 0u);
+        assert(atomic_load(&plugin_changes) == 5u);
+        assert(atomic_load(&box_changes) == 5u);
+        assert(atomic_load(&name_changes) == 3u);
     }
     else
     {
         WaitManifest(apps[0], restoreCount);
-        apps[1] = SoundockAppRingClientCreateForDevice(2u);
-        assert(apps[1] && SoundockAppRingClientStart(apps[1]));
+        if (restoreCount >= 2u)
+        {
+            apps[1] = SoundockAppRingClientCreateForDevice(2u);
+            assert(apps[1] && SoundockAppRingClientStart(apps[1]));
+        }
         if (restoreCount == 3u)
         {
             apps[2] = SoundockAppRingClientCreateForDevice(3u);
