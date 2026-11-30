@@ -218,48 +218,53 @@ struct SoundockInputRouterTests {
         precondition(defaults.string(forKey: "selectedPhysicalInputUID") == "")
         precondition(defaults.string(forKey: "captureMode") == "allSystemAudio")
 
-        var count = 2
+        var count = 1
         let model = RouterViewModel(defaults: defaults, readCatalog: { ([], count, true) })
         let running = AudioRouteStatus(state: .running)
+        precondition(model.canAddInput && !model.canRemoveInput)
         model.changeInputs(adding: false)
         precondition(!model.removingInput)
         model.changeInputs(adding: true)
         precondition(model.addingInput && !model.removingInput)
+        precondition(!model.canAddInput && !model.canRemoveInput)
         model.changeInputs(adding: false)
         precondition(model.addingInput)
-        count = 3
-        model.refresh()
-        model.applyVisibleRouteStatus(running)
-        precondition(!model.addingInput && model.addInputError == nil)
-        model.changeInputs(adding: false)
-        precondition(model.removingInput)
         count = 2
         model.refresh()
         model.applyVisibleRouteStatus(running)
+        precondition(!model.addingInput && model.addInputError == nil)
+        precondition(model.canAddInput && model.canRemoveInput)
+        model.changeInputs(adding: false)
+        precondition(model.removingInput)
+        count = 1
+        model.refresh()
+        model.applyVisibleRouteStatus(running)
         precondition(!model.removingInput && model.removeInputError == nil)
+        precondition(!model.canRemoveInput)
 
         model.changeInputs(adding: true)
         model.applyVisibleRouteStatus(running, now: .infinity)
         precondition(!model.addingInput)
-        precondition(model.addInputError == "入力の追加を確認できません。接続状態と利用可能な資源を確認してください。")
-        count = 3
+        precondition(model.addInputError == "仮想マイクの追加を確認できません。接続状態と利用可能な資源を確認してください。")
+        count = 2
         model.refresh()
         model.changeInputs(adding: false)
         model.applyVisibleRouteStatus(running, now: .infinity)
         precondition(!model.removingInput)
-        precondition(model.removeInputError == "入力を削除できません。最後の入力を使うアプリを終了し、接続状態を確認してください。")
+        precondition(model.removeInputError == "仮想マイクを削除できません。番号が最大の仮想マイクを使うアプリを終了し、接続状態を確認してください。")
 
         SoundockTestFailInputRequests(true)
         model.changeInputs(adding: true)
         for _ in 0..<2000 where model.addingInput { try await Task.sleep(nanoseconds: 1_000_000) }
         precondition(!model.addingInput)
-        precondition(model.addInputError == "入力の追加を要求できません。接続状態を確認してください。")
+        precondition(model.addInputError == "仮想マイクの追加を要求できません。接続状態を確認してください。")
         model.changeInputs(adding: false)
         for _ in 0..<2000 where model.removingInput { try await Task.sleep(nanoseconds: 1_000_000) }
         precondition(!model.removingInput)
-        precondition(model.removeInputError == "入力の削除を要求できません。接続状態を確認してください。")
+        precondition(model.removeInputError == "仮想マイクの削除を要求できません。接続状態を確認してください。")
         count = Int(SOUNDOCK_MAX_INPUTS)
         model.refresh()
+        precondition(model.inputLimitReached && !model.canAddInput && model.canRemoveInput)
         model.changeInputs(adding: true)
         precondition(!model.addingInput)
         print("Saved settings, input add/remove completion, bounds and error messages passed")
