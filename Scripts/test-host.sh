@@ -43,6 +43,7 @@ build_control_test SoundockDriverLifecycleLocalTests SoundockDriverLifecycleLoca
 "$BUILD_DIR/SoundockDriverLifecycleLocalTests"
 "$BUILD_DIR/SoundockDriverLifecycleLocalTests" --restore
 "$BUILD_DIR/SoundockDriverLifecycleLocalTests" --restore-two
+"$BUILD_DIR/SoundockDriverLifecycleLocalTests" --restore-one
 
 # TSan's XPC interceptor does not model the target serial queue. This optional
 # variant re-dispatches XPC events to that same queue so TSan observes the
@@ -56,6 +57,7 @@ if [ "${SOUNDOCK_TEST_TSAN:-0}" = 1 ]; then
   TSAN_OPTIONS=halt_on_error=1 "$BUILD_DIR/SoundockDriverLifecycleLocalTSan"
   TSAN_OPTIONS=halt_on_error=1 "$BUILD_DIR/SoundockDriverLifecycleLocalTSan" --restore
   TSAN_OPTIONS=halt_on_error=1 "$BUILD_DIR/SoundockDriverLifecycleLocalTSan" --restore-two
+  TSAN_OPTIONS=halt_on_error=1 "$BUILD_DIR/SoundockDriverLifecycleLocalTSan" --restore-one
 fi
 }
 
