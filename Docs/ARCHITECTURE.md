@@ -45,11 +45,11 @@ bundleで対応付けられないprocessは推測せず、同一ブラウザ音�
 
 ## driverから入力へ音声を渡す仕組み
 
-- 初期状態で2台の入力専用deviceを公開し、利用者が入力を追加できる
+- 初期状態で1台の入力専用deviceを公開し、利用者が入力を追加できる
   - 各deviceは1本のstreamを持ち、入力は最大16台
   - 48 kHz、2 ch、interleaved Float32 PCM、1 frame/packet
 - 追加した入力は番号の大きい順に削除できる
-  - 初期の2入力と音声入出力が動作中の入力は削除しない
+  - 最後の1台と音声入出力が動作中の入力は削除しない
   - 未使用のclient登録は削除を妨げず、削除後の登録解除も受け付ける
   - 削除した入力の状態はcallbackの安全のためdriver終了まで保持し、再追加時は同じUIDを使う
 - `AddDeviceClient`でclient ID・PID・incarnationを登録し、`StartIO`または実際の`ProcessInput`でactiveと判断する
@@ -101,7 +101,8 @@ coreaudiod内のdriverからCore Audio client HAL APIを呼びません。
 | Driver bundle ID | `com.kskwtnk.soundock.driver` | `com.kskwtnk.soundock.driver.dev` |
 | Driver bundle | `SoundockDriver.driver` | `SoundockDevDriver.driver` |
 | Device UID | `com.kskwtnk.soundock.device` | `com.kskwtnk.soundock.device.dev` |
-| 表示名 | `Soundock 1`、`Soundock 2`、… | `Soundock Dev 1`、`Soundock Dev 2`、… |
+| 表示名（1台） | `Soundock` | `Soundock Dev` |
+| 表示名（2台以上） | `Soundock 1`、`Soundock 2`、… | `Soundock Dev 1`、`Soundock Dev 2`、… |
 | Mach service | `com.kskwtnk.soundock.driver-control` | `com.kskwtnk.soundock.driver-control.dev` |
 
 配布版のBox UIDは`com.kskwtnk.soundock.box`、Model UIDは`com.kskwtnk.soundock.device-model`です。
@@ -110,6 +111,7 @@ Apple定義のAudioServerPlugIn Type UUIDは共通です。
 識別子を変更すると保存状態やデバイス同一性に影響します。
 先頭deviceのUIDは従来どおりで、追加deviceはそれぞれ`.2`、`.3`のような接尾辞を持ちます。
 入力数はdriverの保存領域に記録し、再起動時に復元します。
+保存値がない場合と読めない場合は1台で公開します。
 
 ## 権限・配布
 

@@ -12,6 +12,8 @@
 - macOS 14.2以降
 - 同じsourceからDebug app/driver/helperをbuildし、必要な導入とMac再起動を完了
 - 入力が2つ以上あり、`Soundock Dev 1`と`Soundock Dev 2`が表示される
+  - 初期状態の1本では足りないため、Soundock Devのメニューの「+ 追加」で増やす
+  - `triple`と`third`の試験では3つ目も追加する
 - SoundockとSoundock Devを終了している
 - Soundock DevにSystem Audio Recordingを許可している
 - 試験アプリ`Soundock HAL Probe A`と`Soundock HAL Probe B`にマイクとSystem Audio Recordingを許可している
@@ -88,11 +90,12 @@ Bの段階2は、Bが計測を始めた時から始まります。
 導入方法は[開発ガイド](DEVELOPMENT.md)を参照してください。
 
 1. 2つの入力`Soundock Dev 1`と`Soundock Dev 2`が表示されることを確認する
+   - 1本だけの場合は、Soundock Devのメニューの「+ 追加」で2本にする
 2. 一方のclientに`Soundock Dev 1`、もう一方に`Soundock Dev 2`を設定し、「Soundockを入力にしているものだけ」を選ぶ
 3. 各clientから異なる音を再生し、もう一方の入力には届き、再生元自身の入力には届かないことを確認する
 4. マイクを選び、両方の入力にマイクの音が届くことを確認する
 5. 同じ入力を2つのclientが使う場合、その入力の両clientへ同じ音声が届き、どちらの自己再生音も含まれないことを確認する
-6. 「入力を追加」で3つ目を追加し、アプリとMacの再起動後も表示されることを確認する
+6. メニューの「+ 追加」で3つ目を追加し、「仮想マイク：3本」の表示と、アプリとMacの再起動後も表示されることを確認する
 
 clientの所有アプリを判別できない場合、再生音は安全側に除外されます。
 同じブラウザのタブは別clientとして分離できないため、別アプリを使ってください。
