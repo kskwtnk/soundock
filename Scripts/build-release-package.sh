@@ -124,6 +124,9 @@ fi
   "$PACKAGE"
 /usr/sbin/pkgutil --check-signature "$PACKAGE"
 /usr/sbin/pkgutil --expand-full "$PACKAGE" "$EXPANDED_PACKAGE"
+for bundle in Applications/Soundock.app Library/Audio/Plug-Ins/HAL/SoundockDriver.driver; do
+  /usr/bin/cmp "$PROJECT_DIR/LICENSE.txt" "$EXPANDED_PACKAGE/Payload/$bundle/Contents/Resources/LICENSE.txt"
+done
 PACKAGE_INFO="$EXPANDED_PACKAGE/PackageInfo"
 if [ "$(/usr/bin/xmllint --xpath 'string(/pkg-info/@relocatable)' "$PACKAGE_INFO")" != "false" ] || \
    [ "$(/usr/bin/xmllint --xpath 'count(/pkg-info/bundle-version/bundle)' "$PACKAGE_INFO")" != "0" ] || \

@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A20000000000000000000090 /* LICENSE.txt in Resources (app) */ = {isa = PBXBuildFile; fileRef = 92E73D5F8185C2668DCE09AA /* LICENSE.txt */; };
+		A20000000000000000000091 /* LICENSE.txt in Resources (driver) */ = {isa = PBXBuildFile; fileRef = 92E73D5F8185C2668DCE09AA /* LICENSE.txt */; };
 		A10000000000000000000001 /* SoundockApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* SoundockApp.swift */; };
 		A10000000000000000000002 /* AudioDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* AudioDevice.swift */; };
 		A10000000000000000000003 /* RouterViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* RouterViewModel.swift */; };
@@ -294,6 +296,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A20000000000000000000090 /* LICENSE.txt in Resources (app) */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -301,6 +304,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A20000000000000000000091 /* LICENSE.txt in Resources (driver) */,
 				2D46CA7B17D6ADCA00049D4A /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

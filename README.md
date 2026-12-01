@@ -83,4 +83,7 @@ Debug開発版の導入・削除は[開発ガイド](Docs/DEVELOPMENT.md)を参�
 
 [開発ガイド](Docs/DEVELOPMENT.md)にビルド手順と関連文書へのリンクがあります。
 
-Appleサンプル由来コードのライセンスは[LICENSE.txt](LICENSE.txt)にあります。
+## ライセンス
+
+Soundockのコードとドキュメントは[MITライセンス](LICENSE.txt)で公開します。
+仮想オーディオドライバには、同じMITライセンスで提供されたAppleのサンプルコードを使用しています。
