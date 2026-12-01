@@ -31,7 +31,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Soundock needs microphone access only when you select a physical microphone to mix into the virtual input.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Soundock captures system audio for the virtual input and automatically excludes apps currently using the Soundock input.</string>
+	<string>Soundock captures playback from other apps, which may include notifications, and shares it with apps using a Soundock virtual input.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

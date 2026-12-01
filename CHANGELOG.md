@@ -32,7 +32,7 @@ appとdriverの表示は`0.4.1 (5)`です。
 
 Zoomアプリ、Meet（Firefox・Chrome）とGPT-Liveでの利用を確認済みです。
 共有音声には自己音も含まれ、echoの抑制は各アプリの処理に依存します。
-現在の機能・利用上の制約・pkgの配布状態は[STATUS](docs/STATUS.md)にあります。
+現在の機能・利用上の制約・pkgの配布状態は[STATUS](Docs/STATUS.md)にあります。
 
 ## [0.2.0]
 
