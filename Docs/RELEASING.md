@@ -45,7 +45,7 @@ scriptはhost test、Release app/driver/helperのbuild・署名、版・識別�
 完成したpkgを展開し、appとdriverに同梱した`Contents/Resources/LICENSE.txt`がリポジトリのライセンス全文と一致することも検査します。
 生成物は`.build/releases/`のpkg、削除script、sha256です。
 署名に失敗したad-hoc版を配布しません。
-helperはbuild機のarchitecture向けで、現在のpkgはApple Silicon向けです。
+helperはbuild機のarchitecture向けで、v0.4.1のpkgはApple Silicon向けでした。
 `release-components.plist`は固定pathへの置換を指定するため、古いpkgでも既存構成品を置換する点に注意します。
 
 リポジトリ直下で公証・stapleと配布物の検証を行います。

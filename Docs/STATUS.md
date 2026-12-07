@@ -26,7 +26,7 @@ host test、Debug版のビルド・署名検証、入力の削除・再追加を
 - 参加するclientが入力を開いてから再生を始めた場合は約0.15秒
 - clientが終了した場合は約0.2〜1秒
 
-以下は現在の配布版についての情報であり、開発中の複数入力に対する確認結果ではありません。
+以下は旧pkg版（v0.4.1）についての情報であり、開発中の複数入力に対する確認結果ではありません。
 
 ## 配布版の機能
 
@@ -66,7 +66,9 @@ host testとDebug版のビルド・署名検証を確認済みです。
 
 ## 配布状態
 
-配布版は[v0.4.1](https://github.com/kskwtnk/soundock/releases/tag/v0.4.1)（app/driver `0.4.1 (5)`）です。
-配布物はDeveloper ID署名・公証・staple済みのpkg、削除スクリプト、checksumです。
+最後に配布したpkgは[v0.4.1](https://github.com/kskwtnk/soundock/releases/tag/v0.4.1)（app/driver `0.4.1 (5)`）です。
+v0.1.0からv0.4.1までのpkgにはMITライセンス全文を同梱していなかったため、インストーラの提供を終了しました。
+各Releaseには、既存の利用者向けに削除スクリプトと元のSHA-256チェックサムを残しています。
+現在の開発版は[ソースからビルド](../README.md#開発版をビルドして使う)できます。
 
 音声経路は[構成](ARCHITECTURE.md)、変更時の確認方法は[共通mixの検証](COMMON_MIX_VALIDATION.md)を参照してください。
