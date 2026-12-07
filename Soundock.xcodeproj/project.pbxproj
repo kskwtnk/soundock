@@ -373,8 +373,8 @@
 				INFOPLIST_FILE = Sources/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				CURRENT_PROJECT_VERSION = 5;
-				MARKETING_VERSION = 0.4.1;
+				CURRENT_PROJECT_VERSION = 6;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock.dev;
 				PRODUCT_NAME = "Soundock Dev";
 				SOUNDOCK_APP_DISPLAY_NAME = "Soundock Dev";
@@ -400,8 +400,8 @@
 				INFOPLIST_FILE = Sources/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				CURRENT_PROJECT_VERSION = 5;
-				MARKETING_VERSION = 0.4.1;
+				CURRENT_PROJECT_VERSION = 6;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SOUNDOCK_APP_DISPLAY_NAME = Soundock;
@@ -541,8 +541,8 @@
 				INFOPLIST_FILE = "Sources/Driver/SoundockDriver-Info.plist";
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Audio/Plug-Ins/HAL";
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				CURRENT_PROJECT_VERSION = 5;
-				MARKETING_VERSION = 0.4.1;
+				CURRENT_PROJECT_VERSION = 6;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock.driver;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -570,8 +570,8 @@
 				INFOPLIST_FILE = "Sources/Driver/SoundockDevDriver-Info.plist";
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Audio/Plug-Ins/HAL";
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				CURRENT_PROJECT_VERSION = 5;
-				MARKETING_VERSION = 0.4.1;
+				CURRENT_PROJECT_VERSION = 6;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kskwtnk.soundock.driver.dev;
 				PRODUCT_NAME = SoundockDevDriver;
 				PROVISIONING_PROFILE_SPECIFIER = "";

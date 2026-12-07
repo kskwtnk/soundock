@@ -4,11 +4,9 @@ Soundockは、マイクとMacの再生音をまとめてアプリに入力でき
 
 たとえばビデオ会議アプリとChatGPTに別々の仮想マイクを割り当てると、お互いの声と自分の声が届き、それぞれのアプリ自身の再生音は戻りません。
 
-以下は**ソースからビルドする複数入力の開発版**の説明です。
-この機能を含むpkgはまだリリースしていません。
-`v0.4.1`までの旧インストーラも提供を終了しています。
-旧版の`v0.4.1`は仮想入力が1本で、全アプリに同じ音声を渡します。
-旧版をお使いの方は[確認済みの機能と制約](Docs/STATUS.md#配布版の機能)を参照してください。
+**v0.5.0は配布準備中です。**
+署名・公証済みのインストーラを[GitHub Releases](https://github.com/kskwtnk/soundock/releases)で配布する予定です。
+現在ダウンロードできるpkgはありません。
 
 ## 必要な環境
 
@@ -17,33 +15,26 @@ Soundockは、マイクとMacの再生音をまとめてアプリに入力でき
 - 48 kHzの音声出力、ヘッドホンまたはイヤホン
 - マイクを使用する場合は1chまたは2chの物理マイク
 
-## 開発版をビルドして使う
+## インストール（v0.5.0公開後）
 
-XcodeとCommand Line Toolsを用意し、リポジトリ直下で実行します。
+利用者側でXcodeやソースからのビルドは不要です。
 
-```sh
-./Scripts/build-local.sh
-```
-
-このコマンドはテストとビルドのみを行い、Macにドライバをインストールしません。
-ビルドには管理者権限もDeveloper ID証明書も不要です。
-
-実際に音声を扱うには、システムにdriverとhelperを導入するため、管理者権限とMacの再起動が必要です。
-開発版のhelperは接続するアプリの署名元を確認しないため、複数人で共有するMacへの導入は推奨しません。
-開発・検証用のMacで試す場合は、[開発版の導入・削除](Docs/DEVELOPMENT.md#開発版の導入削除)に従い、再起動後に`Soundock Dev.app`を開いてください。
+1. v0.5.0のリリースページから`Soundock-0.5.0.pkg`をダウンロードする
+1. 会議・録音アプリと起動中のSoundockを終了し、Finderでpkgを開いて管理者権限でインストールする
+1. driverとhelperを反映するためMacを再起動し、`/Applications/Soundock.app`を開く
 
 ## 使い方
 
 1. メニューバーの波形アイコンを開き、取り込む物理マイクを選ぶ
 1. 会議とChatGPTの間で音声を共有する場合は「+ 追加」で仮想マイクを2本にし、再生音は「Soundockを入力にしているものだけ」を選ぶ
-1. 会議アプリのマイクに`Soundock Dev 1`、ChatGPTのマイクに`Soundock Dev 2`を選ぶ
+1. 会議アプリのマイクに`Soundock 1`、ChatGPTのマイクに`Soundock 2`を選ぶ
 1. macOSに求められた録音権限を許可し、それぞれの相手に声が届くことを確認する
 
-利用中はSoundock Devを起動しておきます。
+利用中はSoundockを起動しておきます。
 音声の出力先は普段のヘッドホンのままで構いません。
-仮想マイクが1本のときは`Soundock Dev`という名前です。
+仮想マイクが1本のときは`Soundock`という名前です。
 
-画面録画にマイクと再生音をまとめる場合は、録画アプリのマイクに仮想入力を選び、Soundock Devで「すべてのシステム音」を選びます。
+画面録画にマイクと再生音をまとめる場合は、録画アプリのマイクに仮想入力を選び、Soundockで「すべてのシステム音」を選びます。
 音が二重にならないよう録画アプリ側のシステム音声収録は切り、まず短いテスト録画で確認してください。
 操作動画の収録は[検証中](https://github.com/kskwtnk/soundock/issues/36)です。
 
@@ -60,7 +51,7 @@ XcodeとCommand Line Toolsを用意し、リポジトリ直下で実行します
 
 ## 音が届かない場合
 
-- 「要設定」の場合は、driverとhelperを導入した後で再起動したか、Soundock Devの仮想入力が見えるか確認する
+- 「要設定」の場合は、pkg導入後に再起動したか、Soundockの仮想入力が見えるか確認する
 - マイクだけ届かない場合は、マイクの選択とmacOSのマイク許可を確認する
 - 再生音だけ届かない場合は、再生音の取り込み方を確認する
   - 「Soundockを入力にしているものだけ」では再生元アプリもSoundock入力を使用する必要がある
@@ -70,24 +61,28 @@ XcodeとCommand Line Toolsを用意し、リポジトリ直下で実行します
 
 ## アンインストール
 
-開発版を削除する場合は[開発ガイド](Docs/DEVELOPMENT.md#開発版の導入削除)を参照してください。
-
-旧pkg版を削除する場合は、導入した版の[リリースページ](https://github.com/kskwtnk/soundock/releases)から削除スクリプトと`.sha256`をダウンロードします。
-以下はv0.4.1の例です。
+導入した版の[リリースページ](https://github.com/kskwtnk/soundock/releases)から削除スクリプトと`.sha256`をダウンロードします。
+以下はv0.5.0公開後の例です。
+旧版では`version`を導入した版の番号に置き換えてください。
 チェックサムが`OK`であることとスクリプトの内容を確認してから実行してください。
 
 ```sh
 cd ~/Downloads
-grep '  uninstall-soundock-0\.4\.1\.sh$' Soundock-0.4.1.sha256 | shasum -a 256 -c -
+version=0.5.0
+awk -v script="uninstall-soundock-$version.sh" '$2 == script' "Soundock-$version.sha256" | shasum -a 256 -c -
 ```
 
 ```sh
-sudo /bin/sh ./uninstall-soundock-0.4.1.sh --apply
+sudo /bin/sh "./uninstall-soundock-$version.sh" --apply
 ```
 
 配布版app、driver、helper、LaunchDaemonを削除した後、Macを再起動します。
 
 ## ドキュメントと問い合わせ
+
+開発者はXcodeとCommand Line Toolsを用意し、`./Scripts/build-local.sh`でテストとビルドを実行できます。
+ビルドだけなら管理者権限もDeveloper ID証明書も不要です。
+開発版（`Soundock Dev`）のhelperは接続するアプリの署名元を確認しないため、共有Macへの導入は推奨しません。
 
 - [構成](Docs/ARCHITECTURE.md)：音声経路と自己音除外の仕組み
 - [確認結果と制約](Docs/STATUS.md)：開発版・旧pkg版それぞれで確認した範囲

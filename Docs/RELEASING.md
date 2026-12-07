@@ -1,7 +1,7 @@
 # 配布する場合の手順
 
 署名済みpkgの作成・公証・公開手順です。
-コマンドはv0.4.1（app/driver version `0.4.1`、build `5`）を例にしています。
+コマンドはv0.5.0（app/driver version `0.5.0`、build `6`）を例にしています。
 新しいリリースではversionとbuild番号を置き換えてください。
 
 ## 前提とビルド
@@ -10,6 +10,7 @@
 - 同じTeam IDのDeveloper ID Application / Installer証明書・秘密鍵をKeychainに用意する
 - 公証用の認証情報をKeychain profileに登録する（以下の例では`SoundockNotary`）
 - 配布するpkgで導入・更新・削除と短い音声確認を実施できるMacを用意する
+- 配布用helperが正規の署名元のappのみを受け入れることを確認し、開発版と同じ識別子照合だけの構成は配布しない
 
 秘密鍵・パスワード・API keyをリポジトリやReleaseに保存しません。
 HALへの導入・削除と再起動はユーザー自身が実行します。
@@ -38,7 +39,7 @@ host testとDebug build・署名を確認します。
 ```sh
 SOUNDOCK_DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
 SOUNDOCK_DEVELOPER_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
-./Scripts/build-release-package.sh 0.4.1
+./Scripts/build-release-package.sh 0.5.0
 ```
 
 scriptはhost test、Release app/driver/helperのbuild・署名、版・識別子・pkg署名・更新policyを検査します。
@@ -51,12 +52,12 @@ helperはbuild機のarchitecture向けで、v0.4.1のpkgはApple Silicon向け�
 リポジトリ直下で公証・stapleと配布物の検証を行います。
 
 ```sh
-xcrun notarytool submit .build/releases/Soundock-0.4.1.pkg \
+xcrun notarytool submit .build/releases/Soundock-0.5.0.pkg \
   --keychain-profile "SoundockNotary" --wait
-xcrun stapler staple .build/releases/Soundock-0.4.1.pkg
-xcrun stapler validate .build/releases/Soundock-0.4.1.pkg
-pkgutil --check-signature .build/releases/Soundock-0.4.1.pkg
-spctl --assess --type install --verbose=4 .build/releases/Soundock-0.4.1.pkg
+xcrun stapler staple .build/releases/Soundock-0.5.0.pkg
+xcrun stapler validate .build/releases/Soundock-0.5.0.pkg
+pkgutil --check-signature .build/releases/Soundock-0.5.0.pkg
+spctl --assess --type install --verbose=4 .build/releases/Soundock-0.5.0.pkg
 ```
 
 公証の`Accepted`を確認してからstapleし、ticket・署名・Gatekeeper評価の成功を確認します。
@@ -65,8 +66,8 @@ spctl --assess --type install --verbose=4 .build/releases/Soundock-0.4.1.pkg
 ```sh
 (
   cd .build/releases
-  shasum -a 256 Soundock-0.4.1.pkg uninstall-soundock-0.4.1.sh > Soundock-0.4.1.sha256
-  shasum -a 256 -c Soundock-0.4.1.sha256
+  shasum -a 256 Soundock-0.5.0.pkg uninstall-soundock-0.5.0.sh > Soundock-0.5.0.sha256
+  shasum -a 256 -c Soundock-0.5.0.sha256
 )
 ```
 
@@ -89,7 +90,7 @@ Apple Silicon搭載Mac、macOS 14.2以降、48 kHz出力、1chまたは2chの物
 ./Scripts/verify-installed.sh --release
 ```
 
-表示されるapp/driverの両方が`0.4.1 (5)`であることも確認します。
+表示されるapp/driverの両方が`0.5.0 (6)`であることも確認します。
 helperは作成Macで次のchecksumを比較できます。
 
 ```sh
@@ -100,7 +101,7 @@ shasum -a 256 \
 
 このscriptだけではロードされたdriverや音が届くかを確認できないため、再起動と音声確認を省略しません。
 確認の詳細は対象pkg・実施日とともにリリースまたはプルリクエストに記録し、現在の確認範囲をSTATUSへ反映します。
-v0.4.1では、[低いサンプルレートのマイクと切り替え](COMMON_MIX_VALIDATION.md#低いサンプルレートのマイクと切り替え)も確認します。
+[低いサンプルレートのマイクと切り替え](COMMON_MIX_VALIDATION.md#低いサンプルレートのマイクと切り替え)も確認します。
 
 ## 公開・削除・旧版への戻し方
 
@@ -113,7 +114,7 @@ Debug app、`.build`全体、診断PCM、会議録音、個人設定・認証情
 削除は利用者がダウンロード先で実行し、その後Macを再起動します。
 
 ```sh
-sudo /bin/sh ./uninstall-soundock-0.4.1.sh --apply
+sudo /bin/sh ./uninstall-soundock-0.5.0.sh --apply
 ```
 
 Debug版は残ります。
