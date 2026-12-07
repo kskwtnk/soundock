@@ -1,10 +1,13 @@
 # 変更履歴
 
-## 0.5.0（未リリース）
+## [0.5.0](https://github.com/kskwtnk/soundock/releases/tag/v0.5.0)
 
 - メニューから仮想マイクを追加・削除でき、会議アプリとChatGPTに異なる入力を割り当てられるように変更
 - 入力ごとに、その入力を使うアプリ自身の再生音を除外し、同じ入力を使う全アプリに同じ音声を配送
 - appとdriverにMITライセンス全文を同梱
+
+更新する場合は`Soundock-0.5.0.pkg`でapp・driver・helperを一緒に導入し、Macを再起動してください。
+appとdriverの表示は`0.5.0 (6)`です。
 
 ## [0.4.1](https://github.com/kskwtnk/soundock/releases/tag/v0.4.1)
 

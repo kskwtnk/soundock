@@ -4,10 +4,6 @@ Soundockは、マイクとMacの再生音をまとめてアプリに入力でき
 
 たとえばビデオ会議アプリとChatGPTに別々の仮想マイクを割り当てると、お互いの声と自分の声が届き、それぞれのアプリ自身の再生音は戻りません。
 
-**v0.5.0は配布準備中です。**
-署名・公証済みのインストーラを[GitHub Releases](https://github.com/kskwtnk/soundock/releases)で配布する予定です。
-現在ダウンロードできるpkgはありません。
-
 ## 必要な環境
 
 - Apple Silicon搭載Mac、macOS 14.2以降
@@ -15,11 +11,11 @@ Soundockは、マイクとMacの再生音をまとめてアプリに入力でき
 - 48 kHzの音声出力、ヘッドホンまたはイヤホン
 - マイクを使用する場合は1chまたは2chの物理マイク
 
-## インストール（v0.5.0公開後）
+## インストール
 
 利用者側でXcodeやソースからのビルドは不要です。
 
-1. v0.5.0のリリースページから`Soundock-0.5.0.pkg`をダウンロードする
+1. [Soundock v0.5.0 のリリースページ](https://github.com/kskwtnk/soundock/releases/tag/v0.5.0)から`Soundock-0.5.0.pkg`をダウンロードする
 1. 会議・録音アプリと起動中のSoundockを終了し、Finderでpkgを開いて管理者権限でインストールする
 1. driverとhelperを反映するためMacを再起動し、`/Applications/Soundock.app`を開く
 
@@ -62,7 +58,7 @@ Soundockは、マイクとMacの再生音をまとめてアプリに入力でき
 ## アンインストール
 
 導入した版の[リリースページ](https://github.com/kskwtnk/soundock/releases)から削除スクリプトと`.sha256`をダウンロードします。
-以下はv0.5.0公開後の例です。
+以下はv0.5.0の例です。
 旧版では`version`を導入した版の番号に置き換えてください。
 チェックサムが`OK`であることとスクリプトの内容を確認してから実行してください。
 
