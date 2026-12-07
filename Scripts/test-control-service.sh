@@ -7,13 +7,16 @@ BUILD_DIR="$PROJECT_DIR/.build/control-integration"
 USER_ID=$(id -u)
 LAUNCH_DOMAIN="gui/$USER_ID"
 
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ ! -x "$1" ]; }; then
+  echo "Usage: $0 [/absolute/path/to/release-helper]" >&2
+  exit 64
+fi
 /bin/mkdir -p "$BUILD_DIR"
 
 cleanup() {
-  /bin/launchctl bootout \
-    "$LAUNCH_DOMAIN/com.kskwtnk.soundock.driver-control" >/dev/null 2>&1 || true
-  /bin/launchctl bootout \
-    "$LAUNCH_DOMAIN/com.kskwtnk.soundock.driver-control.dev" >/dev/null 2>&1 || true
+  if [ -n "${TEST_JOB:-}" ]; then
+    /bin/launchctl bootout "$TEST_JOB" >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT INT TERM
 
@@ -28,7 +31,6 @@ run_case() {
   TEST_PLIST="$CASE_DIR/$SERVICE_NAME.plist"
   SERVICE_DEFINE="-DSOUNDOCK_CONTROL_SERVICE_NAME=\"$SERVICE_NAME\""
 
-  "$SCRIPT_DIR/build-control-service.sh" "--$MODE"
   /bin/mkdir -p "$CASE_DIR"
 
   xcrun clang -std=c11 -fblocks -Wall -Wextra -Werror \
@@ -43,19 +45,22 @@ run_case() {
   /usr/bin/plutil -replace ProgramArguments \
     -json "[\"$SERVICE_BINARY\"]" "$TEST_PLIST"
 
-  /bin/launchctl bootout "$LAUNCH_DOMAIN/$SERVICE_NAME" >/dev/null 2>&1 || true
   /bin/launchctl bootstrap "$LAUNCH_DOMAIN" "$TEST_PLIST"
-  "$TEST_BINARY"
-  /bin/launchctl bootout "$LAUNCH_DOMAIN/$SERVICE_NAME"
+  TEST_JOB="$LAUNCH_DOMAIN/$SERVICE_NAME"
+  if [ "$MODE" = release ]; then
+    "$TEST_BINARY" --expect-rejection
+  else
+    "$TEST_BINARY"
+  fi
+  /bin/launchctl bootout "$TEST_JOB"
+  TEST_JOB=
 }
 
-cleanup
-run_case \
-  release \
-  com.kskwtnk.soundock.driver-control \
-  com.kskwtnk.soundock \
-  "$PROJECT_DIR/Sources/ControlService/com.kskwtnk.soundock.driver-control.plist" \
-  "$PROJECT_DIR/.build/control-service-release/com.kskwtnk.soundock.driver-control"
+if [ "$#" -eq 1 ]; then
+  run_case release com.kskwtnk.soundock.driver-control com.kskwtnk.soundock \
+    "$PROJECT_DIR/Sources/ControlService/com.kskwtnk.soundock.driver-control.plist" "$1"
+fi
+"$SCRIPT_DIR/build-control-service.sh" --dev
 run_case \
   dev \
   com.kskwtnk.soundock.driver-control.dev \

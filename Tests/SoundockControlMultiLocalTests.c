@@ -35,6 +35,7 @@ static void TestServerHandler(xpc_connection_t connection, xpc_handler_t handler
 #define dispatch_get_main_queue TestHelperQueue
 #define xpc_connection_get_euid TestDriverUID
 #define xpc_connection_get_pid TestPeerPID
+#define SOUNDOCK_APP_REQUIREMENT "identifier \"com.kskwtnk.soundock\""
 #define main SoundockControlServiceMain
 #include "../Sources/ControlService/main.c"
 #undef main

@@ -7,8 +7,9 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <xpc/xpc.h>
-int main(void)
+int main(int argc, char **argv)
 {
+    const bool expect_rejection = argc == 2 && !strcmp(argv[1], "--expect-rejection");
     dispatch_queue_t queue = dispatch_queue_create("soundock.integration", DISPATCH_QUEUE_SERIAL);
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block int result = EXIT_FAILURE;
@@ -20,6 +21,13 @@ int main(void)
     xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
         if (xpc_get_type(event) != XPC_TYPE_DICTIONARY)
             return;
+        if (expect_rejection)
+        {
+            const char *error = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_ERROR);
+            result = error && !strcmp(error, "invalid control handshake") ? EXIT_SUCCESS : EXIT_FAILURE;
+            dispatch_semaphore_signal(done);
+            return;
+        }
         const char *command = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_COMMAND);
         if (!command || strcmp(command, SOUNDOCK_CONTROL_COMMAND_CONFIGURE))
             return;
@@ -89,6 +97,7 @@ int main(void)
     xpc_connection_cancel(connection);
     xpc_release(connection);
     if (result == EXIT_SUCCESS)
-        puts("Authenticated zero-consumer mapping and session reset passed");
+        puts(expect_rejection ? "Release helper explicitly rejected the ad-hoc client" :
+                                "Authenticated zero-consumer mapping and session reset passed");
     return result;
 }

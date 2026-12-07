@@ -67,6 +67,9 @@ HALプロパティはobject種別とselectorの定義を共有し、存在確認
 ## 共有メモリとcallbackの寿命
 
 制御protocolはv6、bank ABIはv3、最大64 client、各ringは16384 stereo framesです。
+配布用helperはappの初回メッセージの送信元を検証し、配布用appの識別子と同じチームのDeveloper ID Application署名を要求します。
+以降のメッセージにも同じ署名要件をXPC接続に適用します。
+開発用helperは開発版の識別子を要求し、ad-hoc署名を許可します。
 helperは認証済みdriverのsnapshotから新しいbankを作り、appとdriverに同じ`xpc_shmem`を渡します。
 driverは自身のregistryと照合してから公開します。
 通常は先頭ringだけにPCMを書き、そのringを読みます。
