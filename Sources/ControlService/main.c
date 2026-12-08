@@ -14,8 +14,8 @@
 #include <unistd.h>
 #include <xpc/xpc.h>
 
-#ifndef SOUNDOCK_CONTROL_ALLOWED_APP_IDENTIFIER
-#define SOUNDOCK_CONTROL_ALLOWED_APP_IDENTIFIER "com.kskwtnk.soundock"
+#ifndef SOUNDOCK_APP_REQUIREMENT
+#error "Build the helper with the app signing requirement for its channel"
 #endif
 
 typedef struct SoundockControlDevice {
@@ -36,7 +36,32 @@ static xpc_connection_t gApp;
 static xpc_connection_t gDriver;
 static bool gDriverRejected;
 
-static bool SoundockRoleAllowed(xpc_connection_t peer, const char *role)
+// Bind the first message to its sender's audit token. Pin the same rule on
+// this connection for subsequent messages; a peer can send HELLO repeatedly.
+static bool SoundockAuthenticateApp(xpc_connection_t peer, xpc_object_t message)
+{
+    static SecRequirementRef requirement;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SecRequirementCreateWithString(CFSTR(SOUNDOCK_APP_REQUIREMENT),
+                                       kSecCSDefaultFlags, &requirement);
+    });
+    SecCodeRef sender = NULL;
+    if (!requirement ||
+        SecCodeCreateWithXPCMessage(message, kSecCSDefaultFlags, &sender) != errSecSuccess)
+        return false;
+    bool allowed = SecCodeCheckValidity(sender, kSecCSDefaultFlags, requirement) == errSecSuccess;
+    CFRelease(sender);
+    if (allowed && !xpc_connection_get_context(peer))
+    {
+        allowed = xpc_connection_set_peer_code_signing_requirement(peer, SOUNDOCK_APP_REQUIREMENT) == 0;
+        if (allowed)
+            xpc_connection_set_context(peer, &requirement);
+    }
+    return allowed;
+}
+
+static bool SoundockRoleAllowed(xpc_connection_t peer, xpc_object_t message, const char *role)
 {
     const uid_t effective_uid = xpc_connection_get_euid(peer);
     if (xpc_connection_get_pid(peer) <= 0)
@@ -47,36 +72,7 @@ static bool SoundockRoleAllowed(xpc_connection_t peer, const char *role)
         return effective_uid == 0u ||
                (core_audio_user != NULL && effective_uid == core_audio_user->pw_uid);
     }
-    if (strcmp(role, SOUNDOCK_CONTROL_ROLE_APP) != 0)
-        return false;
-    const pid_t pid = xpc_connection_get_pid(peer);
-    CFNumberRef pid_number = CFNumberCreate(NULL, kCFNumberIntType, &pid);
-    if (!pid_number)
-        return false;
-    const void *keys[] = {kSecGuestAttributePid};
-    const void *values[] = {pid_number};
-    CFDictionaryRef attributes = CFDictionaryCreate(
-        NULL, keys, values, 1u, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CFRelease(pid_number);
-    if (!attributes)
-        return false;
-    SecCodeRef code = NULL;
-    const OSStatus code_status =
-        SecCodeCopyGuestWithAttributes(NULL, attributes, kSecCSDefaultFlags, &code);
-    CFRelease(attributes);
-    if (code_status != errSecSuccess || !code)
-        return false;
-    CFDictionaryRef information = NULL;
-    const OSStatus signing_status =
-        SecCodeCopySigningInformation(code, kSecCSSigningInformation, &information);
-    CFRelease(code);
-    if (signing_status != errSecSuccess || !information)
-        return false;
-    CFStringRef identifier = CFDictionaryGetValue(information, kSecCodeInfoIdentifier);
-    const bool allowed = identifier &&
-        CFEqual(identifier, CFSTR(SOUNDOCK_CONTROL_ALLOWED_APP_IDENTIFIER));
-    CFRelease(information);
-    return allowed;
+    return !strcmp(role, SOUNDOCK_CONTROL_ROLE_APP) && SoundockAuthenticateApp(peer, message);
 }
 
 static void SoundockReleaseConnection(xpc_connection_t *connection)
@@ -326,7 +322,7 @@ static void SoundockHandleMessage(xpc_connection_t peer, xpc_object_t event)
         const char *role = xpc_dictionary_get_string(event, SOUNDOCK_CONTROL_KEY_ROLE);
         if (!role || xpc_dictionary_get_uint64(event, SOUNDOCK_CONTROL_KEY_VERSION) !=
                          SOUNDOCK_CONTROL_PROTOCOL_VERSION ||
-            !SoundockRoleAllowed(peer, role))
+            !SoundockRoleAllowed(peer, event, role))
         {
             SoundockSendError(peer, "invalid control handshake");
             xpc_connection_cancel(peer);

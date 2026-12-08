@@ -51,7 +51,6 @@ bundle_version() {
 }
 
 /bin/sh "$SCRIPT_DIR/test-host.sh"
-SOUNDOCK_SIGN_IDENTITY="$APPLICATION_IDENTITY" "$SCRIPT_DIR/build-control-service.sh" --release
 
 xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \
   -scheme Soundock -configuration Release -sdk macosx \
@@ -61,8 +60,8 @@ xcodebuild -project "$PROJECT_DIR/Soundock.xcodeproj" \
   -scheme SoundockDriver -configuration Release -sdk macosx \
   -derivedDataPath "$PROJECT_DIR/.build/release-driver" CODE_SIGNING_ALLOWED=NO build
 
-if [ ! -d "$APP_BUNDLE" ] || [ ! -d "$DRIVER_BUNDLE" ] || [ ! -f "$HELPER" ]; then
-  echo "Release build did not produce every installable component." >&2
+if [ ! -d "$APP_BUNDLE" ] || [ ! -d "$DRIVER_BUNDLE" ]; then
+  echo "Release build did not produce both bundles." >&2
   exit 65
 fi
 if [ "$(bundle_version "$APP_BUNDLE")" != "$VERSION" ] || [ "$(bundle_version "$DRIVER_BUNDLE")" != "$VERSION" ]; then
@@ -88,8 +87,6 @@ fi
   "$RELEASE_DIR"
 /usr/bin/ditto --norsrc --noextattr "$APP_BUNDLE" "$PAYLOAD_DIR/Applications/Soundock.app"
 /usr/bin/ditto --norsrc --noextattr "$DRIVER_BUNDLE" "$PAYLOAD_DIR/Library/Audio/Plug-Ins/HAL/SoundockDriver.driver"
-/usr/bin/install -m 755 "$HELPER" \
-  "$PAYLOAD_DIR/Library/PrivilegedHelperTools/com.kskwtnk.soundock.driver-control"
 /usr/bin/install -m 644 \
   "$PROJECT_DIR/Sources/ControlService/com.kskwtnk.soundock.driver-control.plist" \
   "$PAYLOAD_DIR/Library/LaunchDaemons/com.kskwtnk.soundock.driver-control.plist"
@@ -101,9 +98,8 @@ fi
   --entitlements "$APP_ENTITLEMENTS" "$PAYLOAD_APP"
 /usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp \
   "$PAYLOAD_DRIVER"
-/usr/bin/codesign --force --sign "$APPLICATION_IDENTITY" --options runtime --timestamp \
-  --identifier com.kskwtnk.soundock.driver-control \
-  "$PAYLOAD_HELPER"
+SOUNDOCK_SIGN_IDENTITY="$APPLICATION_IDENTITY" "$SCRIPT_DIR/build-control-service.sh" --release "$PAYLOAD_APP"
+/usr/bin/install -m 755 "$HELPER" "$PAYLOAD_HELPER"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$PAYLOAD_APP"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$PAYLOAD_DRIVER"
 /usr/bin/codesign --verify --strict --verbose=2 "$PAYLOAD_HELPER"
@@ -124,6 +120,9 @@ fi
   "$PACKAGE"
 /usr/sbin/pkgutil --check-signature "$PACKAGE"
 /usr/sbin/pkgutil --expand-full "$PACKAGE" "$EXPANDED_PACKAGE"
+for bundle in Applications/Soundock.app Library/Audio/Plug-Ins/HAL/SoundockDriver.driver; do
+  /usr/bin/cmp "$PROJECT_DIR/LICENSE.txt" "$EXPANDED_PACKAGE/Payload/$bundle/Contents/Resources/LICENSE.txt"
+done
 PACKAGE_INFO="$EXPANDED_PACKAGE/PackageInfo"
 if [ "$(/usr/bin/xmllint --xpath 'string(/pkg-info/@relocatable)' "$PACKAGE_INFO")" != "false" ] || \
    [ "$(/usr/bin/xmllint --xpath 'count(/pkg-info/bundle-version/bundle)' "$PACKAGE_INFO")" != "0" ] || \

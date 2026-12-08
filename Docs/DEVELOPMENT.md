@@ -95,6 +95,7 @@ sudo ./Scripts/uninstall-soundock.sh --apply
 
 管理者権限なしでhelperの接続・共有メモリを確認する場合は`./Scripts/test-control-service.sh`を使います。
 この試験はGUIのlaunchd領域に一時serviceを登録・削除します。
+配布用helperの実行ファイルの絶対パスを引数に渡すと、識別子が正しくてもad-hoc署名のappは接続を拒否されることも確認します。
 
 制御接続の並行性を追加で確認する場合は`SOUNDOCK_TEST_TSAN=1 /bin/sh ./Scripts/test-host.sh driver-control-client`を使います。
 通常のXPC試験に加え、ThreadSanitizerがserial queueの同期を認識できるよう、イベントを同じqueueへ再投入した試験も実行します。
