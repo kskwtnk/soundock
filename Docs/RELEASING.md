@@ -8,7 +8,7 @@
 
 - XcodeとCommand Line Tools、Apple Developer Programを利用できる
 - 同じTeam IDのDeveloper ID Application / Installer証明書・秘密鍵をKeychainに用意する
-- 公証用の認証情報をKeychain profileに登録する（以下の例では`SoundockNotary`）
+- 公証用の認証情報をKeychain profileに登録する（以下の例では`soundock-notary`）
 - 配布するpkgで導入・更新・削除と短い音声確認を実施できるMacを用意する
 - 配布用helperが正規の署名元のappのみを受け入れることを確認し、開発版と同じ識別子照合だけの構成は配布しない
 
@@ -53,7 +53,7 @@ helperはbuild機のarchitecture向けで、v0.4.1のpkgはApple Silicon向け�
 
 ```sh
 xcrun notarytool submit .build/releases/Soundock-0.5.0.pkg \
-  --keychain-profile "SoundockNotary" --wait
+  --keychain-profile "soundock-notary" --wait
 xcrun stapler staple .build/releases/Soundock-0.5.0.pkg
 xcrun stapler validate .build/releases/Soundock-0.5.0.pkg
 pkgutil --check-signature .build/releases/Soundock-0.5.0.pkg
